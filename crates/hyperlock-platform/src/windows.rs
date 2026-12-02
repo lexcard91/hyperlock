@@ -9,8 +9,8 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, RRF_RT_REG_DWORD,
+    RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, RRF_RT_REG_DWORD,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, SendMessageTimeoutW, ShowWindow, SystemParametersInfoW, HWND_BROADCAST,
@@ -34,7 +34,7 @@ struct WnfStateName {
     data: [u32; 2],
 }
 
-const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: WnfStateName = WnfStateName {
+static WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: WnfStateName = WnfStateName {
     data: [0xA3BF_1C75, 0x0D83_063E],
 };
 
@@ -463,22 +463,10 @@ fn write_toast_enabled_reg(value: u32) -> Result<(), String> {
     let mut hkey: HKEY = std::ptr::null_mut();
 
     // SAFETY: `subkey` and `hkey` are valid stack pointers for registry key creation/open.
-    let open_rc = unsafe {
-        RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            0,
-            std::ptr::null(),
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            std::ptr::null(),
-            &raw mut hkey,
-            std::ptr::null_mut(),
-        )
-    };
+    let open_rc = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &raw mut hkey) };
     if open_rc != 0 {
         return Err(format!(
-            "RegCreateKeyExW(PushNotifications) failed with Win32 error {open_rc}"
+            "RegCreateKeyW(PushNotifications) failed with Win32 error {open_rc}"
         ));
     }
 
