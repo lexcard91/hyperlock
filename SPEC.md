@@ -96,22 +96,26 @@ hyperlock/
 - **Acento — Fricción / Bloqueo:** `Color::from_rgb8(239, 68, 68)` (`#EF4444` — Carmesí señal)
 
 ### Especificación de las 4 Ventanas (`iced::daemon`)
-1. **Focus Bubble (`views/bubble.rs` — `340 x 176 px`, `Level::AlwaysOnTop`, `resizable: false`, `skip_taskbar: true`):**
-   - *Posicionamiento:* Caja fija estilo notificación anclada cerca del área de notificaciones (esquina inferior derecha en Windows/Linux o superior derecha en macOS según configuración del SO), con opción de arrastre puntual si el usuario desea reubicarla.
-   - *Header compacto (`28px`):* Punto de estado cromático + etiqueta de fase (`READY`, `FOCUS`, `FLOW`, `BREAK`) + botones mínimos a la derecha: toggle de ruido marrón (`~`), abrir Configurador (`⚙`) y **Minimizar a la bandeja (`—`)** (oculta la ventana sin detener el motor ni los bloqueos).
-   - *Anclaje de Intención:* Input limpio de una línea cuando está en `Idle` (*"¿En qué vas a anclar tu atención?"*); texto fijo legible durante la sesión activa.
-   - *Horizon Bar + Tiempo:* Barra de progreso continua en GPU (`height: 6.0`, `radius: 3.0`) + contador tabular compacto (`MM` o `MM:SS`, con clic para alternar formato).
-   - *Footer de Acción:* Selector segmentado táctil (`L1` | `L2` | `L3`) + botón compacto de `Iniciar / Pausar` + botón `+` de *Brain Dump*.
-2. **Configurator Window (`views/configurator.rs` — `680 x 520 px`, `resizable: false`, `skip_taskbar: true`):**
-   - *Rol estricto:* Pantalla grande **exclusiva para configuración** (al estilo de *Settings* en Muelle). **Prohibido** incluir botones para iniciar, pausar o manipular el temporizador activo desde esta ventana.
-   - *Secciones con navegación lateral limpia:*
-     - **Reglas de Bloqueo:** Gestión CRUD en `hyperlock.db` de dominios (`youtube.com`, `x.com`) y procesos/apps (`discord`, `steam`), diferenciando lista negra (`L1`/`L2`) y lista blanca (`L3`).
-     - **Ciclos y Tiempos:** Sliders/inputs para duración de enfoque (`focus_duration_mins`), descansos corto/largo, activación automática de `FlowExtension` y límite de `CircuitBreaker`.
-     - **Comportamiento y Audio:** Posición de anclaje del *Focus Bubble*, mostrar/ocultar segundos por defecto, volumen de ruido marrón y atajo global de *Brain Dump*.
+1. **Focus Bubble (`views/bubble.rs` — Adaptativo: `340 x 196 px` en `Idle` → píldora ambiental `340 x 58 px` en sesión activa, `resizable: false`, `skip_taskbar: true`):**
+   - *Posicionamiento:* Caja fija anclada cerca del área de notificaciones (esquina inferior derecha en Windows/Linux o superior derecha en macOS, o `Auto`/`Abajo`/`Arriba`), con arrastre libre desde el título o la zona vacía del header. Por defecto oculta el Bubble al perder el foco (`is_pinned == false`), o permanece fijada (`AlwaysOnTop`) al activar el botón Pin.
+   - *Vista en `Idle` (`340 x 196 px`):*
+     - *Header:* Punto de estado + selector rápido de duración/modo (`5m`, `25m`, `45m`, `Flow`) + botones vectoriales sin borde (`Audio`, `Pin`, `Ajustes`).
+     - *Anclaje de tarea:* Input limpio (*"¿En qué vas a trabajar?"*) acompañado debajo por chips clicables con las últimas 2 tareas distintas guardadas en SQLite para iniciar con un toque.
+     - *Nivel de bloqueo y CTA:* Selector segmentado `Suave | Firme | Bóveda` + botón primario `Iniciar` con color de acento del sistema, y una única línea descriptiva dinámica debajo explicando el modo seleccionado.
+   - *Vista en estado activo (`340 x 58 px` — `Focus`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`, `LongBreak` o `Paused`):*
+     - *Línea única ambiental:* Punto de color por estado (verde/esmeralda en `Focus`, violeta en `Flow`, ámbar en pausa, rojo en `CircuitBreaker`), título truncado de la tarea, reloj tabular (`JetBrains Mono`), botón `+5m` para extender al vuelo (o `Pausa` en `CircuitBreaker`), botón vectorial `Pausa/Reanudar`, `Pin` y `Stop`.
+     - *Horizon Bar (`6.0px` de alto, `radius: 3.0`):* Barra continua de progreso GPU debajo de la línea principal.
+2. **Configurator Window (`views/configurator.rs` — `460 x 500 px`, vista única compacta con scroll, `resizable: false`, `skip_taskbar: true`):**
+   - *Rol estricto:* Pantalla compacta **exclusiva para configuración** en una sola vista con scroll suave (sin barra lateral ni pestañas vacías). **Prohibido** incluir controles operativos del temporizador activo.
+   - *Secciones:*
+     - **Ciclos y tiempos:** Steppers de duración de enfoque, descansos corto/largo, límite de *Circuit Breaker*, y switches visuales `ON / OFF` para *Flow automático* y *Mostrar segundos (`MM:SS`)*.
+     - **Apariencia y audio:** Selector de tema (`Sistema`, `Claro`, `Oscuro`), anclaje compacto (`Auto`, `Abajo`, `Arriba`), modo inicial (`Suave`, `Firme`, `Bóveda`), volumen de ruido marrón y botón interactivo **"Capturar atajo"** para escuchar la combinación de teclado del *Brain Dump* (con opción de edición manual).
+     - **Reglas de bloqueo:** Gestión CRUD en `hyperlock.db` de dominios (`DOM`) y procesos/apps (`APP`) en `Blacklist` o `Allowlist`.
+   - *Pie de ventana:* Botón discreto **"Restablecer valores por defecto"** a la izquierda y botón **"Listo"** a la derecha.
 3. **Cortina de Fricción (`views/friction.rs` — `640 x 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrada):**
    - Aparece únicamente cuando el *watcher* detecta una app restringida en primer plano, mostrando el reto de `L1` (10s + motivo), `L2` (40 caracteres sin pegar) o `L3` (espera de 180s).
 4. **Brain Dump Modal (`views/braindump.rs` — `480 x 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrado):**
-   - Invocado por el atajo global `Ctrl+Shift+Space` o el botón `+` del *Bubble*. Guarda en `~/Hyperlock/brain-dump.md` al pulsar `Enter` y se cierra de inmediato.
+   - Invocado por el atajo global configurado (`Control+Shift+Space` por defecto) o desde el menú de la bandeja. Guarda en `~/Hyperlock/brain-dump.md` al pulsar `Enter` y se cierra de inmediato.
 
 ---
 
@@ -119,7 +123,7 @@ hyperlock/
 
 1. **Comportamiento en System Tray / Notification Area (`tray-icon`):**
    - Al iniciar `hyperlock`, reside exclusivamente en el System Tray / Notification Area (sin aparecer en el Dock ni en la barra de tareas) y abre el **Focus Bubble** anclado cerca del área de notificaciones.
-   - Pulsar el botón `—` del *Bubble* oculta la ventana de vuelta a la bandeja sin detener el temporizador ni los bloqueos; hacer clic izquierdo en el icono de la bandeja muestra u oculta el **Focus Bubble**.
+   - Hacer clic izquierdo en el icono de la bandeja muestra u oculta directamente el **Focus Bubble** (el menú contextual solo se abre con clic derecho), sin detener el temporizador ni los bloqueos.
    - Menú contextual del tray:
      - `toggle_bubble`: *"Mostrar / Minimizar Focus Bubble"*
      - `open_configurator`: *"Configurar Hyperlock..."*

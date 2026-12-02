@@ -4,294 +4,114 @@ use iced::widget::{
 use iced::{window, Alignment, Element, Length};
 
 use hyperlock_config::{BubbleAnchor, ThemePreference};
-use hyperlock_core::{RuleKind, RuleMode};
+use hyperlock_core::{LockLevel, RuleKind, RuleMode};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
     accent_cta_style, capsule_style, glass_shell_style, header_icon_button_style,
-    segmented_pill_style, tonal_button_style, tonal_input_style, tonal_panel_style,
-    tonal_slider_style, ThemePalette, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    segmented_pill_style, switch_button_style, switch_knob_style, tonal_button_style,
+    tonal_input_style, tonal_panel_style, tonal_slider_style, ThemePalette, FONT_MONO_SEMIBOLD,
+    FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::views::icons::{self, IconKind};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ConfiguratorSection {
-    #[default]
-    Rules,
-    Timing,
-    BehaviorAudio,
-}
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let palette = app.palette;
 
-    let title_drag = mouse_area(
+    let header = container(
         row![
-            text("Hyperlock")
-                .size(13)
-                .font(FONT_UI_SEMIBOLD)
-                .color(palette.text_primary),
-            text("Configuración")
-                .size(12)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-            Space::with_width(Length::Fill),
+            mouse_area(
+                row![
+                    icons::view_sized(IconKind::Settings, palette.accent, 15.0),
+                    column![
+                        text("Configuración de Hyperlock")
+                            .size(14)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_primary),
+                        text("Los cambios se guardan automáticamente")
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_muted),
+                    ]
+                    .spacing(1),
+                ]
+                .spacing(9)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+            )
+            .on_press(Message::DragWindow(window_id)),
+            button(icons::view_sized(IconKind::Close, palette.text_muted, 14.0))
+                .width(Length::Fixed(26.0))
+                .height(Length::Fixed(26.0))
+                .padding(6)
+                .style(header_icon_button_style(palette, false))
+                .on_press(Message::CloseConfigurator),
         ]
         .spacing(8)
-        .align_y(Alignment::Center)
-        .padding([4, 2]),
+        .align_y(Alignment::Center),
     )
-    .on_press(Message::DragWindow(window_id));
+    .padding([12, 14])
+    .style(tonal_panel_style(palette, 0.0));
 
-    let header = row![
-        title_drag,
-        button(icons::view(IconKind::Close, palette.text_muted))
-            .padding([6, 6])
-            .style(header_icon_button_style(palette, false))
-            .on_press(Message::CloseConfigurator),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-
-    let sidebar = container(
+    let body = scrollable(
         column![
-            nav_button(
-                "Reglas de Bloqueo",
-                ConfiguratorSection::Rules,
-                app.configurator_section,
-                palette,
-            ),
-            nav_button(
-                "Ciclos y Tiempos",
-                ConfiguratorSection::Timing,
-                app.configurator_section,
-                palette,
-            ),
-            nav_button(
-                "Comportamiento y Audio",
-                ConfiguratorSection::BehaviorAudio,
-                app.configurator_section,
-                palette,
-            ),
-            Space::with_height(Length::Fill),
-            text("config.toml · hyperlock.db")
-                .size(11)
-                .font(FONT_UI)
-                .color(palette.text_muted),
+            timing_section(app, palette),
+            appearance_audio_section(app, palette),
+            rules_section(app, palette),
         ]
-        .spacing(6),
+        .spacing(16)
+        .padding([12, 14]),
     )
-    .width(Length::Fixed(186.0))
-    .height(Length::Fill)
-    .padding(12)
-    .style(tonal_panel_style(palette, 12.0));
+    .height(Length::Fill);
 
-    let content: Element<'a, Message> = match app.configurator_section {
-        ConfiguratorSection::Rules => rules_section(app, palette),
-        ConfiguratorSection::Timing => timing_section(app, palette),
-        ConfiguratorSection::BehaviorAudio => behavior_audio_section(app, palette),
+    let footer = container(
+        row![
+            button(
+                text("Restablecer valores por defecto")
+                    .size(11)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_muted),
+            )
+            .padding([7, 10])
+            .style(tonal_button_style(palette, false))
+            .on_press(Message::ResetDefaults),
+            Space::with_width(Length::Fill),
+            button(text("Listo").size(12).font(FONT_UI_SEMIBOLD))
+                .padding([7, 16])
+                .style(accent_cta_style(palette, true, None))
+                .on_press(Message::CloseConfigurator),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .style(tonal_panel_style(palette, 0.0));
+
+    let banner_strip: Element<'a, Message> = if let Some(msg) = &app.status_banner {
+        container(
+            text(msg.as_str())
+                .size(11)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.accent),
+        )
+        .width(Length::Fill)
+        .padding([6, 14])
+        .style(tonal_panel_style(palette, 0.0))
+        .into()
+    } else {
+        Space::with_height(Length::Fixed(0.0)).into()
     };
 
-    let main_area = container(content)
+    container(column![header, banner_strip, body, footer])
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(16)
-        .style(tonal_panel_style(palette, 12.0));
-
-    let mut root = column![
-        header,
-        row![sidebar, main_area].spacing(12).height(Length::Fill),
-    ]
-    .spacing(12);
-
-    if let Some(banner) = &app.status_banner {
-        root = root.push(
-            text(banner.as_str())
-                .size(11)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-        );
-    }
-
-    container(root)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(16)
         .style(glass_shell_style(palette, 14.0))
         .into()
 }
 
-fn nav_button<'a>(
-    label: &'static str,
-    section: ConfiguratorSection,
-    active: ConfiguratorSection,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    let selected = section == active;
-    button(
-        container(text(label).size(12).font(if selected {
-            FONT_UI_SEMIBOLD
-        } else {
-            FONT_UI_MEDIUM
-        }))
-        .width(Length::Fill)
-        .align_x(Alignment::Start),
-    )
-    .width(Length::Fill)
-    .padding([9, 10])
-    .style(segmented_pill_style(palette, selected))
-    .on_press(Message::SelectConfiguratorSection(section))
-    .into()
-}
-
-fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
-    let intro = text(
-        "Lista negra aplica en Suave/Firme (y hosts). Lista blanca define apps permitidas en Bóveda.",
-    )
-    .size(12)
-    .font(FONT_UI)
-    .color(palette.text_muted);
-
-    let kind_capsule = container(
-        row![
-            button(text("Dominio").size(11).font(FONT_UI_MEDIUM))
-                .padding([5, 10])
-                .style(segmented_pill_style(
-                    palette,
-                    app.new_rule_kind == RuleKind::Domain,
-                ))
-                .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
-            button(text("App").size(11).font(FONT_UI_MEDIUM))
-                .padding([5, 10])
-                .style(segmented_pill_style(
-                    palette,
-                    app.new_rule_kind == RuleKind::App,
-                ))
-                .on_press(Message::NewRuleKindChanged(RuleKind::App)),
-        ]
-        .spacing(2),
-    )
-    .padding(2)
-    .style(capsule_style(palette, 8.0));
-
-    let mode_capsule = container(
-        row![
-            button(text("Blacklist").size(11).font(FONT_UI_MEDIUM))
-                .padding([5, 10])
-                .style(segmented_pill_style(
-                    palette,
-                    app.new_rule_mode == RuleMode::Blacklist,
-                ))
-                .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
-            button(text("Allowlist").size(11).font(FONT_UI_MEDIUM))
-                .padding([5, 10])
-                .style(segmented_pill_style(
-                    palette,
-                    app.new_rule_mode == RuleMode::Allowlist,
-                ))
-                .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
-        ]
-        .spacing(2),
-    )
-    .padding(2)
-    .style(capsule_style(palette, 8.0));
-
-    let selectors = row![kind_capsule, Space::with_width(Length::Fill), mode_capsule]
-        .align_y(Alignment::Center);
-
-    let add_bar = row![
-        text_input(
-            "Ej. youtube.com, x.com, discord, code",
-            &app.new_rule_pattern
-        )
-        .on_input(Message::NewRulePatternChanged)
-        .on_submit(Message::AddRule)
-        .font(FONT_UI)
-        .padding([8, 10])
-        .size(12)
-        .style(tonal_input_style(palette)),
-        button(text("Añadir").size(12).font(FONT_UI_SEMIBOLD))
-            .padding([8, 14])
-            .style(accent_cta_style(palette, true, None))
-            .on_press(Message::AddRule),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-
-    let mut list = column![].spacing(6);
-    if app.rules.is_empty() {
-        list = list.push(
-            text("No hay reglas registradas todavía.")
-                .size(12)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-        );
-    } else {
-        for rule in &app.rules {
-            let mode_color = match rule.mode {
-                RuleMode::Blacklist => palette.friction_accent,
-                RuleMode::Allowlist => palette.break_accent,
-            };
-            let kind_tag = match rule.kind {
-                RuleKind::Domain => "DOM",
-                RuleKind::App => "APP",
-            };
-            let mode_tag = match rule.mode {
-                RuleMode::Blacklist => "BLK",
-                RuleMode::Allowlist => "ALW",
-            };
-            let pat = rule.pattern.clone();
-
-            list = list.push(
-                container(
-                    row![
-                        text(format!("{kind_tag} · {mode_tag}"))
-                            .size(11)
-                            .font(FONT_UI_MEDIUM)
-                            .color(mode_color),
-                        text(rule.pattern.as_str())
-                            .size(12)
-                            .font(FONT_UI)
-                            .color(palette.text_primary),
-                        Space::with_width(Length::Fill),
-                        button(text("Quitar").size(11).font(FONT_UI_MEDIUM))
-                            .padding([4, 9])
-                            .style(tonal_button_style(palette, false))
-                            .on_press(Message::DeleteRule(pat)),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
-                )
-                .padding([8, 10])
-                .style(tonal_panel_style(palette, 8.0)),
-            );
-        }
-    }
-
-    column![
-        text("Reglas de bloqueo")
-            .size(15)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        intro,
-        selectors,
-        add_bar,
-        scrollable(list).height(Length::Fill),
-    ]
-    .spacing(10)
-    .into()
-}
-
 fn timing_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
     column![
-        text("Ciclos y tiempos")
-            .size(15)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        text("Define la cadencia de bloques sin controles operativos del temporizador activo.")
-            .size(12)
-            .font(FONT_UI)
-            .color(palette.text_muted),
+        section_heading("Ciclos y tiempos", palette),
         stepper_row(
             "Duración de Enfoque",
             app.config.focus_duration_mins,
@@ -313,34 +133,6 @@ fn timing_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             Message::ConfigLongBreakStep(5),
             palette,
         ),
-        container(
-            row![
-                column![
-                    text("Extensión silenciosa de Flow")
-                        .size(13)
-                        .font(FONT_UI_MEDIUM)
-                        .color(palette.text_primary),
-                    text("Continúa en FlowExtension sin interrumpir si sigues en una herramienta permitida.")
-                        .size(11)
-                        .font(FONT_UI)
-                        .color(palette.text_muted),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                button(
-                    text(if app.config.auto_flow_extension { "Activado" } else { "Desactivado" })
-                        .size(11)
-                        .font(FONT_UI_MEDIUM),
-                )
-                .padding([6, 12])
-                .style(tonal_button_style(palette, app.config.auto_flow_extension))
-                .on_press(Message::ConfigToggleAutoFlow),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .padding([10, 12])
-        .style(tonal_panel_style(palette, 8.0)),
         stepper_row(
             "Límite Circuit Breaker (Flow máx.)",
             app.config.max_flow_extension_mins,
@@ -348,12 +140,26 @@ fn timing_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             Message::ConfigMaxFlowStep(15),
             palette,
         ),
+        toggle_row(
+            "Flow automático",
+            "Extiende el bloque sin interrumpir si hay actividad válida.",
+            app.config.auto_flow_extension,
+            Message::ConfigToggleAutoFlow,
+            palette,
+        ),
+        toggle_row(
+            "Mostrar segundos (MM:SS)",
+            "Desactívalo para ver solo minutos en el Focus Bubble.",
+            app.config.show_seconds,
+            Message::ToggleShowSeconds,
+            palette,
+        ),
     ]
-    .spacing(12)
+    .spacing(8)
     .into()
 }
 
-fn behavior_audio_section<'a>(
+fn appearance_audio_section<'a>(
     app: &'a HyperlockApp,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
@@ -363,7 +169,7 @@ fn behavior_audio_section<'a>(
                 "Sistema",
                 ThemePreference::System,
                 app.config.theme,
-                palette
+                palette,
             ),
             theme_chip("Claro", ThemePreference::Light, app.config.theme, palette),
             theme_chip("Oscuro", ThemePreference::Dark, app.config.theme, palette),
@@ -376,19 +182,19 @@ fn behavior_audio_section<'a>(
     let anchor_capsule = container(
         row![
             anchor_chip(
-                "Auto (SO)",
+                "Auto",
                 BubbleAnchor::Auto,
                 app.config.bubble_anchor,
                 palette
             ),
             anchor_chip(
-                "Abajo-Der.",
+                "Abajo",
                 BubbleAnchor::BottomRight,
                 app.config.bubble_anchor,
                 palette,
             ),
             anchor_chip(
-                "Arriba-Der.",
+                "Arriba",
                 BubbleAnchor::TopRight,
                 app.config.bubble_anchor,
                 palette,
@@ -399,77 +205,143 @@ fn behavior_audio_section<'a>(
     .padding(2)
     .style(capsule_style(palette, 8.0));
 
-    column![
-        text("Comportamiento y audio")
-            .size(15)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
+    let lock_capsule = container(
         row![
-            column![
-                text("Apariencia (Light / Dark Glass)")
-                    .size(13)
-                    .font(FONT_UI_MEDIUM)
-                    .color(palette.text_primary),
-                theme_capsule,
-            ]
-            .spacing(6)
-            .width(Length::Fill),
-            column![
-                text("Anclaje del Focus Bubble")
-                    .size(13)
-                    .font(FONT_UI_MEDIUM)
-                    .color(palette.text_primary),
-                anchor_capsule,
-            ]
-            .spacing(6)
-            .width(Length::Fill),
+            default_lock_chip("Suave", LockLevel::Level1, app.timer.lock_level(), palette),
+            default_lock_chip("Firme", LockLevel::Level2, app.timer.lock_level(), palette),
+            default_lock_chip("Bóveda", LockLevel::Level3, app.timer.lock_level(), palette),
         ]
-        .spacing(12),
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(palette, 8.0));
+
+    let capture_btn_label = if app.capturing_hotkey {
+        "Presiona teclas... (Esc)"
+    } else {
+        "Capturar atajo"
+    };
+
+    let mut hotkey_col = column![row![
+        column![
+            text("Atajo de Brain Dump")
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+            text(app.config.brain_dump_hotkey.as_str())
+                .size(11)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.accent),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
+            .padding([6, 10])
+            .style(accent_cta_style(palette, app.capturing_hotkey, None))
+            .on_press(Message::ToggleHotkeyCapture),
+        button(
+            text(if app.manual_hotkey_edit {
+                "Ocultar"
+            } else {
+                "Editar"
+            })
+            .size(11)
+            .font(FONT_UI_MEDIUM),
+        )
+        .padding([6, 9])
+        .style(tonal_button_style(palette, app.manual_hotkey_edit))
+        .on_press(Message::ToggleManualHotkeyEdit),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center),]
+    .spacing(8);
+
+    if app.manual_hotkey_edit {
+        hotkey_col = hotkey_col.push(
+            row![
+                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
+                    .on_input(Message::ConfigHotkeyChanged)
+                    .on_submit(Message::SaveHotkeyConfig)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .padding([7, 10])
+                    .size(11)
+                    .style(tonal_input_style(palette)),
+                button(text("Aplicar").size(11).font(FONT_UI_SEMIBOLD))
+                    .padding([7, 12])
+                    .style(tonal_button_style(palette, false))
+                    .on_press(Message::SaveHotkeyConfig),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    column![
+        section_heading("Apariencia y audio", palette),
         container(
             row![
-                column![
-                    text("Mostrar segundos por defecto (MM:SS)")
-                        .size(13)
-                        .font(FONT_UI_MEDIUM)
-                        .color(palette.text_primary),
-                    text("Desactívalo para mostrar solo minutos y reducir ansiedad visual.")
-                        .size(11)
-                        .font(FONT_UI)
-                        .color(palette.text_muted),
-                ]
-                .spacing(2)
-                .width(Length::Fill),
-                button(
-                    text(if app.config.show_seconds {
-                        "MM:SS"
-                    } else {
-                        "Solo MM"
-                    })
-                    .size(11)
-                    .font(FONT_UI_MEDIUM),
-                )
-                .padding([6, 12])
-                .style(tonal_button_style(palette, app.config.show_seconds))
-                .on_press(Message::ToggleShowSeconds),
+                text("Tema")
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                Space::with_width(Length::Fill),
+                theme_capsule,
             ]
-            .spacing(10)
+            .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([10, 12])
+        .padding([8, 12])
+        .style(tonal_panel_style(palette, 8.0)),
+        container(
+            row![
+                text("Anclaje del Focus Bubble")
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                Space::with_width(Length::Fill),
+                anchor_capsule,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12])
+        .style(tonal_panel_style(palette, 8.0)),
+        container(
+            row![
+                text("Modo de bloqueo inicial")
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                Space::with_width(Length::Fill),
+                lock_capsule,
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12])
         .style(tonal_panel_style(palette, 8.0)),
         container(
             column![
                 row![
+                    icons::view_sized(
+                        IconKind::Audio {
+                            active: app.config.brown_noise_volume > 0.01,
+                        },
+                        palette.text_muted,
+                        14.0,
+                    ),
                     text("Volumen de Ruido Marrón")
-                        .size(13)
+                        .size(12)
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_primary),
                     Space::with_width(Length::Fill),
                     text(format!("{:.0}%", app.config.brown_noise_volume * 100.0))
                         .size(12)
-                        .font(FONT_UI_MEDIUM)
+                        .font(FONT_MONO_SEMIBOLD)
                         .color(palette.accent),
-                ],
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
                 slider(
                     0.0..=1.0,
                     app.config.brown_noise_volume,
@@ -482,29 +354,225 @@ fn behavior_audio_section<'a>(
         )
         .padding([10, 12])
         .style(tonal_panel_style(palette, 8.0)),
-        column![
-            text("Atajo global de Brain Dump")
-                .size(13)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_primary),
-            row![
-                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
-                    .on_input(Message::ConfigHotkeyChanged)
-                    .font(FONT_UI)
-                    .padding([8, 10])
-                    .size(12)
-                    .style(tonal_input_style(palette)),
-                button(text("Guardar").size(12).font(FONT_UI_MEDIUM))
-                    .padding([8, 14])
-                    .style(tonal_button_style(palette, false))
-                    .on_press(Message::SaveHotkeyConfig),
-            ]
-            .spacing(8),
-        ]
-        .spacing(6),
+        container(hotkey_col)
+            .padding([10, 12])
+            .style(tonal_panel_style(palette, 8.0)),
     ]
-    .spacing(12)
+    .spacing(8)
     .into()
+}
+
+fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let kind_capsule = container(
+        row![
+            button(text("Dominio").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 9])
+                .style(segmented_pill_style(
+                    palette,
+                    app.new_rule_kind == RuleKind::Domain,
+                ))
+                .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
+            button(text("App").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 9])
+                .style(segmented_pill_style(
+                    palette,
+                    app.new_rule_kind == RuleKind::App,
+                ))
+                .on_press(Message::NewRuleKindChanged(RuleKind::App)),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(palette, 8.0));
+
+    let mode_capsule = container(
+        row![
+            button(text("Blacklist").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 9])
+                .style(segmented_pill_style(
+                    palette,
+                    app.new_rule_mode == RuleMode::Blacklist,
+                ))
+                .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
+            button(text("Allowlist").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 9])
+                .style(segmented_pill_style(
+                    palette,
+                    app.new_rule_mode == RuleMode::Allowlist,
+                ))
+                .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(palette, 8.0));
+
+    let add_bar = row![
+        text_input("Ej. youtube.com, x.com, discord", &app.new_rule_pattern)
+            .on_input(Message::NewRulePatternChanged)
+            .on_submit(Message::AddRule)
+            .font(FONT_UI)
+            .padding([7, 10])
+            .size(12)
+            .style(tonal_input_style(palette)),
+        button(text("Añadir").size(11).font(FONT_UI_SEMIBOLD))
+            .padding([7, 12])
+            .style(accent_cta_style(palette, true, None))
+            .on_press(Message::AddRule),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let mut rules_col = column![
+        section_heading("Reglas de bloqueo", palette),
+        text("Dominios interceptados vía hosts y apps vigiladas en primer plano.")
+            .size(11)
+            .font(FONT_UI)
+            .color(palette.text_muted),
+        row![kind_capsule, Space::with_width(Length::Fill), mode_capsule]
+            .align_y(Alignment::Center),
+        add_bar,
+    ]
+    .spacing(8);
+
+    if app.rules.is_empty() {
+        rules_col = rules_col.push(
+            container(
+                text("Sin reglas personalizadas registradas.")
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(tonal_panel_style(palette, 8.0)),
+        );
+    } else {
+        for rule in &app.rules {
+            let mode_color = match rule.mode {
+                RuleMode::Blacklist => palette.friction_accent,
+                RuleMode::Allowlist => palette.break_accent,
+            };
+            let kind_tag = match rule.kind {
+                RuleKind::Domain => "DOM",
+                RuleKind::App => "APP",
+            };
+            let mode_tag = match rule.mode {
+                RuleMode::Blacklist => "BLK",
+                RuleMode::Allowlist => "ALW",
+            };
+            let pat = rule.pattern.clone();
+
+            rules_col = rules_col.push(
+                container(
+                    row![
+                        text(format!("{kind_tag} · {mode_tag}"))
+                            .size(10)
+                            .font(FONT_MONO_SEMIBOLD)
+                            .color(mode_color),
+                        text(rule.pattern.as_str())
+                            .size(12)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                        Space::with_width(Length::Fill),
+                        button(text("Quitar").size(11).font(FONT_UI_MEDIUM))
+                            .padding([4, 8])
+                            .style(tonal_button_style(palette, false))
+                            .on_press(Message::DeleteRule(pat)),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([7, 10])
+                .style(tonal_panel_style(palette, 8.0)),
+            );
+        }
+    }
+
+    rules_col.into()
+}
+
+fn section_heading<'a>(title: &'static str, palette: ThemePalette) -> Element<'a, Message> {
+    text(title)
+        .size(13)
+        .font(FONT_UI_SEMIBOLD)
+        .color(palette.text_primary)
+        .into()
+}
+
+fn toggle_row<'a>(
+    title: &'static str,
+    description: &'static str,
+    enabled: bool,
+    on_press: Message,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    container(
+        row![
+            column![
+                text(title)
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                text(description)
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            visual_switch(enabled, on_press, palette),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 12])
+    .style(tonal_panel_style(palette, 8.0))
+    .into()
+}
+
+fn visual_switch<'a>(
+    enabled: bool,
+    on_press: Message,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let knob = container(Space::new(Length::Fixed(16.0), Length::Fixed(16.0)))
+        .style(switch_knob_style(palette, enabled));
+
+    let state_label = text(if enabled { "ON" } else { "OFF" })
+        .size(10)
+        .font(FONT_UI_SEMIBOLD)
+        .color(if enabled {
+            palette.accent_fg
+        } else {
+            palette.text_primary
+        });
+
+    let track_inner = if enabled {
+        row![
+            Space::with_width(Length::Fixed(4.0)),
+            state_label,
+            Space::with_width(Length::Fill),
+            knob,
+        ]
+        .align_y(Alignment::Center)
+    } else {
+        row![
+            knob,
+            Space::with_width(Length::Fill),
+            state_label,
+            Space::with_width(Length::Fixed(4.0)),
+        ]
+        .align_y(Alignment::Center)
+    };
+
+    button(track_inner)
+        .width(Length::Fixed(56.0))
+        .height(Length::Fixed(24.0))
+        .padding([4, 4])
+        .style(switch_button_style(palette, enabled))
+        .on_press(on_press)
+        .into()
 }
 
 fn theme_chip<'a>(
@@ -514,7 +582,7 @@ fn theme_chip<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     button(text(label).size(11).font(FONT_UI_MEDIUM))
-        .padding([6, 10])
+        .padding([5, 9])
         .style(segmented_pill_style(palette, pref == active))
         .on_press(Message::ConfigThemeChanged(pref))
         .into()
@@ -527,9 +595,22 @@ fn anchor_chip<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     button(text(label).size(11).font(FONT_UI_MEDIUM))
-        .padding([6, 9])
+        .padding([5, 10])
         .style(segmented_pill_style(palette, anchor == active))
         .on_press(Message::ConfigBubbleAnchorChanged(anchor))
+        .into()
+}
+
+fn default_lock_chip<'a>(
+    label: &'static str,
+    level: LockLevel,
+    active: LockLevel,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    button(text(label).size(11).font(FONT_UI_MEDIUM))
+        .padding([5, 9])
+        .style(segmented_pill_style(palette, level == active))
+        .on_press(Message::SelectLockLevel(level))
         .into()
 }
 
@@ -543,24 +624,28 @@ fn stepper_row<'a>(
     container(
         row![
             text(label)
-                .size(13)
+                .size(12)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary),
             Space::with_width(Length::Fill),
-            button(text("-").size(13).font(FONT_UI_MEDIUM))
-                .padding([4, 10])
+            button(text("-").size(12).font(FONT_MONO_SEMIBOLD))
+                .padding([3, 9])
                 .style(tonal_button_style(palette, false))
                 .on_press(on_dec),
-            text(format!("{value}m"))
-                .size(13)
-                .font(FONT_UI_SEMIBOLD)
-                .color(palette.accent),
-            button(text("+").size(13).font(FONT_UI_MEDIUM))
-                .padding([4, 10])
+            container(
+                text(format!("{value}m"))
+                    .size(12)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .color(palette.accent),
+            )
+            .width(Length::Fixed(38.0))
+            .align_x(Alignment::Center),
+            button(text("+").size(12).font(FONT_MONO_SEMIBOLD))
+                .padding([3, 9])
                 .style(tonal_button_style(palette, false))
                 .on_press(on_inc),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(Alignment::Center),
     )
     .padding([8, 12])

@@ -21,6 +21,11 @@ pub enum SubscriptionEvent {
     Tray(TrayAction),
     HotkeyPressed,
     KeyEscape(window::Id),
+    KeyCaptured {
+        window_id: window::Id,
+        key: keyboard::Key,
+        modifiers: keyboard::Modifiers,
+    },
     WindowUnfocused(window::Id),
     WindowClosed(window::Id),
 }
@@ -30,7 +35,10 @@ pub const TRAY_ID_OPEN_CONFIGURATOR: &str = "open_configurator";
 pub const TRAY_ID_BRAIN_DUMP: &str = "brain_dump";
 pub const TRAY_ID_QUIT: &str = "quit";
 
-pub fn build_subscriptions(lock_active: bool) -> Subscription<SubscriptionEvent> {
+pub fn build_subscriptions(
+    lock_active: bool,
+    capturing_hotkey: bool,
+) -> Subscription<SubscriptionEvent> {
     let mut subs = vec![
         timer_subscription(),
         tray_subscription(),
@@ -38,6 +46,10 @@ pub fn build_subscriptions(lock_active: bool) -> Subscription<SubscriptionEvent>
         escape_key_subscription(),
         window_events_subscription(),
     ];
+
+    if capturing_hotkey {
+        subs.push(hotkey_capture_subscription());
+    }
 
     if lock_active {
         subs.push(window_watcher_subscription());
@@ -162,6 +174,23 @@ fn escape_key_subscription() -> Subscription<SubscriptionEvent> {
         }) = ev
         {
             Some(SubscriptionEvent::KeyEscape(window_id))
+        } else {
+            None
+        }
+    })
+}
+
+fn hotkey_capture_subscription() -> Subscription<SubscriptionEvent> {
+    event::listen_with(|ev, _status, window_id| {
+        if let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = ev {
+            if matches!(key, keyboard::Key::Named(keyboard::key::Named::Escape)) {
+                return None;
+            }
+            Some(SubscriptionEvent::KeyCaptured {
+                window_id,
+                key,
+                modifiers,
+            })
         } else {
             None
         }

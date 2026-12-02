@@ -52,6 +52,8 @@ pub struct ThemePalette {
     pub tooltip_bg: Color,
     pub text_primary: Color,
     pub text_muted: Color,
+    pub focus_accent: Color,
+    pub paused_accent: Color,
     pub flow_accent: Color,
     pub break_accent: Color,
     pub friction_accent: Color,
@@ -83,7 +85,9 @@ impl ThemePalette {
                 track_bg: rgba8(255, 255, 255, 0.18),
                 tooltip_bg: rgba8(28, 31, 38, 0.96),
                 text_primary: rgb8(248, 250, 252),
-                text_muted: rgb8(161, 169, 184),
+                text_muted: rgb8(180, 189, 204),
+                focus_accent: rgb8(16, 185, 129),
+                paused_accent: rgb8(245, 158, 11),
                 flow_accent: rgb8(139, 92, 246),
                 break_accent: rgb8(16, 185, 129),
                 friction_accent: rgb8(239, 68, 68),
@@ -104,7 +108,9 @@ impl ThemePalette {
                 track_bg: rgba8(15, 23, 42, 0.16),
                 tooltip_bg: rgba8(255, 255, 255, 0.96),
                 text_primary: rgb8(15, 23, 42),
-                text_muted: rgb8(71, 85, 105),
+                text_muted: rgb8(58, 70, 88),
+                focus_accent: rgb8(5, 150, 105),
+                paused_accent: rgb8(217, 119, 6),
                 flow_accent: rgb8(124, 58, 237),
                 break_accent: rgb8(5, 150, 105),
                 friction_accent: rgb8(220, 38, 38),
@@ -417,6 +423,70 @@ pub fn tonal_slider_style(
                 border_width: 0.0,
                 border_color: Color::TRANSPARENT,
             },
+        }
+    }
+}
+
+/// Switch visual tipo pill (ON / OFF) para toggles booleanos.
+pub fn switch_button_style(
+    palette: ThemePalette,
+    enabled: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let bg = if enabled {
+            let alpha = match status {
+                button::Status::Hovered => 1.0,
+                button::Status::Pressed => 0.85,
+                _ => 0.94,
+            };
+            Color {
+                a: alpha,
+                ..palette.accent
+            }
+        } else {
+            match status {
+                button::Status::Hovered => palette.tonal_hover,
+                button::Status::Pressed => palette.tonal_pressed,
+                _ => palette.track_bg,
+            }
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: if enabled {
+                palette.accent_fg
+            } else {
+                palette.text_primary
+            },
+            border: Border {
+                radius: 12.0.into(),
+                ..NO_BORDER
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
+/// Perilla circular del switch ON / OFF.
+pub fn switch_knob_style(
+    palette: ThemePalette,
+    enabled: bool,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| {
+        let color = if enabled {
+            palette.accent_fg
+        } else if palette.is_dark {
+            rgb8(248, 250, 252)
+        } else {
+            rgb8(255, 255, 255)
+        };
+        container::Style {
+            text_color: None,
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: 9.0.into(),
+                ..NO_BORDER
+            },
+            shadow: Shadow::default(),
         }
     }
 }

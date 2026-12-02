@@ -29,6 +29,12 @@ pub enum TimerEvent {
         focus_mins: u64,
         lock_level: LockLevel,
     },
+    StartFlow {
+        lock_level: LockLevel,
+    },
+    ExtendMinutes {
+        extra_mins: u64,
+    },
     Tick {
         had_recent_valid_activity: bool,
     },
@@ -201,6 +207,51 @@ impl TimerEngine {
                     total_secs,
                 };
                 Some(TimerTransition::StartedFocus)
+            }
+            TimerEvent::StartFlow { lock_level } => {
+                if !matches!(self.state, TimerState::Idle) {
+                    return None;
+                }
+                let max_extension_secs = self.config.max_flow_extension_mins.saturating_mul(60);
+                self.lock_level = lock_level;
+                self.paused = false;
+                self.session_focus_secs = 0;
+                self.session_flow_secs = 0;
+                self.state = TimerState::FlowExtension {
+                    elapsed_extra_secs: 0,
+                    max_extension_secs,
+                };
+                Some(TimerTransition::EnteredFlowExtension)
+            }
+            TimerEvent::ExtendMinutes { extra_mins } => {
+                let extra_secs = extra_mins.saturating_mul(60);
+                if extra_secs == 0 {
+                    return None;
+                }
+                match &mut self.state {
+                    TimerState::Focus {
+                        remaining_secs,
+                        total_secs,
+                    }
+                    | TimerState::ShortBreak {
+                        remaining_secs,
+                        total_secs,
+                    }
+                    | TimerState::LongBreak {
+                        remaining_secs,
+                        total_secs,
+                    } => {
+                        *remaining_secs = remaining_secs.saturating_add(extra_secs);
+                        *total_secs = total_secs.saturating_add(extra_secs);
+                    }
+                    TimerState::FlowExtension {
+                        max_extension_secs, ..
+                    } => {
+                        *max_extension_secs = max_extension_secs.saturating_add(extra_secs);
+                    }
+                    TimerState::Idle | TimerState::CircuitBreaker { .. } => {}
+                }
+                None
             }
             TimerEvent::Pause => {
                 if !matches!(self.state, TimerState::Idle) {
@@ -658,5 +709,47 @@ mod tests {
         assert_eq!(LockLevel::try_from(2).ok(), Some(LockLevel::Level2));
         assert_eq!(LockLevel::try_from(3).ok(), Some(LockLevel::Level3));
         assert!(LockLevel::try_from(0).is_err());
+    }
+
+    #[test]
+    fn start_flow_and_extend_minutes_work_on_the_fly() {
+        let mut engine = TimerEngine::new(TimerConfig::default(), LockLevel::Level1);
+        assert_eq!(
+            engine.handle(TimerEvent::StartFlow {
+                lock_level: LockLevel::Level2,
+            }),
+            Some(TimerTransition::EnteredFlowExtension)
+        );
+        assert!(engine.is_lock_active());
+        assert_eq!(
+            engine.state(),
+            &TimerState::FlowExtension {
+                elapsed_extra_secs: 0,
+                max_extension_secs: 60 * 60,
+            }
+        );
+
+        engine.handle(TimerEvent::ExtendMinutes { extra_mins: 5 });
+        assert_eq!(
+            engine.state(),
+            &TimerState::FlowExtension {
+                elapsed_extra_secs: 0,
+                max_extension_secs: 65 * 60,
+            }
+        );
+
+        engine.handle(TimerEvent::Stop);
+        engine.handle(TimerEvent::Start {
+            focus_mins: 5,
+            lock_level: LockLevel::Level1,
+        });
+        engine.handle(TimerEvent::ExtendMinutes { extra_mins: 5 });
+        assert_eq!(
+            engine.state(),
+            &TimerState::Focus {
+                remaining_secs: 10 * 60,
+                total_secs: 10 * 60,
+            }
+        );
     }
 }

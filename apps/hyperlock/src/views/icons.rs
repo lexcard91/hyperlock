@@ -12,7 +12,6 @@ pub enum IconKind {
     Pause,
     Stop,
     Close,
-    BreakCoffee,
 }
 
 const SVG_VOLUME_ON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>"#;
@@ -33,12 +32,6 @@ const SVG_STOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 
 const SVG_CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>"#;
 
-const SVG_COFFEE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>"#;
-
-pub fn view<'a>(kind: IconKind, color: Color) -> Element<'a, Message> {
-    view_sized(kind, color, 15.0)
-}
-
 pub fn view_sized<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Message> {
     let bytes: &'static [u8] = match kind {
         IconKind::Audio { active: true } => SVG_VOLUME_ON,
@@ -50,7 +43,6 @@ pub fn view_sized<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Me
         IconKind::Pause => SVG_PAUSE,
         IconKind::Stop => SVG_STOP,
         IconKind::Close => SVG_CLOSE,
-        IconKind::BreakCoffee => SVG_COFFEE,
     };
 
     svg(svg::Handle::from_memory(bytes))

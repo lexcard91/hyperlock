@@ -33,7 +33,7 @@ impl HorizonBar {
             palette,
         })
         .width(Length::Fill)
-        .height(Length::Fixed(8.0))
+        .height(Length::Fixed(6.0))
         .into()
     }
 }
@@ -50,10 +50,10 @@ impl canvas::Program<Message> for HorizonBar {
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let bar_height = 8.0_f32;
+        let bar_height = 6.0_f32;
         let y = (bounds.height - bar_height).max(0.0) / 2.0;
-        let track_size = Size::new(bounds.width.max(8.0), bar_height);
-        let radius = 4.0.into();
+        let track_size = Size::new(bounds.width.max(6.0), bar_height);
+        let radius = 3.0.into();
 
         // Pista tonal translúcida sin borde wireframe.
         let track = canvas::Path::rounded_rectangle(Point::new(0.0, y), track_size, radius);

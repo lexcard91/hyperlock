@@ -2,6 +2,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::GlobalHotKeyManager;
+use iced::keyboard;
 use iced::widget::text_input;
 use iced::{window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
@@ -15,7 +18,7 @@ use hyperlock_core::blocker::{
 };
 use hyperlock_core::{
     append_note, BlockDecision, BlockRule, BlockerEngine, LockLevel, RuleKind, RuleMode,
-    TimerConfig, TimerEngine, TimerEvent, TimerTransition,
+    TimerConfig, TimerEngine, TimerEvent, TimerState, TimerTransition,
 };
 use hyperlock_platform::{default_platform_provider, ActiveLockGuard, PlatformProvider};
 
@@ -23,11 +26,29 @@ use crate::audio::AudioController;
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
 use crate::views;
-use crate::views::configurator::ConfiguratorSection;
 
 const BUBBLE_WIDTH: f32 = 340.0;
-const BUBBLE_HEIGHT: f32 = 176.0;
+const BUBBLE_IDLE_HEIGHT: f32 = 196.0;
+const BUBBLE_ACTIVE_HEIGHT: f32 = 58.0;
 const BUBBLE_MARGIN: f32 = 16.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickPreset {
+    Mins5,
+    Mins25,
+    Mins45,
+    Flow,
+}
+
+impl QuickPreset {
+    pub fn from_mins(mins: u64) -> Self {
+        match mins {
+            5 => Self::Mins5,
+            25 => Self::Mins25,
+            _ => Self::Mins45,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -36,12 +57,14 @@ pub enum Message {
     TogglePin,
     OpenConfigurator,
     CloseConfigurator,
-    SelectConfiguratorSection(ConfiguratorSection),
     ToggleBrownNoise,
     ToggleShowSeconds,
+    SelectQuickPreset(QuickPreset),
     TaskIntentChanged(String),
+    StartRecentTask(usize),
     SelectLockLevel(LockLevel),
     StartSession,
+    ExtendFiveMinutes,
     TogglePauseSession,
     StopSession,
     AcknowledgeCircuitBreaker,
@@ -60,8 +83,11 @@ pub enum Message {
     ConfigThemeChanged(ThemePreference),
     ConfigBubbleAnchorChanged(BubbleAnchor),
     ConfigBrownNoiseVolumeChanged(f32),
+    ToggleHotkeyCapture,
+    ToggleManualHotkeyEdit,
     ConfigHotkeyChanged(String),
     SaveHotkeyConfig,
+    ResetDefaults,
     NewRuleKindChanged(RuleKind),
     NewRuleModeChanged(RuleMode),
     NewRulePatternChanged(String),
@@ -89,6 +115,8 @@ pub struct HyperlockApp {
     pub platform: Arc<dyn PlatformProvider>,
     pub lock_guard: Arc<ActiveLockGuard>,
     pub audio: AudioController,
+    pub hotkey_manager: Option<GlobalHotKeyManager>,
+    pub registered_hotkey: Option<HotKey>,
 
     pub system_accent_rgb: (u8, u8, u8),
     pub palette: ThemePalette,
@@ -103,15 +131,21 @@ pub struct HyperlockApp {
     pub friction_window: Option<window::Id>,
     pub braindump_window: Option<window::Id>,
 
-    pub configurator_section: ConfiguratorSection,
+    pub quick_preset: QuickPreset,
+    pub selected_focus_mins: u64,
     pub task_intent: String,
+    pub recent_tasks: Vec<String>,
     pub active_session_id: Option<String>,
     pub last_valid_activity_at: Option<Instant>,
     pub bypassed_grace: Option<(String, Instant)>,
 
     pub status_banner: Option<String>,
+    pub banner_expires_at: Option<Instant>,
     pub braindump_input: String,
     pub friction: FrictionState,
+
+    pub capturing_hotkey: bool,
+    pub manual_hotkey_edit: bool,
 
     pub new_rule_kind: RuleKind,
     pub new_rule_mode: RuleMode,
@@ -119,7 +153,10 @@ pub struct HyperlockApp {
 }
 
 impl HyperlockApp {
-    pub fn initialize() -> (Self, Task<Message>) {
+    pub fn initialize(
+        hotkey_manager: Option<GlobalHotKeyManager>,
+        registered_hotkey: Option<HotKey>,
+    ) -> (Self, Task<Message>) {
         let mut status_banner: Option<String> = None;
 
         let config = match AppConfig::load_or_init() {
@@ -143,6 +180,7 @@ impl HyperlockApp {
         let db_rules = db.list_block_rules().unwrap_or_default();
         let rules = map_db_rules(&db_rules);
         let blocker = BlockerEngine::new(rules.clone());
+        let recent_tasks = load_recent_tasks(&db);
 
         let default_lock =
             LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
@@ -159,6 +197,11 @@ impl HyperlockApp {
         }
 
         let audio = AudioController::new(config.brown_noise_volume);
+        let quick_preset = QuickPreset::from_mins(config.focus_duration_mins);
+        let selected_focus_mins = config.focus_duration_mins;
+        let banner_expires_at = status_banner
+            .as_ref()
+            .map(|_| Instant::now() + Duration::from_secs(4));
 
         let mut app = Self {
             config,
@@ -169,6 +212,8 @@ impl HyperlockApp {
             platform,
             lock_guard,
             audio,
+            hotkey_manager,
+            registered_hotkey,
             system_accent_rgb,
             palette,
             bubble_window: None,
@@ -179,14 +224,19 @@ impl HyperlockApp {
             configurator_window: None,
             friction_window: None,
             braindump_window: None,
-            configurator_section: ConfiguratorSection::Rules,
+            quick_preset,
+            selected_focus_mins,
             task_intent: String::new(),
+            recent_tasks,
             active_session_id: None,
             last_valid_activity_at: None,
             bypassed_grace: None,
             status_banner,
+            banner_expires_at,
             braindump_input: String::new(),
             friction: FrictionState::default(),
+            capturing_hotkey: false,
+            manual_hotkey_edit: false,
             new_rule_kind: RuleKind::Domain,
             new_rule_mode: RuleMode::Blacklist,
             new_rule_pattern: String::new(),
@@ -218,7 +268,8 @@ impl HyperlockApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        build_subscriptions(self.timer.is_lock_active()).map(Message::Subscription)
+        build_subscriptions(self.timer.is_lock_active(), self.capturing_hotkey)
+            .map(Message::Subscription)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -240,19 +291,16 @@ impl HyperlockApp {
             }
             Message::OpenConfigurator => self.open_configurator_window(),
             Message::CloseConfigurator => {
+                self.capturing_hotkey = false;
                 if let Some(id) = self.configurator_window.take() {
                     window::close(id)
                 } else {
                     Task::none()
                 }
             }
-            Message::SelectConfiguratorSection(section) => {
-                self.configurator_section = section;
-                Task::none()
-            }
             Message::ToggleBrownNoise => {
                 if !self.audio.is_audio_available() {
-                    self.status_banner = Some("Dispositivo de audio no disponible".to_string());
+                    self.set_status_banner("Dispositivo de audio no disponible");
                 } else {
                     self.audio.toggle();
                 }
@@ -263,8 +311,25 @@ impl HyperlockApp {
                 let _ = self.config.save();
                 Task::none()
             }
+            Message::SelectQuickPreset(preset) => {
+                self.quick_preset = preset;
+                match preset {
+                    QuickPreset::Mins5 => self.selected_focus_mins = 5,
+                    QuickPreset::Mins25 => self.selected_focus_mins = 25,
+                    QuickPreset::Mins45 => self.selected_focus_mins = 45,
+                    QuickPreset::Flow => {}
+                }
+                Task::none()
+            }
             Message::TaskIntentChanged(val) => {
                 self.task_intent = val;
+                Task::none()
+            }
+            Message::StartRecentTask(idx) => {
+                if let Some(task) = self.recent_tasks.get(idx).cloned() {
+                    self.task_intent = task;
+                    return self.start_session();
+                }
                 Task::none()
             }
             Message::SelectLockLevel(level) => {
@@ -274,6 +339,12 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::StartSession => self.start_session(),
+            Message::ExtendFiveMinutes => {
+                self.timer
+                    .handle(TimerEvent::ExtendMinutes { extra_mins: 5 });
+                self.set_status_banner("+5m añadidos");
+                Task::none()
+            }
             Message::TogglePauseSession => {
                 if self.timer.is_paused() {
                     self.timer.handle(TimerEvent::Resume);
@@ -301,10 +372,9 @@ impl HyperlockApp {
             Message::SubmitBrainDump => {
                 let note = std::mem::take(&mut self.braindump_input);
                 if let Err(err) = append_note(&note) {
-                    self.status_banner = Some(format!("Error al guardar nota: {err}"));
+                    self.set_status_banner(format!("Error al guardar nota: {err}"));
                 } else if !note.trim().is_empty() {
-                    self.status_banner =
-                        Some("Nota guardada en ~/Hyperlock/brain-dump.md".to_string());
+                    self.set_status_banner("Nota guardada en ~/Hyperlock/brain-dump.md");
                 }
                 if let Some(id) = self.braindump_window.take() {
                     window::close(id)
@@ -336,6 +406,8 @@ impl HyperlockApp {
             Message::ConfigFocusMinsStep(delta) => {
                 self.config.focus_duration_mins =
                     apply_step(self.config.focus_duration_mins, delta, 5, 180);
+                self.selected_focus_mins = self.config.focus_duration_mins;
+                self.quick_preset = QuickPreset::from_mins(self.config.focus_duration_mins);
                 self.sync_config_to_timer();
                 Task::none()
             }
@@ -383,21 +455,30 @@ impl HyperlockApp {
                 let _ = self.config.save();
                 Task::none()
             }
+            Message::ToggleHotkeyCapture => {
+                self.capturing_hotkey = !self.capturing_hotkey;
+                if self.capturing_hotkey {
+                    self.manual_hotkey_edit = false;
+                }
+                Task::none()
+            }
+            Message::ToggleManualHotkeyEdit => {
+                self.manual_hotkey_edit = !self.manual_hotkey_edit;
+                if self.manual_hotkey_edit {
+                    self.capturing_hotkey = false;
+                }
+                Task::none()
+            }
             Message::ConfigHotkeyChanged(val) => {
                 self.config.brain_dump_hotkey = val;
                 Task::none()
             }
             Message::SaveHotkeyConfig => {
-                if let Err(err) = self.config.save() {
-                    self.status_banner = Some(format!("No se pudo guardar atajo: {err}"));
-                } else {
-                    self.status_banner = Some(
-                        "Atajo guardado en config.toml (se aplicará al reiniciar Hyperlock)"
-                            .to_string(),
-                    );
-                }
+                let candidate = self.config.brain_dump_hotkey.trim().to_string();
+                self.apply_and_save_hotkey(&candidate);
                 Task::none()
             }
+            Message::ResetDefaults => self.reset_defaults(),
             Message::NewRuleKindChanged(kind) => {
                 self.new_rule_kind = kind;
                 Task::none()
@@ -426,7 +507,7 @@ impl HyperlockApp {
                         pattern: raw,
                         list_mode,
                     }) {
-                        self.status_banner = Some(format!("Regla inválida: {err}"));
+                        self.set_status_banner(format!("Regla inválida: {err}"));
                     } else {
                         self.new_rule_pattern.clear();
                         self.reload_rules();
@@ -457,6 +538,11 @@ impl HyperlockApp {
         }
     }
 
+    fn set_status_banner(&mut self, msg: impl Into<String>) {
+        self.status_banner = Some(msg.into());
+        self.banner_expires_at = Some(Instant::now() + Duration::from_secs(3));
+    }
+
     fn handle_subscription(&mut self, event: SubscriptionEvent) -> Task<Message> {
         match event {
             SubscriptionEvent::TimerTick => self.on_timer_tick(),
@@ -472,16 +558,44 @@ impl HyperlockApp {
             },
             SubscriptionEvent::HotkeyPressed => self.open_braindump_window(),
             SubscriptionEvent::KeyEscape(win_id) => {
+                if self.capturing_hotkey && Some(win_id) == self.configurator_window {
+                    self.capturing_hotkey = false;
+                    return Task::none();
+                }
                 if Some(win_id) == self.braindump_window {
                     self.braindump_input.clear();
                     self.braindump_window = None;
                     window::close(win_id)
                 } else if Some(win_id) == self.configurator_window {
+                    self.capturing_hotkey = false;
                     self.configurator_window = None;
                     window::close(win_id)
                 } else {
                     Task::none()
                 }
+            }
+            SubscriptionEvent::KeyCaptured {
+                window_id,
+                key,
+                modifiers,
+            } => {
+                if !self.capturing_hotkey || Some(window_id) != self.configurator_window {
+                    return Task::none();
+                }
+                if is_modifier_only_key(&key) {
+                    return Task::none();
+                }
+                match hotkey_string_from_iced(&key, modifiers) {
+                    Some(combo) => {
+                        self.capturing_hotkey = false;
+                        self.config.brain_dump_hotkey = combo.clone();
+                        self.apply_and_save_hotkey(&combo);
+                    }
+                    None => {
+                        self.set_status_banner("Incluye Ctrl, Alt o Shift + una tecla válida");
+                    }
+                }
+                Task::none()
             }
             SubscriptionEvent::WindowUnfocused(win_id) => {
                 if Some(win_id) == self.bubble_window && !self.is_pinned && self.bubble_visible {
@@ -502,6 +616,7 @@ impl HyperlockApp {
                     self.bubble_window = None;
                     self.bubble_visible = false;
                 } else if Some(win_id) == self.configurator_window {
+                    self.capturing_hotkey = false;
                     self.configurator_window = None;
                 } else if Some(win_id) == self.friction_window {
                     self.friction_window = None;
@@ -511,6 +626,70 @@ impl HyperlockApp {
                 Task::none()
             }
         }
+    }
+
+    fn apply_and_save_hotkey(&mut self, combo: &str) {
+        let Ok(new_hk) = combo.parse::<HotKey>() else {
+            self.set_status_banner("Atajo inválido (ej. Control+Shift+Space)");
+            return;
+        };
+
+        let mut registered_live = false;
+        if let Some(mgr) = &self.hotkey_manager {
+            let prev = self.registered_hotkey.take();
+            if let Some(prev_hk) = prev {
+                let _ = mgr.unregister(prev_hk);
+            }
+            match mgr.register(new_hk) {
+                Ok(()) => {
+                    self.registered_hotkey = Some(new_hk);
+                    registered_live = true;
+                }
+                Err(err) => {
+                    if let Some(prev_hk) = prev {
+                        if mgr.register(prev_hk).is_ok() {
+                            self.registered_hotkey = Some(prev_hk);
+                        }
+                    }
+                    self.set_status_banner(format!("Atajo en uso o no disponible: {err}"));
+                    return;
+                }
+            }
+        }
+
+        self.config.brain_dump_hotkey = combo.to_string();
+        if let Err(err) = self.config.save() {
+            self.set_status_banner(format!("No se pudo guardar atajo: {err}"));
+        } else if registered_live {
+            self.set_status_banner(format!("Atajo activo: {combo}"));
+        } else {
+            self.set_status_banner(format!("Atajo guardado: {combo}"));
+        }
+        self.manual_hotkey_edit = false;
+    }
+
+    fn reset_defaults(&mut self) -> Task<Message> {
+        self.config = AppConfig::default();
+        self.capturing_hotkey = false;
+        self.manual_hotkey_edit = false;
+        self.selected_focus_mins = self.config.focus_duration_mins;
+        self.quick_preset = QuickPreset::from_mins(self.config.focus_duration_mins);
+
+        let default_lock =
+            LockLevel::try_from(self.config.default_lock_level).unwrap_or(LockLevel::Level1);
+        self.timer.set_lock_level(default_lock);
+        self.sync_config_to_timer();
+        self.audio.set_volume(self.config.brown_noise_volume);
+
+        let hotkey = self.config.brain_dump_hotkey.clone();
+        self.apply_and_save_hotkey(&hotkey);
+        self.set_status_banner("Valores por defecto restablecidos");
+
+        self.refresh_palette();
+        Task::batch([
+            self.sync_bubble_geometry(),
+            self.reapply_open_windows_vibrancy(),
+        ])
     }
 
     fn refresh_palette(&mut self) {
@@ -550,7 +729,12 @@ impl HyperlockApp {
         self.task_intent = intent.clone();
 
         let level = self.timer.lock_level();
-        let focus_mins = self.config.focus_duration_mins;
+        let is_flow_start = self.quick_preset == QuickPreset::Flow;
+        let focus_mins = if is_flow_start {
+            self.config.max_flow_extension_mins
+        } else {
+            self.selected_focus_mins
+        };
         let session_id = Uuid::new_v4().to_string();
 
         if let Err(err) = self.db.create_session(&SessionRecord {
@@ -563,30 +747,45 @@ impl HyperlockApp {
             started_at: Utc::now().to_rfc3339(),
             ended_at: None,
         }) {
-            self.status_banner = Some(format!("No se pudo registrar sesión: {err}"));
+            self.set_status_banner(format!("No se pudo registrar sesión: {err}"));
         } else {
             self.active_session_id = Some(session_id);
+            self.recent_tasks = load_recent_tasks(&self.db);
         }
 
         self.last_valid_activity_at = Some(Instant::now());
         self.bypassed_grace = None;
-        self.timer.handle(TimerEvent::Start {
-            focus_mins,
-            lock_level: level,
-        });
+        if is_flow_start {
+            self.timer
+                .handle(TimerEvent::StartFlow { lock_level: level });
+        } else {
+            self.timer.handle(TimerEvent::Start {
+                focus_mins,
+                lock_level: level,
+            });
+        }
 
         let domains = self.blocker.blacklisted_domains();
         if let Err(err) = self.lock_guard.activate(&domains) {
-            self.status_banner = Some(format!("Aviso de sistema: {err}"));
+            self.set_status_banner(format!("Aviso de sistema: {err}"));
         } else {
             self.status_banner = None;
+            self.banner_expires_at = None;
         }
-        Task::none()
+
+        self.sync_bubble_geometry()
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
         if self.config.theme == ThemePreference::System {
             self.refresh_palette();
+        }
+
+        if let Some(exp) = self.banner_expires_at {
+            if Instant::now() >= exp {
+                self.status_banner = None;
+                self.banner_expires_at = None;
+            }
         }
 
         if self.friction_window.is_some() {
@@ -735,13 +934,17 @@ impl HyperlockApp {
             let _ =
                 self.db
                     .end_session(&session_id, focus_mins, flow_mins, &Utc::now().to_rfc3339());
+            self.recent_tasks = load_recent_tasks(&self.db);
         }
-        self.release_locks_and_close_friction()
+        Task::batch([
+            self.release_locks_and_close_friction(),
+            self.sync_bubble_geometry(),
+        ])
     }
 
     fn release_locks_and_close_friction(&mut self) -> Task<Message> {
         if let Err(err) = self.lock_guard.deactivate() {
-            self.status_banner = Some(format!("Restauración con aviso: {err}"));
+            self.set_status_banner(format!("Restauración con aviso: {err}"));
         }
         if let Some(id) = self.friction_window.take() {
             window::close(id)
@@ -760,6 +963,26 @@ impl HyperlockApp {
         let db_rules = self.db.list_block_rules().unwrap_or_default();
         self.rules = map_db_rules(&db_rules);
         self.blocker = BlockerEngine::new(self.rules.clone());
+    }
+
+    fn current_bubble_height(&self) -> f32 {
+        if matches!(self.timer.state(), TimerState::Idle) {
+            BUBBLE_IDLE_HEIGHT
+        } else {
+            BUBBLE_ACTIVE_HEIGHT
+        }
+    }
+
+    fn sync_bubble_geometry(&self) -> Task<Message> {
+        let Some(id) = self.bubble_window else {
+            return Task::none();
+        };
+        let size = Size::new(BUBBLE_WIDTH, self.current_bubble_height());
+        let mut tasks = vec![window::resize(id, size)];
+        if let Some(pos) = self.compute_anchored_point() {
+            tasks.push(window::move_to(id, pos));
+        }
+        Task::batch(tasks)
     }
 
     fn toggle_bubble_window(&mut self) -> Task<Message> {
@@ -785,8 +1008,10 @@ impl HyperlockApp {
                 } else {
                     window::Level::Normal
                 };
+                let size = Size::new(BUBBLE_WIDTH, self.current_bubble_height());
                 let mut tasks = vec![
                     window::change_mode(id, window::Mode::Windowed),
+                    window::resize(id, size),
                     window::change_level(id, level),
                     window::gain_focus(id),
                 ];
@@ -802,6 +1027,7 @@ impl HyperlockApp {
 
     fn compute_anchored_point(&self) -> Option<Point> {
         let area = self.platform.primary_work_area()?;
+        let height = self.current_bubble_height();
         let x = (area.x + area.width - BUBBLE_WIDTH - BUBBLE_MARGIN).max(area.x + BUBBLE_MARGIN);
         let top_right = match self.config.bubble_anchor {
             BubbleAnchor::TopRight => true,
@@ -811,7 +1037,7 @@ impl HyperlockApp {
         let y = if top_right {
             area.y + BUBBLE_MARGIN
         } else {
-            (area.y + area.height - BUBBLE_HEIGHT - BUBBLE_MARGIN).max(area.y + BUBBLE_MARGIN)
+            (area.y + area.height - height - BUBBLE_MARGIN).max(area.y + BUBBLE_MARGIN)
         };
         Some(Point::new(x, y))
     }
@@ -845,6 +1071,7 @@ impl HyperlockApp {
             self.bubble_shown_at = Some(Instant::now());
             return Task::batch([
                 window::change_mode(id, window::Mode::Windowed),
+                self.sync_bubble_geometry(),
                 window::gain_focus(id),
             ]);
         }
@@ -854,7 +1081,7 @@ impl HyperlockApp {
             window::Level::Normal
         };
         let settings = resident_window_settings(
-            Size::new(BUBBLE_WIDTH, BUBBLE_HEIGHT),
+            Size::new(BUBBLE_WIDTH, self.current_bubble_height()),
             self.bubble_window_position(),
             level,
         );
@@ -877,7 +1104,7 @@ impl HyperlockApp {
             return window::gain_focus(id);
         }
         let settings = resident_window_settings(
-            Size::new(680.0, 520.0),
+            Size::new(460.0, 500.0),
             window::Position::Centered,
             window::Level::Normal,
         );
@@ -938,6 +1165,120 @@ impl HyperlockApp {
             text_input::focus(views::braindump::input_id()),
         ])
     }
+}
+
+fn load_recent_tasks(db: &Database) -> Vec<String> {
+    let Ok(sessions) = db.list_sessions(20) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for s in sessions {
+        let trimmed = s.task_intent.trim();
+        if trimmed.is_empty() || trimmed == "Sesión de enfoque profundo" {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
+            out.push(trimmed.to_string());
+            if out.len() >= 2 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn is_modifier_only_key(key: &keyboard::Key) -> bool {
+    matches!(
+        key,
+        keyboard::Key::Named(
+            keyboard::key::Named::Shift
+                | keyboard::key::Named::Control
+                | keyboard::key::Named::Alt
+                | keyboard::key::Named::AltGraph
+                | keyboard::key::Named::Super
+                | keyboard::key::Named::Meta
+                | keyboard::key::Named::Hyper
+                | keyboard::key::Named::CapsLock
+                | keyboard::key::Named::NumLock
+                | keyboard::key::Named::ScrollLock
+                | keyboard::key::Named::Fn
+                | keyboard::key::Named::FnLock
+        )
+    )
+}
+
+fn hotkey_string_from_iced(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Option<String> {
+    let key_part = match key {
+        keyboard::Key::Named(named) => match named {
+            keyboard::key::Named::Space => "Space".to_string(),
+            keyboard::key::Named::Enter => "Enter".to_string(),
+            keyboard::key::Named::Tab => "Tab".to_string(),
+            keyboard::key::Named::Backspace => "Backspace".to_string(),
+            keyboard::key::Named::Delete => "Delete".to_string(),
+            keyboard::key::Named::Insert => "Insert".to_string(),
+            keyboard::key::Named::Home => "Home".to_string(),
+            keyboard::key::Named::End => "End".to_string(),
+            keyboard::key::Named::PageUp => "PageUp".to_string(),
+            keyboard::key::Named::PageDown => "PageDown".to_string(),
+            keyboard::key::Named::ArrowUp => "ArrowUp".to_string(),
+            keyboard::key::Named::ArrowDown => "ArrowDown".to_string(),
+            keyboard::key::Named::ArrowLeft => "ArrowLeft".to_string(),
+            keyboard::key::Named::ArrowRight => "ArrowRight".to_string(),
+            keyboard::key::Named::F1 => "F1".to_string(),
+            keyboard::key::Named::F2 => "F2".to_string(),
+            keyboard::key::Named::F3 => "F3".to_string(),
+            keyboard::key::Named::F4 => "F4".to_string(),
+            keyboard::key::Named::F5 => "F5".to_string(),
+            keyboard::key::Named::F6 => "F6".to_string(),
+            keyboard::key::Named::F7 => "F7".to_string(),
+            keyboard::key::Named::F8 => "F8".to_string(),
+            keyboard::key::Named::F9 => "F9".to_string(),
+            keyboard::key::Named::F10 => "F10".to_string(),
+            keyboard::key::Named::F11 => "F11".to_string(),
+            keyboard::key::Named::F12 => "F12".to_string(),
+            _ => return None,
+        },
+        keyboard::Key::Character(ch) => {
+            let trimmed = ch.trim();
+            if trimmed.chars().count() != 1 {
+                return None;
+            }
+            let c = trimmed.chars().next()?;
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase().to_string()
+            } else {
+                return None;
+            }
+        }
+        keyboard::Key::Unidentified => return None,
+    };
+
+    let has_primary_mod = modifiers.control() || modifiers.alt() || modifiers.logo();
+    let is_function_key = key_part.starts_with('F') && key_part.len() >= 2;
+    if !has_primary_mod && !(modifiers.shift() && is_function_key) {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    if modifiers.control() {
+        parts.push("Control".to_string());
+    }
+    if modifiers.alt() {
+        parts.push("Alt".to_string());
+    }
+    if modifiers.shift() {
+        parts.push("Shift".to_string());
+    }
+    if modifiers.logo() {
+        parts.push("Super".to_string());
+    }
+    parts.push(key_part);
+
+    let candidate = parts.join("+");
+    candidate.parse::<HotKey>().ok().map(|_| candidate)
 }
 
 fn resident_window_settings(

@@ -17,15 +17,11 @@ use crate::subscriptions::{
 };
 use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
 
-struct SystemIntegrations {
-    _tray_icon: Option<TrayIcon>,
-    _hotkey_manager: Option<GlobalHotKeyManager>,
-}
-
 fn main() -> iced::Result {
     // Configure resident accessory policy before starting tray/daemon (hides Dock icon on macOS).
     let _ = default_platform_provider().configure_resident_app();
-    let _integrations = init_system_integrations();
+    let _tray_icon = init_tray_icon();
+    let (hotkey_manager, registered_hotkey) = init_global_hotkey();
 
     iced::daemon(
         HyperlockApp::title,
@@ -37,16 +33,7 @@ fn main() -> iced::Result {
     .subscription(HyperlockApp::subscription)
     .style(HyperlockApp::style)
     .antialiasing(true)
-    .run_with(HyperlockApp::initialize)
-}
-
-fn init_system_integrations() -> SystemIntegrations {
-    let tray = init_tray_icon();
-    let hotkey = init_global_hotkey();
-    SystemIntegrations {
-        _tray_icon: tray,
-        _hotkey_manager: hotkey,
-    }
+    .run_with(move || HyperlockApp::initialize(hotkey_manager, registered_hotkey))
 }
 
 fn init_tray_icon() -> Option<TrayIcon> {
@@ -94,12 +81,12 @@ fn init_tray_icon() -> Option<TrayIcon> {
     }
 }
 
-fn init_global_hotkey() -> Option<GlobalHotKeyManager> {
+fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
     let manager = match GlobalHotKeyManager::new() {
         Ok(mgr) => mgr,
         Err(err) => {
             eprintln!("hyperlock: global hotkey manager unavailable: {err}");
-            return None;
+            return (None, None);
         }
     };
 
@@ -110,9 +97,9 @@ fn init_global_hotkey() -> Option<GlobalHotKeyManager> {
 
     if let Err(err) = manager.register(hotkey) {
         eprintln!("hyperlock: unable to register brain dump hotkey: {err}");
-        return None;
+        return (Some(manager), None);
     }
-    Some(manager)
+    (Some(manager), Some(hotkey))
 }
 
 fn build_procedural_tray_icon() -> Option<Icon> {
