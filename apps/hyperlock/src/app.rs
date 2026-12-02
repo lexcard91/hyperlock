@@ -96,6 +96,7 @@ pub struct HyperlockApp {
     pub bubble_window: Option<window::Id>,
     pub bubble_visible: bool,
     pub bubble_shown_at: Option<Instant>,
+    pub bubble_hidden_by_blur_at: Option<Instant>,
     pub is_pinned: bool,
 
     pub configurator_window: Option<window::Id>,
@@ -173,6 +174,7 @@ impl HyperlockApp {
             bubble_window: None,
             bubble_visible: false,
             bubble_shown_at: None,
+            bubble_hidden_by_blur_at: None,
             is_pinned: false,
             configurator_window: None,
             friction_window: None,
@@ -485,10 +487,11 @@ impl HyperlockApp {
                 if Some(win_id) == self.bubble_window && !self.is_pinned && self.bubble_visible {
                     let within_grace = self
                         .bubble_shown_at
-                        .map(|shown| shown.elapsed() < Duration::from_millis(250))
+                        .map(|shown| shown.elapsed() < Duration::from_millis(350))
                         .unwrap_or(false);
                     if !within_grace {
                         self.bubble_visible = false;
+                        self.bubble_hidden_by_blur_at = Some(Instant::now());
                         return window::change_mode(win_id, window::Mode::Hidden);
                     }
                 }
@@ -763,8 +766,17 @@ impl HyperlockApp {
         if let Some(id) = self.bubble_window {
             if self.bubble_visible {
                 self.bubble_visible = false;
+                self.bubble_hidden_by_blur_at = None;
                 window::change_mode(id, window::Mode::Hidden)
             } else {
+                let just_blurred_by_tray_click = self
+                    .bubble_hidden_by_blur_at
+                    .take()
+                    .map(|t| t.elapsed() < Duration::from_millis(220))
+                    .unwrap_or(false);
+                if just_blurred_by_tray_click {
+                    return Task::none();
+                }
                 self.refresh_palette();
                 self.bubble_visible = true;
                 self.bubble_shown_at = Some(Instant::now());

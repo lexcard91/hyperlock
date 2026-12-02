@@ -81,6 +81,7 @@ fn init_tray_icon() -> Option<TrayIcon> {
     let icon = build_procedural_tray_icon()?;
     match TrayIconBuilder::new()
         .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
         .with_tooltip("Hyperlock")
         .with_icon(icon)
         .build()

@@ -49,6 +49,7 @@ pub struct ThemePalette {
     pub capsule_bg: Color,
     pub pill_active: Color,
     pub track_bg: Color,
+    pub tooltip_bg: Color,
     pub text_primary: Color,
     pub text_muted: Color,
     pub flow_accent: Color,
@@ -71,17 +72,18 @@ impl ThemePalette {
                 is_dark: true,
                 accent,
                 accent_fg,
-                canvas_glass: rgba8(18, 20, 24, 0.80),
-                shell_border: rgba8(255, 255, 255, 0.09),
-                surface_subtle: rgba8(255, 255, 255, 0.04),
-                tonal_rest: rgba8(255, 255, 255, 0.05),
-                tonal_hover: rgba8(255, 255, 255, 0.10),
-                tonal_pressed: rgba8(255, 255, 255, 0.15),
-                capsule_bg: rgba8(0, 0, 0, 0.26),
-                pill_active: rgba8(255, 255, 255, 0.13),
-                track_bg: rgba8(255, 255, 255, 0.08),
-                text_primary: rgb8(243, 244, 246),
-                text_muted: rgb8(156, 163, 175),
+                canvas_glass: rgba8(20, 22, 27, 0.90),
+                shell_border: rgba8(255, 255, 255, 0.10),
+                surface_subtle: rgba8(255, 255, 255, 0.07),
+                tonal_rest: rgba8(255, 255, 255, 0.08),
+                tonal_hover: rgba8(255, 255, 255, 0.15),
+                tonal_pressed: rgba8(255, 255, 255, 0.20),
+                capsule_bg: rgba8(0, 0, 0, 0.36),
+                pill_active: rgba8(255, 255, 255, 0.18),
+                track_bg: rgba8(255, 255, 255, 0.18),
+                tooltip_bg: rgba8(28, 31, 38, 0.96),
+                text_primary: rgb8(248, 250, 252),
+                text_muted: rgb8(161, 169, 184),
                 flow_accent: rgb8(139, 92, 246),
                 break_accent: rgb8(16, 185, 129),
                 friction_accent: rgb8(239, 68, 68),
@@ -91,17 +93,18 @@ impl ThemePalette {
                 is_dark: false,
                 accent,
                 accent_fg,
-                canvas_glass: rgba8(248, 250, 252, 0.80),
-                shell_border: rgba8(15, 23, 42, 0.09),
-                surface_subtle: rgba8(15, 23, 42, 0.04),
-                tonal_rest: rgba8(15, 23, 42, 0.05),
-                tonal_hover: rgba8(15, 23, 42, 0.10),
-                tonal_pressed: rgba8(15, 23, 42, 0.14),
-                capsule_bg: rgba8(15, 23, 42, 0.06),
-                pill_active: rgba8(255, 255, 255, 0.86),
-                track_bg: rgba8(15, 23, 42, 0.08),
-                text_primary: rgb8(17, 24, 39),
-                text_muted: rgb8(100, 116, 139),
+                canvas_glass: rgba8(246, 248, 251, 0.90),
+                shell_border: rgba8(15, 23, 42, 0.10),
+                surface_subtle: rgba8(15, 23, 42, 0.06),
+                tonal_rest: rgba8(15, 23, 42, 0.07),
+                tonal_hover: rgba8(15, 23, 42, 0.13),
+                tonal_pressed: rgba8(15, 23, 42, 0.18),
+                capsule_bg: rgba8(15, 23, 42, 0.08),
+                pill_active: rgb8(255, 255, 255),
+                track_bg: rgba8(15, 23, 42, 0.16),
+                tooltip_bg: rgba8(255, 255, 255, 0.96),
+                text_primary: rgb8(15, 23, 42),
+                text_muted: rgb8(71, 85, 105),
                 flow_accent: rgb8(124, 58, 237),
                 break_accent: rgb8(5, 150, 105),
                 friction_accent: rgb8(220, 38, 38),
@@ -111,9 +114,9 @@ impl ThemePalette {
 
     pub fn vibrancy_tint(&self) -> (u8, u8, u8, u8) {
         if self.is_dark {
-            (18, 20, 24, 205)
+            (20, 22, 27, 225)
         } else {
-            (248, 250, 252, 195)
+            (246, 248, 251, 220)
         }
     }
 }
@@ -123,7 +126,7 @@ fn contrast_foreground((r, g, b): (u8, u8, u8)) -> Color {
         + 0.7152 * (f32::from(g) / 255.0)
         + 0.0722 * (f32::from(b) / 255.0);
     if luminance > 0.62 {
-        rgb8(17, 24, 39)
+        rgb8(15, 23, 42)
     } else {
         rgb8(255, 255, 255)
     }
@@ -140,20 +143,28 @@ const NO_BORDER: Border = Border {
     },
 };
 
-/// Carcasa exterior de la ventana con borde especular ultra sutil.
+/// Carcasa exterior alineada al radio nativo de cada SO (8px en Windows DWM para evitar doble redondez).
 pub fn glass_shell_style(
     palette: ThemePalette,
-    radius: f32,
+    radius_non_windows: f32,
 ) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| container::Style {
-        text_color: Some(palette.text_primary),
-        background: Some(Background::Color(palette.canvas_glass)),
-        border: Border {
-            color: palette.shell_border,
-            width: 1.0,
-            radius: radius.into(),
-        },
-        shadow: Shadow::default(),
+    move |_theme| {
+        let (radius, border_width, border_color) = if cfg!(target_os = "windows") {
+            // DWM `DWMWCP_ROUND` ya recorta la ventana a ~8px y dibuja su borde nativo.
+            (8.0, 0.0, Color::TRANSPARENT)
+        } else {
+            (radius_non_windows, 1.0, palette.shell_border)
+        };
+        container::Style {
+            text_color: Some(palette.text_primary),
+            background: Some(Background::Color(palette.canvas_glass)),
+            border: Border {
+                color: border_color,
+                width: border_width,
+                radius: radius.into(),
+            },
+            shadow: Shadow::default(),
+        }
     }
 }
 
@@ -181,6 +192,20 @@ pub fn capsule_style(palette: ThemePalette, radius: f32) -> impl Fn(&Theme) -> c
         border: Border {
             radius: radius.into(),
             ..NO_BORDER
+        },
+        shadow: Shadow::default(),
+    }
+}
+
+/// Estilo compacto para tooltips nativos sin borde ruidoso.
+pub fn tooltip_box_style(palette: ThemePalette) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.tooltip_bg)),
+        border: Border {
+            color: palette.shell_border,
+            width: 1.0,
+            radius: 6.0.into(),
         },
         shadow: Shadow::default(),
     }
@@ -220,7 +245,7 @@ pub fn tonal_button_style(
     }
 }
 
-/// Botón de ícono compacto en header (transparente en reposo, tonal 0.10 en hover).
+/// Botón de ícono compacto en header (transparente en reposo, tonal en hover).
 pub fn header_icon_button_style(
     palette: ThemePalette,
     active: bool,
@@ -230,7 +255,7 @@ pub fn header_icon_button_style(
             button::Status::Active => {
                 if active {
                     Some(Background::Color(Color {
-                        a: 0.15,
+                        a: 0.16,
                         ..palette.accent
                     }))
                 } else {

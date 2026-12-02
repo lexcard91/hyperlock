@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, mouse_area, row, text, text_input, Space};
+use iced::widget::{button, column, container, mouse_area, row, text, text_input, tooltip, Space};
 use iced::{window, Alignment, Background, Border, Element, Length, Shadow};
 
 use hyperlock_core::{LockLevel, TimerState};
@@ -7,7 +7,7 @@ use crate::app::{HyperlockApp, Message};
 use crate::theme::{
     accent_cta_style, capsule_style, glass_shell_style, header_icon_button_style,
     segmented_pill_style, tonal_button_style, tonal_input_style, tonal_panel_style,
-    FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
 use crate::views::icons::{self, IconKind};
@@ -24,26 +24,26 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     };
 
     let (phase_label, phase_color) = match app.timer.state() {
-        TimerState::Idle => ("READY", palette.text_muted),
+        TimerState::Idle => ("LISTO", palette.text_muted),
         TimerState::Focus { .. } => {
             if app.timer.is_paused() {
-                ("PAUSED", palette.text_muted)
+                ("EN PAUSA", palette.text_muted)
             } else {
-                ("FOCUS", palette.accent)
+                ("ENFOQUE", palette.accent)
             }
         }
         TimerState::FlowExtension { .. } => ("FLOW", palette.flow_accent),
-        TimerState::CircuitBreaker { .. } => ("LIMIT", palette.friction_accent),
+        TimerState::CircuitBreaker { .. } => ("LÍMITE", palette.friction_accent),
         TimerState::ShortBreak { .. } | TimerState::LongBreak { .. } => {
-            ("BREAK", palette.break_accent)
+            ("DESCANSO", palette.break_accent)
         }
     };
 
-    // Fila 1: punto de estado + etiqueta discreta a la izquierda; íconos Audio, Pin y Ajustes a la derecha
-    let dot = container(Space::new(6.0, 6.0)).style(move |_t| container::Style {
+    // Fila 1: punto de estado + etiqueta clara a la izquierda; íconos SVG Audio, Pin y Ajustes a la derecha
+    let dot = container(Space::new(7.0, 7.0)).style(move |_t| container::Style {
         background: Some(Background::Color(phase_color)),
         border: Border {
-            radius: 3.0.into(),
+            radius: 3.5.into(),
             ..Default::default()
         },
         shadow: Shadow::default(),
@@ -55,7 +55,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             dot,
             text(phase_label)
                 .size(11)
-                .font(FONT_UI_MEDIUM)
+                .font(FONT_UI_SEMIBOLD)
                 .color(palette.text_muted),
             Space::with_width(Length::Fill),
         ]
@@ -81,12 +81,25 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         palette.text_muted
     };
 
-    let header = row![
-        drag_handle,
-        button(icons::view(IconKind::AudioWaves, audio_color))
-            .padding([5, 5])
-            .style(header_icon_button_style(palette, app.audio.is_playing()))
-            .on_press(Message::ToggleBrownNoise),
+    let audio_btn = icon_with_tooltip(
+        button(icons::view(
+            IconKind::Audio {
+                active: app.audio.is_playing(),
+            },
+            audio_color,
+        ))
+        .padding([5, 5])
+        .style(header_icon_button_style(palette, app.audio.is_playing()))
+        .on_press(Message::ToggleBrownNoise),
+        if app.audio.is_playing() {
+            "Silenciar ruido marrón"
+        } else {
+            "Activar ruido marrón"
+        },
+        palette,
+    );
+
+    let pin_btn = icon_with_tooltip(
         button(icons::view(
             IconKind::Pin {
                 filled: app.is_pinned,
@@ -96,17 +109,30 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .padding([5, 5])
         .style(header_icon_button_style(palette, app.is_pinned))
         .on_press(Message::TogglePin),
-        button(icons::view(IconKind::Gear, gear_color))
+        if app.is_pinned {
+            "Desfijar burbuja"
+        } else {
+            "Fijar siempre visible"
+        },
+        palette,
+    );
+
+    let settings_btn = icon_with_tooltip(
+        button(icons::view(IconKind::Settings, gear_color))
             .padding([5, 5])
             .style(header_icon_button_style(
                 palette,
                 app.configurator_window.is_some(),
             ))
             .on_press(Message::OpenConfigurator),
-    ]
-    .spacing(3)
-    .height(Length::Fixed(24.0))
-    .align_y(Alignment::Center);
+        "Configuración",
+        palette,
+    );
+
+    let header = row![drag_handle, audio_btn, pin_btn, settings_btn]
+        .spacing(4)
+        .height(Length::Fixed(24.0))
+        .align_y(Alignment::Center);
 
     // Fila 2: input limpio de tarea
     let intent_row: Element<'a, Message> = match app.timer.state() {
@@ -127,7 +153,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             container(
                 text(label)
                     .size(13)
-                    .font(FONT_UI)
+                    .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
             )
             .width(Length::Fill)
@@ -164,47 +190,81 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     .spacing(12)
     .align_y(Alignment::Center);
 
-    // Fila 4: Segmented Control unificado L1 · L2 · L3 a la izquierda + botón Iniciar/Pausar con acento del sistema
+    // Fila 4: Segmented Control claro (Suave · Firme · Bóveda) + controles multimedia Play/Pause/Stop
     let active_level = app.timer.lock_level();
     let segmented_lock = container(
         row![
-            level_pill("L1", LockLevel::Level1, active_level, palette),
-            level_pill("L2", LockLevel::Level2, active_level, palette),
-            level_pill("L3", LockLevel::Level3, active_level, palette),
+            level_pill(
+                "Suave",
+                "Fricción suave: espera 10s + motivo",
+                LockLevel::Level1,
+                active_level,
+                palette,
+            ),
+            level_pill(
+                "Firme",
+                "Cerrojo firme: reto de 40 caracteres",
+                LockLevel::Level2,
+                active_level,
+                palette,
+            ),
+            level_pill(
+                "Bóveda",
+                "Solo apps permitidas + espera 3m",
+                LockLevel::Level3,
+                active_level,
+                palette,
+            ),
         ]
         .spacing(2),
     )
     .padding(2)
     .style(capsule_style(palette, 8.0));
 
-    let primary_action: Element<'a, Message> = match app.timer.state() {
-        TimerState::Idle => button(text("Iniciar").size(12).font(FONT_UI_SEMIBOLD))
-            .padding([7, 16])
-            .style(accent_cta_style(palette, true, None))
-            .on_press(Message::StartSession)
-            .into(),
-        TimerState::CircuitBreaker { .. } => {
-            button(text("Descanso").size(12).font(FONT_UI_SEMIBOLD))
-                .padding([7, 14])
-                .style(accent_cta_style(palette, true, Some(palette.break_accent)))
-                .on_press(Message::AcknowledgeCircuitBreaker)
-                .into()
-        }
+    let transport_controls: Element<'a, Message> = match app.timer.state() {
+        TimerState::Idle => icon_with_tooltip(
+            button(icons::view_sized(IconKind::Play, palette.accent_fg, 14.0))
+                .padding([8, 12])
+                .style(accent_cta_style(palette, true, None))
+                .on_press(Message::StartSession),
+            "Iniciar enfoque",
+            palette,
+        ),
+        TimerState::CircuitBreaker { .. } => icon_with_tooltip(
+            button(icons::view_sized(
+                IconKind::BreakCoffee,
+                iced::Color::WHITE,
+                14.0,
+            ))
+            .padding([8, 12])
+            .style(accent_cta_style(palette, true, Some(palette.break_accent)))
+            .on_press(Message::AcknowledgeCircuitBreaker),
+            "Tomar descanso",
+            palette,
+        ),
         _ => {
-            let pause_label = if app.timer.is_paused() {
-                "Reanudar"
+            let (play_pause_icon, tip) = if app.timer.is_paused() {
+                (IconKind::Play, "Reanudar")
             } else {
-                "Pausar"
+                (IconKind::Pause, "Pausar")
             };
             row![
-                button(text(pause_label).size(12).font(FONT_UI_SEMIBOLD))
-                    .padding([7, 14])
-                    .style(accent_cta_style(palette, false, None))
-                    .on_press(Message::TogglePauseSession),
-                button(icons::view(IconKind::StopSquare, palette.text_muted))
-                    .padding([7, 7])
-                    .style(tonal_button_style(palette, false))
-                    .on_press(Message::StopSession),
+                icon_with_tooltip(
+                    button(icons::view_sized(play_pause_icon, palette.accent, 14.0))
+                        .padding([8, 10])
+                        .style(accent_cta_style(palette, false, None))
+                        .on_press(Message::TogglePauseSession),
+                    tip,
+                    palette,
+                ),
+                icon_with_tooltip(
+                    button(icons::view_sized(IconKind::Stop, palette.text_muted, 13.0))
+                        .padding([8, 9])
+                        .style(tonal_button_style(palette, false))
+                        .on_press(Message::StopSession),
+                    "Finalizar sesión",
+                    palette,
+                ),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -215,7 +275,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let controls_row = row![
         segmented_lock,
         Space::with_width(Length::Fill),
-        primary_action,
+        transport_controls,
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -224,25 +284,56 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(14)
-        .style(glass_shell_style(palette, 16.0))
+        .style(glass_shell_style(palette, 14.0))
         .into()
 }
 
 fn level_pill<'a>(
     label: &'static str,
+    hint: &'static str,
     level: LockLevel,
     active: LockLevel,
-    palette: crate::theme::ThemePalette,
+    palette: ThemePalette,
 ) -> Element<'a, Message> {
     let selected = level == active;
-    button(text(label).size(11).font(if selected {
+    let btn = button(text(label).size(11).font(if selected {
         FONT_UI_SEMIBOLD
     } else {
         FONT_UI_MEDIUM
     }))
-    .padding([5, 9])
+    .padding([5, 8])
     .style(segmented_pill_style(palette, selected))
-    .on_press(Message::SelectLockLevel(level))
+    .on_press(Message::SelectLockLevel(level));
+
+    tooltip(
+        btn,
+        container(
+            text(hint)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_primary),
+        )
+        .padding([4, 8])
+        .style(tooltip_box_style(palette)),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+fn icon_with_tooltip<'a>(
+    content: impl Into<Element<'a, Message>>,
+    tip: &'static str,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    tooltip(
+        content,
+        container(text(tip).size(11).font(FONT_UI).color(palette.text_primary))
+            .padding([4, 8])
+            .style(tooltip_box_style(palette)),
+        tooltip::Position::Bottom,
+    )
+    .gap(5)
     .into()
 }
 

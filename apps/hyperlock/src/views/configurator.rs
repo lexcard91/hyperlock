@@ -45,7 +45,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
 
     let header = row![
         title_drag,
-        button(icons::view(IconKind::MinimizeLine, palette.text_muted))
+        button(icons::view(IconKind::Close, palette.text_muted))
             .padding([6, 6])
             .style(header_icon_button_style(palette, false))
             .on_press(Message::CloseConfigurator),
@@ -117,7 +117,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(16)
-        .style(glass_shell_style(palette, 16.0))
+        .style(glass_shell_style(palette, 14.0))
         .into()
 }
 
@@ -146,7 +146,7 @@ fn nav_button<'a>(
 
 fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
     let intro = text(
-        "Lista negra aplica en L1/L2 (y hosts). Lista blanca define herramientas permitidas en L3 Bóveda.",
+        "Lista negra aplica en Suave/Firme (y hosts). Lista blanca define apps permitidas en Bóveda.",
     )
     .size(12)
     .font(FONT_UI)
