@@ -1,0 +1,90 @@
+name: Release Windows Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $ver = (Select-String -Path "Cargo.toml" -Pattern 'version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Run workspace checks and tests
+        run: |
+          cargo fmt --all --check
+          cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found"
+          }
+
+      - name: Build Windows Setup installer and portable ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" "packaging\windows\hyperlock.iss"
+
+          $portableDir = "dist\Hyperlock-$ver-windows-x64-portable"
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item "target\release\hyperlock.exe" "$portableDir\hyperlock.exe"
+          Copy-Item "target\release\hyperlock-helper.exe" "$portableDir\hyperlock-helper.exe"
+          Copy-Item "apps\hyperlock\assets\hyperlock.ico" "$portableDir\hyperlock.ico"
+          Copy-Item "LICENSE" "$portableDir\LICENSE"
+          Compress-Archive -Path "$portableDir\*" -DestinationPath "dist\Hyperlock-$ver-windows-x64-portable.zip" -Force
+          Remove-Item -Recurse -Force $portableDir
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperlock-windows-x64
+          path: |
+            dist\Hyperlock-*-windows-x64-setup.exe
+            dist\Hyperlock-*-windows-x64-portable.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist\Hyperlock-*-windows-x64-setup.exe
+            dist\Hyperlock-*-windows-x64-portable.zip
