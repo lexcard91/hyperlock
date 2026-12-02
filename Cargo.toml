@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/hyperlock-config",
+    "crates/hyperlock-core",
+    "crates/hyperlock-platform",
+    "apps/hyperlock",
+    "apps/hyperlock-helper",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+tokio = { version = "1.41", features = ["full"] }
+serde = { version = "1.0", features = ["derive"] }
+toml = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.11", features = ["v4"] }
+dirs = "5.0"
+rand = "0.8"
+ctrlc = "3.4"
+thiserror = "2.0"
+rusqlite = { version = "0.32", features = ["bundled"] }
+iced = { version = "0.13", features = ["wgpu", "canvas", "tokio", "advanced", "multi-window"] }
+window-vibrancy = "0.5"
+raw-window-handle = "0.6"
+rodio = { version = "0.19", default-features = false }
+active-win-pos-rs = "0.9"
+sysinfo = "0.32"
+global-hotkey = "0.6"
+tray-icon = "0.19"

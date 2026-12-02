@@ -1,0 +1,199 @@
+pub mod guard;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use raw_window_handle::HasWindowHandle;
+
+pub use guard::{ActiveLockGuard, HostsApplier};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveWindowInfo {
+    pub app_name: String,
+    pub window_title: String,
+    pub process_id: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkArea {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub trait PlatformProvider: Send + Sync {
+    fn get_active_window(&self) -> Option<ActiveWindowInfo>;
+    fn minimize_active_window(&self) -> Result<(), String>;
+    fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;
+    fn configure_resident_app(&self) -> Result<(), String>;
+    fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
+    fn primary_work_area(&self) -> Option<WorkArea>;
+}
+
+pub fn default_platform_provider() -> Box<dyn PlatformProvider> {
+    #[cfg(target_os = "windows")]
+    {
+        Box::new(windows::WindowsPlatform::new())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos::MacOsPlatform::new())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Box::new(linux::LinuxPlatform::new())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        Box::new(UnsupportedPlatform)
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+struct UnsupportedPlatform;
+
+#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+impl PlatformProvider for UnsupportedPlatform {
+    fn get_active_window(&self) -> Option<ActiveWindowInfo> {
+        None
+    }
+
+    fn minimize_active_window(&self) -> Result<(), String> {
+        Err("platform not supported".to_string())
+    }
+
+    fn set_do_not_disturb(&self, _enabled: bool) -> Result<(), String> {
+        Err("platform not supported".to_string())
+    }
+
+    fn configure_resident_app(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn apply_skip_taskbar(&self, _window: &dyn HasWindowHandle) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn primary_work_area(&self) -> Option<WorkArea> {
+        None
+    }
+}
+
+/// Resolves the `hyperlock-helper` binary sibling to the current executable or on `PATH`.
+pub fn resolve_helper_binary() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            #[cfg(target_os = "windows")]
+            let candidate = dir.join("hyperlock-helper.exe");
+            #[cfg(not(target_os = "windows"))]
+            let candidate = dir.join("hyperlock-helper");
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        PathBuf::from("hyperlock-helper.exe")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        PathBuf::from("hyperlock-helper")
+    }
+}
+
+/// Runs `hyperlock-helper` with OS privilege elevation (`pkexec`, `osascript`, or UAC `RunAs`).
+pub fn invoke_helper_elevated(args: &[&str]) -> Result<(), String> {
+    let helper = resolve_helper_binary();
+    let helper_str = helper.to_string_lossy();
+
+    #[cfg(target_os = "linux")]
+    {
+        let status = Command::new("pkexec")
+            .arg(helper.as_os_str())
+            .args(args)
+            .status()
+            .map_err(|e| format!("failed to launch pkexec for {helper_str}: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("pkexec hyperlock-helper exited with {status}"))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let escaped_args = args
+            .iter()
+            .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let shell_cmd = format!("'{}' {escaped_args}", helper_str.replace('\'', "'\\''"));
+        let apple_script = format!(
+            "do shell script \"{}\" with administrator privileges",
+            shell_cmd.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let status = Command::new("osascript")
+            .args(["-e", &apple_script])
+            .status()
+            .map_err(|e| format!("failed to launch osascript: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("osascript hyperlock-helper exited with {status}"))
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let arg_list = args
+            .iter()
+            .map(|a| format!("'{}'", a.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let ps_cmd = if arg_list.is_empty() {
+            format!(
+                "Start-Process -FilePath '{}' -Verb RunAs -Wait",
+                helper_str.replace('\'', "''")
+            )
+        } else {
+            format!(
+                "Start-Process -FilePath '{}' -ArgumentList @({arg_list}) -Verb RunAs -Wait",
+                helper_str.replace('\'', "''")
+            )
+        };
+        let status = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_cmd])
+            .status()
+            .map_err(|e| format!("failed to launch elevated powershell: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("elevated hyperlock-helper exited with {status}"))
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (helper, helper_str, args);
+        Err("platform not supported".to_string())
+    }
+}
+
+/// Shared helper to resolve a cleaner process name via `sysinfo` when available.
+pub(crate) fn lookup_process_name(pid: u32) -> Option<String> {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    let target = Pid::from_u32(pid);
+    sys.refresh_processes(ProcessesToUpdate::Some(&[target]), false);
+    sys.process(target)
+        .map(|proc_info| proc_info.name().to_string_lossy().into_owned())
+}

@@ -1,0 +1,234 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
+
+use crate::{invoke_helper_elevated, PlatformProvider};
+
+pub trait HostsApplier: Send + Sync {
+    fn apply(&self, domains: &[String]) -> Result<(), String>;
+    fn restore(&self) -> Result<(), String>;
+}
+
+#[derive(Debug, Default)]
+pub struct HelperHostsApplier;
+
+impl HostsApplier for HelperHostsApplier {
+    fn apply(&self, domains: &[String]) -> Result<(), String> {
+        if domains.is_empty() {
+            return Ok(());
+        }
+        let joined = domains.join(",");
+        invoke_helper_elevated(&["apply", "--domains", &joined])
+    }
+
+    fn restore(&self) -> Result<(), String> {
+        invoke_helper_elevated(&["restore"])
+    }
+}
+
+/// RAII guard guaranteeing that `hosts` modifications and OS Do-Not-Disturb
+/// are reverted both on `Drop` and on process termination signals (`SIGINT`/`SIGTERM`).
+pub struct ActiveLockGuard {
+    active: AtomicBool,
+    hosts_modified: AtomicBool,
+    platform: Arc<dyn PlatformProvider>,
+    hosts_applier: Arc<dyn HostsApplier>,
+}
+
+impl ActiveLockGuard {
+    pub fn new(platform: Arc<dyn PlatformProvider>) -> Self {
+        Self::with_hosts_applier(platform, Arc::new(HelperHostsApplier))
+    }
+
+    pub fn with_hosts_applier(
+        platform: Arc<dyn PlatformProvider>,
+        hosts_applier: Arc<dyn HostsApplier>,
+    ) -> Self {
+        Self {
+            active: AtomicBool::new(false),
+            hosts_modified: AtomicBool::new(false),
+            platform,
+            hosts_applier,
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    pub fn activate(&self, blocked_domains: &[String]) -> Result<(), String> {
+        self.active.store(true, Ordering::SeqCst);
+        let dnd_res = self.platform.set_do_not_disturb(true);
+
+        if !blocked_domains.is_empty() {
+            self.hosts_modified.store(true, Ordering::SeqCst);
+            if let Err(err) = self.hosts_applier.apply(blocked_domains) {
+                self.hosts_modified.store(false, Ordering::SeqCst);
+                let _ = self.platform.set_do_not_disturb(false);
+                self.active.store(false, Ordering::SeqCst);
+                return Err(err);
+            }
+        }
+
+        if let Err(err) = dnd_res {
+            // DND may be unavailable on minimal window managers; keep lock active while reporting.
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    pub fn deactivate(&self) -> Result<(), String> {
+        if !self.active.swap(false, Ordering::SeqCst) {
+            return Ok(());
+        }
+
+        let mut errors = Vec::new();
+        if self.hosts_modified.swap(false, Ordering::SeqCst) {
+            if let Err(err) = self.hosts_applier.restore() {
+                errors.push(err);
+            }
+        }
+        if let Err(err) = self.platform.set_do_not_disturb(false) {
+            errors.push(err);
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
+    /// Registers a `ctrlc` handler once per process that safely deactivates the guard.
+    pub fn install_ctrlc_handler(guard: &Arc<Self>) -> Result<(), String> {
+        static HANDLER_REGISTERED: Once = Once::new();
+        let weak = Arc::downgrade(guard);
+        let mut init_result: Result<(), String> = Ok(());
+
+        HANDLER_REGISTERED.call_once(|| {
+            if let Err(err) = ctrlc::set_handler(move || {
+                if let Some(active_guard) = weak.upgrade() {
+                    let _ = active_guard.deactivate();
+                }
+                std::process::exit(0);
+            }) {
+                init_result = Err(format!("failed to register ctrlc handler: {err}"));
+            }
+        });
+
+        init_result
+    }
+}
+
+impl Drop for ActiveLockGuard {
+    fn drop(&mut self) {
+        let _ = self.deactivate();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ActiveWindowInfo;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct MockPlatform {
+        dnd_calls: Mutex<Vec<bool>>,
+    }
+
+    impl PlatformProvider for MockPlatform {
+        fn get_active_window(&self) -> Option<ActiveWindowInfo> {
+            None
+        }
+
+        fn minimize_active_window(&self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String> {
+            if let Ok(mut calls) = self.dnd_calls.lock() {
+                calls.push(enabled);
+            }
+            Ok(())
+        }
+
+        fn configure_resident_app(&self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn apply_skip_taskbar(
+            &self,
+            _window: &dyn raw_window_handle::HasWindowHandle,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn primary_work_area(&self) -> Option<crate::WorkArea> {
+            None
+        }
+    }
+
+    #[derive(Default)]
+    struct MockHostsApplier {
+        applied: Mutex<Vec<Vec<String>>>,
+        restored_count: Mutex<u32>,
+    }
+
+    impl HostsApplier for MockHostsApplier {
+        fn apply(&self, domains: &[String]) -> Result<(), String> {
+            if let Ok(mut list) = self.applied.lock() {
+                list.push(domains.to_vec());
+            }
+            Ok(())
+        }
+
+        fn restore(&self) -> Result<(), String> {
+            if let Ok(mut count) = self.restored_count.lock() {
+                *count += 1;
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn drop_automatically_restores_hosts_and_dnd_once() {
+        let platform = Arc::new(MockPlatform::default());
+        let applier = Arc::new(MockHostsApplier::default());
+
+        {
+            let guard = ActiveLockGuard::with_hosts_applier(platform.clone(), applier.clone());
+            guard
+                .activate(&["youtube.com".to_string(), "x.com".to_string()])
+                .expect("activate guard");
+            assert!(guard.is_active());
+        } // Drop runs here
+
+        let dnd = platform.dnd_calls.lock().expect("lock dnd");
+        assert_eq!(*dnd, vec![true, false]);
+
+        let applied = applier.applied.lock().expect("lock applied");
+        assert_eq!(applied.len(), 1);
+
+        let restored = *applier.restored_count.lock().expect("lock restored");
+        assert_eq!(restored, 1);
+    }
+
+    #[test]
+    fn explicit_deactivate_then_drop_is_idempotent() {
+        let platform = Arc::new(MockPlatform::default());
+        let applier = Arc::new(MockHostsApplier::default());
+
+        {
+            let guard = ActiveLockGuard::with_hosts_applier(platform.clone(), applier.clone());
+            guard
+                .activate(&["reddit.com".to_string()])
+                .expect("activate");
+            guard.deactivate().expect("first deactivate");
+            guard.deactivate().expect("second deactivate is no-op");
+        }
+
+        let dnd = platform.dnd_calls.lock().expect("lock dnd");
+        assert_eq!(*dnd, vec![true, false]);
+        assert_eq!(*applier.restored_count.lock().expect("lock restored"), 1);
+    }
+}

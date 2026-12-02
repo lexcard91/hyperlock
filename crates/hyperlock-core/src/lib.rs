@@ -1,0 +1,91 @@
+pub mod blocker;
+pub mod braindump;
+pub mod timer;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+pub use blocker::{
+    generate_challenge, verify_challenge, BlockDecision, BlockRule, BlockerEngine, RuleKind,
+    RuleMode, CHALLENGE_LEN, L1_WAIT_SECS, L3_WAIT_SECS,
+};
+pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
+pub use timer::{TimerConfig, TimerEngine, TimerEvent, TimerTransition};
+
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("unable to resolve home directory")]
+    MissingHomeDirectory,
+
+    #[error("invalid lock level: {0} (expected 1, 2, or 3)")]
+    InvalidLockLevel(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LockLevel {
+    Level1 = 1, // Fricción suave (10s + motivo)
+    Level2 = 2, // Cerrojo activo (reto 40 chars sin pegar)
+    Level3 = 3, // Bóveda (allowlist estricta + espera 3m)
+}
+
+impl LockLevel {
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Level1 => "L1 Fricción",
+            Self::Level2 => "L2 Cerrojo",
+            Self::Level3 => "L3 Bóveda",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Level1 => "Pausa de 10s + motivo consciente para abrir apps bloqueadas.",
+            Self::Level2 => "Reto alfanumérico de 40 caracteres sin copiar/pegar.",
+            Self::Level3 => "Allowlist estricta + espera obligatoria de 3 minutos.",
+        }
+    }
+}
+
+impl TryFrom<u8> for LockLevel {
+    type Error = CoreError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::Level1),
+            2 => Ok(Self::Level2),
+            3 => Ok(Self::Level3),
+            other => Err(CoreError::InvalidLockLevel(other)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimerState {
+    Idle,
+    Focus {
+        remaining_secs: u64,
+        total_secs: u64,
+    },
+    FlowExtension {
+        elapsed_extra_secs: u64,
+        max_extension_secs: u64,
+    },
+    CircuitBreaker {
+        elapsed_overtime_secs: u64,
+    },
+    ShortBreak {
+        remaining_secs: u64,
+        total_secs: u64,
+    },
+    LongBreak {
+        remaining_secs: u64,
+        total_secs: u64,
+    },
+}

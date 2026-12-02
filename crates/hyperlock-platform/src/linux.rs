@@ -1,0 +1,267 @@
+use std::collections::HashMap;
+use std::process::Command;
+use std::sync::Mutex;
+
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{
+    AtomEnum, ClientMessageData, ClientMessageEvent, ConnectionExt, EventMask, CLIENT_MESSAGE_EVENT,
+};
+use zbus::zvariant::Value;
+
+use crate::{lookup_process_name, ActiveWindowInfo, PlatformProvider, WorkArea};
+
+pub struct LinuxPlatform {
+    dnd_cookie: Mutex<Option<u32>>,
+}
+
+impl LinuxPlatform {
+    pub fn new() -> Self {
+        Self {
+            dnd_cookie: Mutex::new(None),
+        }
+    }
+
+    fn get_active_window_wayland_dbus() -> Option<ActiveWindowInfo> {
+        let output = Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                "org.gnome.Shell",
+                "--object-path",
+                "/org/gnome/Shell",
+                "--method",
+                "org.gnome.Shell.Eval",
+                "global.display.focus_window ? (global.display.focus_window.get_wm_class() + '||' + global.display.focus_window.get_title() + '||' + global.display.focus_window.get_pid()) : ''",
+            ])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let _marker = stdout.find("||")?;
+        let trimmed = stdout
+            .trim()
+            .trim_start_matches("(true, '")
+            .trim_end_matches("')")
+            .trim_matches('"');
+        let parts: Vec<&str> = trimmed.split("||").collect();
+        if parts.len() < 2 {
+            return None;
+        }
+        let pid = parts
+            .get(2)
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(0);
+        Some(ActiveWindowInfo {
+            app_name: parts[0].trim().to_string(),
+            window_title: parts[1].trim().to_string(),
+            process_id: pid,
+        })
+    }
+}
+
+impl Default for LinuxPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PlatformProvider for LinuxPlatform {
+    fn get_active_window(&self) -> Option<ActiveWindowInfo> {
+        if let Ok(win) = active_win_pos_rs::get_active_window() {
+            let pid = u32::try_from(win.process_id).unwrap_or(0);
+            let app_name = if win.app_name.trim().is_empty() && pid > 0 {
+                lookup_process_name(pid).unwrap_or_default()
+            } else {
+                win.app_name
+            };
+            return Some(ActiveWindowInfo {
+                app_name,
+                window_title: win.title,
+                process_id: pid,
+            });
+        }
+
+        Self::get_active_window_wayland_dbus()
+    }
+
+    fn minimize_active_window(&self) -> Result<(), String> {
+        if let Ok(status) = Command::new("xdotool")
+            .args(["getactivewindow", "windowminimize"])
+            .status()
+        {
+            if status.success() {
+                return Ok(());
+            }
+        }
+
+        if let Ok(status) = Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                "org.kde.KWin",
+                "--object-path",
+                "/KWin",
+                "--method",
+                "org.kde.KWin.showDesktop",
+                "true",
+            ])
+            .status()
+        {
+            if status.success() {
+                return Ok(());
+            }
+        }
+
+        Err("unable to minimize active window (xdotool / KWin unavailable)".to_string())
+    }
+
+    fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String> {
+        let conn = zbus::blocking::Connection::session()
+            .map_err(|e| format!("D-Bus session unavailable: {e}"))?;
+
+        let proxy = zbus::blocking::Proxy::new(
+            &conn,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+        )
+        .map_err(|e| format!("failed to create Notifications D-Bus proxy: {e}"))?;
+
+        let mut guard = self
+            .dnd_cookie
+            .lock()
+            .map_err(|_| "DND cookie mutex poisoned".to_string())?;
+
+        if enabled {
+            if guard.is_some() {
+                return Ok(());
+            }
+            let hints: HashMap<&str, Value<'_>> = HashMap::new();
+            let cookie: u32 = proxy
+                .call("Inhibit", &("Hyperlock", "Focus session active", hints))
+                .map_err(|e| format!("Notifications.Inhibit failed: {e}"))?;
+            *guard = Some(cookie);
+        } else if let Some(cookie) = guard.take() {
+            proxy
+                .call::<_, _, ()>("UnInhibit", &(cookie,))
+                .map_err(|e| format!("Notifications.UnInhibit failed: {e}"))?;
+        }
+
+        Ok(())
+    }
+
+    fn configure_resident_app(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String> {
+        let Ok(handle) = window.window_handle() else {
+            return Ok(());
+        };
+        let xwin_id: u32 = match handle.as_raw() {
+            RawWindowHandle::Xlib(h) => u32::try_from(h.window).map_err(|_| "invalid X11 id")?,
+            RawWindowHandle::Xcb(h) => h.window.get(),
+            _ => return Ok(()),
+        };
+
+        let (conn, screen_num) =
+            x11rb::connect(None).map_err(|e| format!("X11 connect failed: {e}"))?;
+        let root = conn.setup().roots[screen_num].root;
+
+        let wm_state = conn
+            .intern_atom(false, b"_NET_WM_STATE")
+            .map_err(|e| format!("intern _NET_WM_STATE failed: {e}"))?
+            .reply()
+            .map_err(|e| format!("reply _NET_WM_STATE failed: {e}"))?
+            .atom;
+        let skip_taskbar = conn
+            .intern_atom(false, b"_NET_WM_STATE_SKIP_TASKBAR")
+            .map_err(|e| format!("intern SKIP_TASKBAR failed: {e}"))?
+            .reply()
+            .map_err(|e| format!("reply SKIP_TASKBAR failed: {e}"))?
+            .atom;
+        let skip_pager = conn
+            .intern_atom(false, b"_NET_WM_STATE_SKIP_PAGER")
+            .map_err(|e| format!("intern SKIP_PAGER failed: {e}"))?
+            .reply()
+            .map_err(|e| format!("reply SKIP_PAGER failed: {e}"))?
+            .atom;
+
+        // Also update the property directly in case the window is not yet mapped.
+        let atoms = [skip_taskbar, skip_pager];
+        let mut atom_bytes = Vec::with_capacity(atoms.len() * 4);
+        for a in atoms {
+            atom_bytes.extend_from_slice(&a.to_ne_bytes());
+        }
+        let _ = conn.change_property(
+            x11rb::protocol::xproto::PropMode::APPEND,
+            xwin_id,
+            wm_state,
+            AtomEnum::ATOM,
+            32,
+            u32::try_from(atoms.len()).unwrap_or(2),
+            &atom_bytes,
+        );
+
+        let event = ClientMessageEvent {
+            response_type: CLIENT_MESSAGE_EVENT,
+            format: 32,
+            sequence: 0,
+            window: xwin_id,
+            type_: wm_state,
+            data: ClientMessageData::from([1u32, skip_taskbar, skip_pager, 1, 0]),
+        };
+        let _ = conn.send_event(
+            false,
+            root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            event,
+        );
+        let _ = conn.flush();
+
+        Ok(())
+    }
+
+    fn primary_work_area(&self) -> Option<WorkArea> {
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let screen = conn.setup().roots.get(screen_num)?;
+        let workarea_atom = conn
+            .intern_atom(false, b"_NET_WORKAREA")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+
+        let reply = conn
+            .get_property(false, screen.root, workarea_atom, AtomEnum::CARDINAL, 0, 4)
+            .ok()?
+            .reply()
+            .ok()?;
+
+        let mut vals = reply.value32()?;
+        let x = vals.next()? as f32;
+        let y = vals.next()? as f32;
+        let w = vals.next()? as f32;
+        let h = vals.next()? as f32;
+        if w > 0.0 && h > 0.0 {
+            Some(WorkArea {
+                x,
+                y,
+                width: w,
+                height: h,
+            })
+        } else {
+            Some(WorkArea {
+                x: 0.0,
+                y: 0.0,
+                width: f32::from(screen.width_in_pixels),
+                height: f32::from(screen.height_in_pixels),
+            })
+        }
+    }
+}

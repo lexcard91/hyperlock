@@ -1,0 +1,31 @@
+pub mod db;
+pub mod settings;
+
+use thiserror::Error;
+
+pub use db::{
+    default_db_path, BlockRuleRecord, Database, FrictionLogRecord, ListMode, NewBlockRule,
+    NewFrictionLog, RuleType, SessionRecord,
+};
+pub use settings::{default_config_path, AppConfig, BubbleAnchor};
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("SQLite error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+
+    #[error("TOML deserialization error: {0}")]
+    TomlDeserialize(#[from] toml::de::Error),
+
+    #[error("TOML serialization error: {0}")]
+    TomlSerialize(#[from] toml::ser::Error),
+
+    #[error("unable to resolve system directory: {0}")]
+    MissingDirectory(&'static str),
+
+    #[error("invalid data in config/database: {0}")]
+    InvalidData(String),
+}
