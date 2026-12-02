@@ -1,6 +1,8 @@
 use iced::font::{self, Font};
-use iced::widget::{button, container, text_input};
+use iced::widget::{button, container, slider, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
+
+use hyperlock_config::ThemePreference;
 
 pub const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 
@@ -33,24 +35,99 @@ const fn rgb8(r: u8, g: u8, b: u8) -> Color {
     rgba8(r, g, b, 1.0)
 }
 
-// Tokens cromáticos (Cristal sobrio macOS / Muelle)
-pub const CANVAS_GLASS: Color = rgba8(11, 12, 14, 0.86);
-pub const SHELL_BORDER: Color = rgba8(255, 255, 255, 0.08);
-pub const SURFACE_SUBTLE: Color = rgba8(255, 255, 255, 0.04);
-pub const TONAL_REST: Color = rgba8(255, 255, 255, 0.05);
-pub const TONAL_HOVER: Color = rgba8(255, 255, 255, 0.11);
-pub const TONAL_PRESSED: Color = rgba8(255, 255, 255, 0.15);
-pub const CAPSULE_DARK: Color = rgba8(0, 0, 0, 0.28);
-pub const PILL_ELEVATED: Color = rgba8(255, 255, 255, 0.13);
+#[derive(Debug, Clone, Copy)]
+pub struct ThemePalette {
+    pub is_dark: bool,
+    pub accent: Color,
+    pub accent_fg: Color,
+    pub canvas_glass: Color,
+    pub shell_border: Color,
+    pub surface_subtle: Color,
+    pub tonal_rest: Color,
+    pub tonal_hover: Color,
+    pub tonal_pressed: Color,
+    pub capsule_bg: Color,
+    pub pill_active: Color,
+    pub track_bg: Color,
+    pub text_primary: Color,
+    pub text_muted: Color,
+    pub flow_accent: Color,
+    pub break_accent: Color,
+    pub friction_accent: Color,
+}
 
-pub const TEXT_PRIMARY: Color = rgb8(243, 244, 246);
-pub const TEXT_MUTED: Color = rgb8(139, 146, 165);
-pub const DARK_INK: Color = rgb8(11, 12, 14);
+impl ThemePalette {
+    pub fn resolve(pref: ThemePreference, accent_rgb: (u8, u8, u8)) -> Self {
+        let is_dark = match pref {
+            ThemePreference::Dark => true,
+            ThemePreference::Light => false,
+            ThemePreference::System => !matches!(dark_light::detect(), dark_light::Mode::Light),
+        };
+        let accent = rgb8(accent_rgb.0, accent_rgb.1, accent_rgb.2);
+        let accent_fg = contrast_foreground(accent_rgb);
 
-pub const ACCENT_FOCUS: Color = rgb8(245, 158, 11);
-pub const ACCENT_FLOW: Color = rgb8(139, 92, 246);
-pub const ACCENT_BREAK: Color = rgb8(16, 185, 129);
-pub const ACCENT_FRICTION: Color = rgb8(239, 68, 68);
+        if is_dark {
+            Self {
+                is_dark: true,
+                accent,
+                accent_fg,
+                canvas_glass: rgba8(18, 20, 24, 0.80),
+                shell_border: rgba8(255, 255, 255, 0.09),
+                surface_subtle: rgba8(255, 255, 255, 0.04),
+                tonal_rest: rgba8(255, 255, 255, 0.05),
+                tonal_hover: rgba8(255, 255, 255, 0.10),
+                tonal_pressed: rgba8(255, 255, 255, 0.15),
+                capsule_bg: rgba8(0, 0, 0, 0.26),
+                pill_active: rgba8(255, 255, 255, 0.13),
+                track_bg: rgba8(255, 255, 255, 0.08),
+                text_primary: rgb8(243, 244, 246),
+                text_muted: rgb8(156, 163, 175),
+                flow_accent: rgb8(139, 92, 246),
+                break_accent: rgb8(16, 185, 129),
+                friction_accent: rgb8(239, 68, 68),
+            }
+        } else {
+            Self {
+                is_dark: false,
+                accent,
+                accent_fg,
+                canvas_glass: rgba8(248, 250, 252, 0.80),
+                shell_border: rgba8(15, 23, 42, 0.09),
+                surface_subtle: rgba8(15, 23, 42, 0.04),
+                tonal_rest: rgba8(15, 23, 42, 0.05),
+                tonal_hover: rgba8(15, 23, 42, 0.10),
+                tonal_pressed: rgba8(15, 23, 42, 0.14),
+                capsule_bg: rgba8(15, 23, 42, 0.06),
+                pill_active: rgba8(255, 255, 255, 0.86),
+                track_bg: rgba8(15, 23, 42, 0.08),
+                text_primary: rgb8(17, 24, 39),
+                text_muted: rgb8(100, 116, 139),
+                flow_accent: rgb8(124, 58, 237),
+                break_accent: rgb8(5, 150, 105),
+                friction_accent: rgb8(220, 38, 38),
+            }
+        }
+    }
+
+    pub fn vibrancy_tint(&self) -> (u8, u8, u8, u8) {
+        if self.is_dark {
+            (18, 20, 24, 205)
+        } else {
+            (248, 250, 252, 195)
+        }
+    }
+}
+
+fn contrast_foreground((r, g, b): (u8, u8, u8)) -> Color {
+    let luminance = 0.2126 * (f32::from(r) / 255.0)
+        + 0.7152 * (f32::from(g) / 255.0)
+        + 0.0722 * (f32::from(b) / 255.0);
+    if luminance > 0.62 {
+        rgb8(17, 24, 39)
+    } else {
+        rgb8(255, 255, 255)
+    }
+}
 
 const NO_BORDER: Border = Border {
     color: Color::TRANSPARENT,
@@ -63,13 +140,16 @@ const NO_BORDER: Border = Border {
     },
 };
 
-/// Carcasa exterior de la ventana con borde especular ultra sutil (`rgba(255,255,255,0.08)`).
-pub fn glass_shell_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
+/// Carcasa exterior de la ventana con borde especular ultra sutil.
+pub fn glass_shell_style(
+    palette: ThemePalette,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
-        text_color: Some(TEXT_PRIMARY),
-        background: Some(Background::Color(CANVAS_GLASS)),
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.canvas_glass)),
         border: Border {
-            color: SHELL_BORDER,
+            color: palette.shell_border,
             width: 1.0,
             radius: radius.into(),
         },
@@ -77,11 +157,14 @@ pub fn glass_shell_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// Superficie tonal interior sin bordes tipo wireframe.
-pub fn tonal_panel_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
+/// Superficie tonal interior sin bordes wireframe.
+pub fn tonal_panel_style(
+    palette: ThemePalette,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
-        text_color: Some(TEXT_PRIMARY),
-        background: Some(Background::Color(SURFACE_SUBTLE)),
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.surface_subtle)),
         border: Border {
             radius: radius.into(),
             ..NO_BORDER
@@ -90,11 +173,11 @@ pub fn tonal_panel_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// Cápsula oscura para controles segmentados (`rgba(0,0,0,0.28)`).
-pub fn capsule_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
+/// Cápsula para controles segmentados.
+pub fn capsule_style(palette: ThemePalette, radius: f32) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
-        text_color: Some(TEXT_PRIMARY),
-        background: Some(Background::Color(CAPSULE_DARK)),
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.capsule_bg)),
         border: Border {
             radius: radius.into(),
             ..NO_BORDER
@@ -103,27 +186,30 @@ pub fn capsule_style(radius: f32) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// Botón tonal sin bordes para iconografía y acciones secundarias.
-pub fn tonal_button_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// Botón tonal sin bordes para acciones secundarias.
+pub fn tonal_button_style(
+    palette: ThemePalette,
+    active: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = match status {
             button::Status::Active => {
                 if active {
-                    PILL_ELEVATED
+                    palette.pill_active
                 } else {
-                    TONAL_REST
+                    palette.tonal_rest
                 }
             }
-            button::Status::Hovered => TONAL_HOVER,
-            button::Status::Pressed => TONAL_PRESSED,
-            button::Status::Disabled => SURFACE_SUBTLE,
+            button::Status::Hovered => palette.tonal_hover,
+            button::Status::Pressed => palette.tonal_pressed,
+            button::Status::Disabled => palette.surface_subtle,
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: if matches!(status, button::Status::Disabled) {
-                TEXT_MUTED
+                palette.text_muted
             } else {
-                TEXT_PRIMARY
+                palette.text_primary
             },
             border: Border {
                 radius: 8.0.into(),
@@ -134,24 +220,34 @@ pub fn tonal_button_style(active: bool) -> impl Fn(&Theme, button::Status) -> bu
     }
 }
 
-/// Botón de ícono compacto en header (transparente en reposo, tonal en hover).
-pub fn header_icon_button_style(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// Botón de ícono compacto en header (transparente en reposo, tonal 0.10 en hover).
+pub fn header_icon_button_style(
+    palette: ThemePalette,
+    active: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = match status {
             button::Status::Active => {
                 if active {
-                    Some(Background::Color(rgba8(245, 158, 11, 0.16)))
+                    Some(Background::Color(Color {
+                        a: 0.15,
+                        ..palette.accent
+                    }))
                 } else {
                     None
                 }
             }
-            button::Status::Hovered => Some(Background::Color(TONAL_HOVER)),
-            button::Status::Pressed => Some(Background::Color(TONAL_PRESSED)),
+            button::Status::Hovered => Some(Background::Color(palette.tonal_hover)),
+            button::Status::Pressed => Some(Background::Color(palette.tonal_pressed)),
             button::Status::Disabled => None,
         };
         button::Style {
             background: bg,
-            text_color: if active { ACCENT_FOCUS } else { TEXT_MUTED },
+            text_color: if active {
+                palette.accent
+            } else {
+                palette.text_muted
+            },
             border: Border {
                 radius: 6.0.into(),
                 ..NO_BORDER
@@ -161,24 +257,28 @@ pub fn header_icon_button_style(active: bool) -> impl Fn(&Theme, button::Status)
     }
 }
 
-/// Opción del Segmented Control dentro de la cápsula oscura.
-pub fn segmented_pill_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// Opción del Segmented Control dentro de la cápsula.
+pub fn segmented_pill_style(
+    palette: ThemePalette,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = if selected {
-            Some(Background::Color(match status {
-                button::Status::Hovered => rgba8(255, 255, 255, 0.17),
-                _ => PILL_ELEVATED,
-            }))
+            Some(Background::Color(palette.pill_active))
         } else {
             match status {
-                button::Status::Hovered => Some(Background::Color(rgba8(255, 255, 255, 0.06))),
-                button::Status::Pressed => Some(Background::Color(rgba8(255, 255, 255, 0.10))),
+                button::Status::Hovered => Some(Background::Color(palette.tonal_rest)),
+                button::Status::Pressed => Some(Background::Color(palette.tonal_hover)),
                 _ => None,
             }
         };
         button::Style {
             background: bg,
-            text_color: if selected { TEXT_PRIMARY } else { TEXT_MUTED },
+            text_color: if selected {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            },
             border: Border {
                 radius: 6.0.into(),
                 ..NO_BORDER
@@ -188,25 +288,29 @@ pub fn segmented_pill_style(selected: bool) -> impl Fn(&Theme, button::Status) -
     }
 }
 
-/// Botón primario del Bubble: blanco cálido `#F3F4F6` en `Idle` y acento translúcido en sesión activa.
-pub fn primary_cta_style(
-    idle: bool,
-    accent: Color,
+/// Botón primario con el color de acento nativo del sistema operativo.
+pub fn accent_cta_style(
+    palette: ThemePalette,
+    solid: bool,
+    override_color: Option<Color>,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        if idle {
+        let color = override_color.unwrap_or(palette.accent);
+        if solid {
             let alpha = match status {
-                button::Status::Active => 0.96,
+                button::Status::Active => 0.94,
                 button::Status::Hovered => 1.0,
-                button::Status::Pressed => 0.85,
-                button::Status::Disabled => 0.35,
+                button::Status::Pressed => 0.84,
+                button::Status::Disabled => 0.30,
+            };
+            let text_color = if override_color.is_some() {
+                rgb8(255, 255, 255)
+            } else {
+                palette.accent_fg
             };
             button::Style {
-                background: Some(Background::Color(Color {
-                    a: alpha,
-                    ..TEXT_PRIMARY
-                })),
-                text_color: DARK_INK,
+                background: Some(Background::Color(Color { a: alpha, ..color })),
+                text_color,
                 border: Border {
                     radius: 8.0.into(),
                     ..NO_BORDER
@@ -215,14 +319,14 @@ pub fn primary_cta_style(
             }
         } else {
             let alpha = match status {
-                button::Status::Active => 0.18,
-                button::Status::Hovered => 0.26,
-                button::Status::Pressed => 0.32,
+                button::Status::Active => 0.16,
+                button::Status::Hovered => 0.24,
+                button::Status::Pressed => 0.30,
                 button::Status::Disabled => 0.08,
             };
             button::Style {
-                background: Some(Background::Color(Color { a: alpha, ..accent })),
-                text_color: accent,
+                background: Some(Background::Color(Color { a: alpha, ..color })),
+                text_color: color,
                 border: Border {
                     radius: 8.0.into(),
                     ..NO_BORDER
@@ -233,46 +337,61 @@ pub fn primary_cta_style(
     }
 }
 
-/// Botón acentuado sólido para acciones de confirmación (ej. Configurator / Cortina).
-pub fn accent_solid_button_style(
-    accent: Color,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// Input tonal limpio sin borde wireframe de 1px.
+pub fn tonal_input_style(
+    palette: ThemePalette,
+) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_theme, status| {
-        let alpha = match status {
-            button::Status::Active => 0.94,
-            button::Status::Hovered => 1.0,
-            button::Status::Pressed => 0.82,
-            button::Status::Disabled => 0.28,
+        let bg = match status {
+            text_input::Status::Active => palette.surface_subtle,
+            text_input::Status::Hovered => palette.tonal_rest,
+            text_input::Status::Focused => palette.tonal_hover,
+            text_input::Status::Disabled => palette.surface_subtle,
         };
-        button::Style {
-            background: Some(Background::Color(Color { a: alpha, ..accent })),
-            text_color: DARK_INK,
+        text_input::Style {
+            background: Background::Color(bg),
             border: Border {
                 radius: 8.0.into(),
                 ..NO_BORDER
             },
-            shadow: Shadow::default(),
+            icon: palette.text_muted,
+            placeholder: palette.text_muted,
+            value: palette.text_primary,
+            selection: Color {
+                a: 0.28,
+                ..palette.accent
+            },
         }
     }
 }
 
-/// Input tonal limpio sin borde wireframe de 1px.
-pub fn tonal_input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
-    let bg = match status {
-        text_input::Status::Active => SURFACE_SUBTLE,
-        text_input::Status::Hovered => rgba8(255, 255, 255, 0.06),
-        text_input::Status::Focused => rgba8(255, 255, 255, 0.08),
-        text_input::Status::Disabled => rgba8(255, 255, 255, 0.02),
-    };
-    text_input::Style {
-        background: Background::Color(bg),
-        border: Border {
-            radius: 8.0.into(),
-            ..NO_BORDER
-        },
-        icon: TEXT_MUTED,
-        placeholder: rgba8(139, 146, 165, 0.72),
-        value: TEXT_PRIMARY,
-        selection: rgba8(245, 158, 11, 0.28),
+/// Estilo limpio para slider usando el acento del sistema.
+pub fn tonal_slider_style(
+    palette: ThemePalette,
+) -> impl Fn(&Theme, slider::Status) -> slider::Style {
+    move |_theme, status| {
+        let handle_bg = match status {
+            slider::Status::Active => palette.accent,
+            slider::Status::Hovered | slider::Status::Dragged => palette.text_primary,
+        };
+        slider::Style {
+            rail: slider::Rail {
+                backgrounds: (
+                    Background::Color(palette.accent),
+                    Background::Color(palette.track_bg),
+                ),
+                width: 4.0,
+                border: Border {
+                    radius: 2.0.into(),
+                    ..NO_BORDER
+                },
+            },
+            handle: slider::Handle {
+                shape: slider::HandleShape::Circle { radius: 6.0 },
+                background: Background::Color(handle_bg),
+                border_width: 0.0,
+                border_color: Color::TRANSPARENT,
+            },
+        }
     }
 }

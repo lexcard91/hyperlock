@@ -3,7 +3,7 @@ use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::app::Message;
-use crate::theme::{ACCENT_BREAK, ACCENT_FLOW, ACCENT_FOCUS, ACCENT_FRICTION};
+use crate::theme::ThemePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
@@ -18,13 +18,19 @@ pub enum HorizonPhase {
 pub struct HorizonBar {
     pub progress: f32,
     pub phase: HorizonPhase,
+    pub palette: ThemePalette,
 }
 
 impl HorizonBar {
-    pub fn view<'a>(progress: f32, phase: HorizonPhase) -> Element<'a, Message> {
+    pub fn view<'a>(
+        progress: f32,
+        phase: HorizonPhase,
+        palette: ThemePalette,
+    ) -> Element<'a, Message> {
         canvas(Self {
             progress: progress.clamp(0.0, 1.0),
             phase,
+            palette,
         })
         .width(Length::Fill)
         .height(Length::Fixed(6.0))
@@ -51,7 +57,7 @@ impl canvas::Program<Message> for HorizonBar {
 
         // Pista tonal translúcida sin borde wireframe.
         let track = canvas::Path::rounded_rectangle(Point::new(0.0, y), track_size, radius);
-        frame.fill(&track, Color::from_rgba8(255, 255, 255, 0.07));
+        frame.fill(&track, self.palette.track_bg);
 
         let fill_width = match self.phase {
             HorizonPhase::Idle => 0.0,
@@ -67,17 +73,22 @@ impl canvas::Program<Message> for HorizonBar {
             );
 
             let (start_color, end_color) = match self.phase {
-                HorizonPhase::Idle => (ACCENT_FOCUS, ACCENT_FOCUS),
+                HorizonPhase::Idle => (self.palette.accent, self.palette.accent),
                 HorizonPhase::Focus => {
-                    let warm_gold = Color::from_rgb8(251, 191, 36);
-                    let blend = self.progress.powf(2.0) * 0.45;
-                    (ACCENT_FOCUS, lerp_color(warm_gold, ACCENT_FLOW, blend))
+                    let blend = self.progress.powf(2.0) * 0.35;
+                    (
+                        self.palette.accent,
+                        lerp_color(self.palette.accent, self.palette.flow_accent, blend),
+                    )
                 }
-                HorizonPhase::FlowExtension => {
-                    (lerp_color(ACCENT_FOCUS, ACCENT_FLOW, 0.45), ACCENT_FLOW)
+                HorizonPhase::FlowExtension => (
+                    lerp_color(self.palette.accent, self.palette.flow_accent, 0.35),
+                    self.palette.flow_accent,
+                ),
+                HorizonPhase::CircuitBreaker => {
+                    (self.palette.flow_accent, self.palette.friction_accent)
                 }
-                HorizonPhase::CircuitBreaker => (ACCENT_FLOW, ACCENT_FRICTION),
-                HorizonPhase::Break => (ACCENT_BREAK, Color::from_rgb8(52, 211, 153)),
+                HorizonPhase::Break => (self.palette.break_accent, self.palette.break_accent),
             };
 
             let gradient =

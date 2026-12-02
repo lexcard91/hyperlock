@@ -268,4 +268,26 @@ impl PlatformProvider for LinuxPlatform {
             })
         }
     }
+
+    fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
+        if let Ok(conn) = zbus::blocking::Connection::session() {
+            if let Ok(proxy) = zbus::blocking::Proxy::new(
+                &conn,
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings",
+            ) {
+                if let Ok(val) = proxy.call::<_, _, zbus::zvariant::OwnedValue>(
+                    "Read",
+                    &("org.freedesktop.appearance", "accent-color"),
+                ) {
+                    if let Ok((r, g, b)) = <(f64, f64, f64)>::try_from(val) {
+                        let to_u8 = |c: f64| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        return Some((to_u8(r), to_u8(g), to_u8(b)));
+                    }
+                }
+            }
+        }
+        Some((0, 120, 212))
+    }
 }

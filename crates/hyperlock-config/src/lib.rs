@@ -7,7 +7,7 @@ pub use db::{
     default_db_path, BlockRuleRecord, Database, FrictionLogRecord, ListMode, NewBlockRule,
     NewFrictionLog, RuleType, SessionRecord,
 };
-pub use settings::{default_config_path, AppConfig, BubbleAnchor};
+pub use settings::{default_config_path, AppConfig, BubbleAnchor, ThemePreference};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {

@@ -173,6 +173,10 @@ mod tests {
         fn primary_work_area(&self) -> Option<crate::WorkArea> {
             None
         }
+
+        fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
+            Some((0, 120, 212))
+        }
     }
 
     #[derive(Default)]

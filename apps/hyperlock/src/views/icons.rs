@@ -9,9 +9,9 @@ use crate::app::Message;
 #[derive(Debug, Clone, Copy)]
 pub enum IconKind {
     AudioWaves,
+    Pin { filled: bool },
     Gear,
     MinimizeLine,
-    Plus,
     StopSquare,
 }
 
@@ -53,29 +53,47 @@ impl canvas::Program<Message> for VectorIcon {
 
         match self.kind {
             IconKind::AudioWaves => {
-                // Tres barras armónicas minimalistas para ruido marrón.
                 let bars = [
-                    (cx - 3.6, cy - 2.4, cy + 2.4),
-                    (cx, cy - 4.6, cy + 4.6),
-                    (cx + 3.6, cy - 3.0, cy + 3.0),
+                    (cx - 3.6, cy - 2.3, cy + 2.3),
+                    (cx, cy - 4.5, cy + 4.5),
+                    (cx + 3.6, cy - 2.9, cy + 2.9),
                 ];
                 for (x, y0, y1) in bars {
                     let line = canvas::Path::line(Point::new(x, y0), Point::new(x, y1));
                     frame.stroke(&line, stroke);
                 }
             }
+            IconKind::Pin { filled } => {
+                // Chincheta minimalista inclinada a 45° hacia abajo-izquierda.
+                let head = canvas::Path::new(|b| {
+                    b.move_to(Point::new(8.2, 2.4));
+                    b.line_to(Point::new(11.6, 5.8));
+                    b.line_to(Point::new(9.2, 7.6));
+                    b.line_to(Point::new(6.4, 4.8));
+                    b.close();
+                });
+                if filled {
+                    frame.fill(&head, self.color);
+                }
+                frame.stroke(&head, stroke);
+
+                let collar = canvas::Path::line(Point::new(5.2, 5.8), Point::new(8.2, 8.8));
+                frame.stroke(&collar, stroke);
+
+                let needle = canvas::Path::line(Point::new(6.6, 7.4), Point::new(2.7, 11.3));
+                frame.stroke(&needle, stroke);
+            }
             IconKind::Gear => {
-                // Anillo central + 6 dientes radiales limpios.
-                let inner = canvas::Path::circle(Point::new(cx, cy), 2.5);
+                let inner = canvas::Path::circle(Point::new(cx, cy), 2.4);
                 frame.stroke(&inner, stroke);
 
-                let outer = canvas::Path::circle(Point::new(cx, cy), 4.6);
+                let outer = canvas::Path::circle(Point::new(cx, cy), 4.5);
                 frame.stroke(&outer, stroke);
 
                 for i in 0..6 {
                     let angle = (i as f32) * (TAU / 6.0);
-                    let r0 = 4.6;
-                    let r1 = 6.0;
+                    let r0 = 4.5;
+                    let r1 = 5.9;
                     let tooth = canvas::Path::line(
                         Point::new(cx + angle.cos() * r0, cy + angle.sin() * r0),
                         Point::new(cx + angle.cos() * r1, cy + angle.sin() * r1),
@@ -86,12 +104,6 @@ impl canvas::Program<Message> for VectorIcon {
             IconKind::MinimizeLine => {
                 let line = canvas::Path::line(Point::new(2.5, cy), Point::new(w - 2.5, cy));
                 frame.stroke(&line, stroke);
-            }
-            IconKind::Plus => {
-                let horiz = canvas::Path::line(Point::new(2.5, cy), Point::new(w - 2.5, cy));
-                let vert = canvas::Path::line(Point::new(cx, 2.5), Point::new(cx, h - 2.5));
-                frame.stroke(&horiz, stroke);
-                frame.stroke(&vert, stroke);
             }
             IconKind::StopSquare => {
                 let sq = canvas::Path::rounded_rectangle(

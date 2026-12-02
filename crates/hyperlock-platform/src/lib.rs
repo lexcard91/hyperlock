@@ -37,6 +37,7 @@ pub trait PlatformProvider: Send + Sync {
     fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
+    fn system_accent_color(&self) -> Option<(u8, u8, u8)>;
 }
 
 pub fn default_platform_provider() -> Box<dyn PlatformProvider> {
@@ -89,6 +90,10 @@ impl PlatformProvider for UnsupportedPlatform {
 
     fn primary_work_area(&self) -> Option<WorkArea> {
         None
+    }
+
+    fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
+        Some((0, 120, 212))
     }
 }
 

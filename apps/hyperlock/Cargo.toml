@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
+dark-light.workspace = true
 global-hotkey.workspace = true
 hyperlock-config = { path = "../../crates/hyperlock-config" }
 hyperlock-core = { path = "../../crates/hyperlock-core" }

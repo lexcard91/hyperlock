@@ -3,8 +3,8 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_solid_button_style, glass_shell_style, tonal_input_style, FONT_UI, FONT_UI_MEDIUM,
-    FONT_UI_SEMIBOLD, TEXT_MUTED, TEXT_PRIMARY,
+    accent_cta_style, glass_shell_style, tonal_input_style, FONT_UI, FONT_UI_MEDIUM,
+    FONT_UI_SEMIBOLD,
 };
 
 pub fn input_id() -> text_input::Id {
@@ -12,6 +12,8 @@ pub fn input_id() -> text_input::Id {
 }
 
 pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
+    let palette = app.palette;
+
     let input = text_input(
         "Captura rápida → ~/Hyperlock/brain-dump.md (Enter guarda, Esc cierra)",
         &app.braindump_input,
@@ -22,14 +24,17 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .font(FONT_UI)
     .padding([9, 12])
     .size(13)
-    .style(tonal_input_style);
+    .style(tonal_input_style(palette));
 
     let save_btn = button(text("Guardar").size(12).font(FONT_UI_SEMIBOLD))
         .padding([8, 12])
-        .style(accent_solid_button_style(TEXT_PRIMARY))
+        .style(accent_cta_style(palette, true, None))
         .on_press(Message::SubmitBrainDump);
 
-    let esc_hint = text("ESC").size(10).font(FONT_UI_MEDIUM).color(TEXT_MUTED);
+    let esc_hint = text("ESC")
+        .size(10)
+        .font(FONT_UI_MEDIUM)
+        .color(palette.text_muted);
 
     container(
         row![input, save_btn, esc_hint]
@@ -39,6 +44,6 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .padding([10, 14])
-    .style(glass_shell_style(16.0))
+    .style(glass_shell_style(palette, 16.0))
     .into()
 }

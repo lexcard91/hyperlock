@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use hyperlock_config::{
     AppConfig, BlockRuleRecord, BubbleAnchor, Database, ListMode, NewBlockRule, NewFrictionLog,
-    RuleType, SessionRecord,
+    RuleType, SessionRecord, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -21,19 +21,19 @@ use hyperlock_platform::{default_platform_provider, ActiveLockGuard, PlatformPro
 
 use crate::audio::AudioController;
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
-use crate::theme::TEXT_PRIMARY;
+use crate::theme::ThemePalette;
 use crate::views;
 use crate::views::configurator::ConfiguratorSection;
 
 const BUBBLE_WIDTH: f32 = 340.0;
-const BUBBLE_HEIGHT: f32 = 184.0;
+const BUBBLE_HEIGHT: f32 = 176.0;
 const BUBBLE_MARGIN: f32 = 16.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Subscription(SubscriptionEvent),
     DragWindow(window::Id),
-    MinimizeBubbleToTray,
+    TogglePin,
     OpenConfigurator,
     CloseConfigurator,
     SelectConfiguratorSection(ConfiguratorSection),
@@ -45,7 +45,6 @@ pub enum Message {
     TogglePauseSession,
     StopSession,
     AcknowledgeCircuitBreaker,
-    OpenBrainDump,
     BrainDumpInputChanged(String),
     SubmitBrainDump,
     FrictionReasonChanged(String),
@@ -58,6 +57,7 @@ pub enum Message {
     ConfigLongBreakStep(i64),
     ConfigMaxFlowStep(i64),
     ConfigToggleAutoFlow,
+    ConfigThemeChanged(ThemePreference),
     ConfigBubbleAnchorChanged(BubbleAnchor),
     ConfigBrownNoiseVolumeChanged(f32),
     ConfigHotkeyChanged(String),
@@ -90,7 +90,14 @@ pub struct HyperlockApp {
     pub lock_guard: Arc<ActiveLockGuard>,
     pub audio: AudioController,
 
+    pub system_accent_rgb: (u8, u8, u8),
+    pub palette: ThemePalette,
+
     pub bubble_window: Option<window::Id>,
+    pub bubble_visible: bool,
+    pub bubble_shown_at: Option<Instant>,
+    pub is_pinned: bool,
+
     pub configurator_window: Option<window::Id>,
     pub friction_window: Option<window::Id>,
     pub braindump_window: Option<window::Id>,
@@ -142,6 +149,8 @@ impl HyperlockApp {
 
         let platform: Arc<dyn PlatformProvider> = Arc::from(default_platform_provider());
         let _ = platform.configure_resident_app();
+        let system_accent_rgb = platform.system_accent_color().unwrap_or((0, 120, 212));
+        let palette = ThemePalette::resolve(config.theme, system_accent_rgb);
 
         let lock_guard = Arc::new(ActiveLockGuard::new(platform.clone()));
         if let Err(err) = ActiveLockGuard::install_ctrlc_handler(&lock_guard) {
@@ -159,7 +168,12 @@ impl HyperlockApp {
             platform,
             lock_guard,
             audio,
+            system_accent_rgb,
+            palette,
             bubble_window: None,
+            bubble_visible: false,
+            bubble_shown_at: None,
+            is_pinned: false,
             configurator_window: None,
             friction_window: None,
             braindump_window: None,
@@ -197,7 +211,7 @@ impl HyperlockApp {
     pub fn style(&self, _theme: &iced::Theme) -> iced::daemon::Appearance {
         iced::daemon::Appearance {
             background_color: Color::TRANSPARENT,
-            text_color: TEXT_PRIMARY,
+            text_color: self.palette.text_primary,
         }
     }
 
@@ -209,9 +223,15 @@ impl HyperlockApp {
         match message {
             Message::Subscription(sub) => self.handle_subscription(sub),
             Message::DragWindow(id) => window::drag(id),
-            Message::MinimizeBubbleToTray => {
-                if let Some(id) = self.bubble_window.take() {
-                    window::close(id)
+            Message::TogglePin => {
+                self.is_pinned = !self.is_pinned;
+                if let Some(id) = self.bubble_window {
+                    let level = if self.is_pinned {
+                        window::Level::AlwaysOnTop
+                    } else {
+                        window::Level::Normal
+                    };
+                    window::change_level(id, level)
                 } else {
                     Task::none()
                 }
@@ -272,7 +292,6 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
-            Message::OpenBrainDump => self.open_braindump_window(),
             Message::BrainDumpInputChanged(val) => {
                 self.braindump_input = val;
                 Task::none()
@@ -339,6 +358,12 @@ impl HyperlockApp {
                 self.config.auto_flow_extension = !self.config.auto_flow_extension;
                 self.sync_config_to_timer();
                 Task::none()
+            }
+            Message::ConfigThemeChanged(pref) => {
+                self.config.theme = pref;
+                let _ = self.config.save();
+                self.refresh_palette();
+                self.reapply_open_windows_vibrancy()
             }
             Message::ConfigBubbleAnchorChanged(anchor) => {
                 self.config.bubble_anchor = anchor;
@@ -456,9 +481,23 @@ impl HyperlockApp {
                     Task::none()
                 }
             }
+            SubscriptionEvent::WindowUnfocused(win_id) => {
+                if Some(win_id) == self.bubble_window && !self.is_pinned && self.bubble_visible {
+                    let within_grace = self
+                        .bubble_shown_at
+                        .map(|shown| shown.elapsed() < Duration::from_millis(250))
+                        .unwrap_or(false);
+                    if !within_grace {
+                        self.bubble_visible = false;
+                        return window::change_mode(win_id, window::Mode::Hidden);
+                    }
+                }
+                Task::none()
+            }
             SubscriptionEvent::WindowClosed(win_id) => {
                 if Some(win_id) == self.bubble_window {
                     self.bubble_window = None;
+                    self.bubble_visible = false;
                 } else if Some(win_id) == self.configurator_window {
                     self.configurator_window = None;
                 } else if Some(win_id) == self.friction_window {
@@ -469,6 +508,34 @@ impl HyperlockApp {
                 Task::none()
             }
         }
+    }
+
+    fn refresh_palette(&mut self) {
+        if let Some(accent) = self.platform.system_accent_color() {
+            self.system_accent_rgb = accent;
+        }
+        self.palette = ThemePalette::resolve(self.config.theme, self.system_accent_rgb);
+    }
+
+    fn reapply_open_windows_vibrancy(&self) -> Task<Message> {
+        let tint = self.palette.vibrancy_tint();
+        let mut tasks = Vec::new();
+        for id in [
+            self.bubble_window,
+            self.configurator_window,
+            self.friction_window,
+            self.braindump_window,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            tasks.push(apply_resident_window_effects(
+                id,
+                self.platform.clone(),
+                tint,
+            ));
+        }
+        Task::batch(tasks)
     }
 
     fn start_session(&mut self) -> Task<Message> {
@@ -515,6 +582,10 @@ impl HyperlockApp {
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
+        if self.config.theme == ThemePreference::System {
+            self.refresh_palette();
+        }
+
         if self.friction_window.is_some() {
             self.friction.elapsed_secs = self.friction.elapsed_secs.saturating_add(1);
         }
@@ -689,8 +760,29 @@ impl HyperlockApp {
     }
 
     fn toggle_bubble_window(&mut self) -> Task<Message> {
-        if let Some(id) = self.bubble_window.take() {
-            window::close(id)
+        if let Some(id) = self.bubble_window {
+            if self.bubble_visible {
+                self.bubble_visible = false;
+                window::change_mode(id, window::Mode::Hidden)
+            } else {
+                self.refresh_palette();
+                self.bubble_visible = true;
+                self.bubble_shown_at = Some(Instant::now());
+                let level = if self.is_pinned {
+                    window::Level::AlwaysOnTop
+                } else {
+                    window::Level::Normal
+                };
+                let mut tasks = vec![
+                    window::change_mode(id, window::Mode::Windowed),
+                    window::change_level(id, level),
+                    window::gain_focus(id),
+                ];
+                if let Some(pos) = self.compute_anchored_point() {
+                    tasks.push(window::move_to(id, pos));
+                }
+                Task::batch(tasks)
+            }
         } else {
             self.open_bubble_window()
         }
@@ -737,18 +829,33 @@ impl HyperlockApp {
 
     fn open_bubble_window(&mut self) -> Task<Message> {
         if let Some(id) = self.bubble_window {
-            return window::gain_focus(id);
+            self.bubble_visible = true;
+            self.bubble_shown_at = Some(Instant::now());
+            return Task::batch([
+                window::change_mode(id, window::Mode::Windowed),
+                window::gain_focus(id),
+            ]);
         }
+        let level = if self.is_pinned {
+            window::Level::AlwaysOnTop
+        } else {
+            window::Level::Normal
+        };
         let settings = resident_window_settings(
             Size::new(BUBBLE_WIDTH, BUBBLE_HEIGHT),
             self.bubble_window_position(),
-            window::Level::AlwaysOnTop,
+            level,
         );
         let (id, task) = window::open(settings);
         self.bubble_window = Some(id);
+        self.bubble_visible = true;
+        self.bubble_shown_at = Some(Instant::now());
         let platform = self.platform.clone();
+        let tint = self.palette.vibrancy_tint();
         Task::batch([
-            task.then(move |opened_id| apply_resident_window_effects(opened_id, platform.clone())),
+            task.then(move |opened_id| {
+                apply_resident_window_effects(opened_id, platform.clone(), tint)
+            }),
             window::gain_focus(id),
         ])
     }
@@ -765,8 +872,11 @@ impl HyperlockApp {
         let (id, task) = window::open(settings);
         self.configurator_window = Some(id);
         let platform = self.platform.clone();
+        let tint = self.palette.vibrancy_tint();
         Task::batch([
-            task.then(move |opened_id| apply_resident_window_effects(opened_id, platform.clone())),
+            task.then(move |opened_id| {
+                apply_resident_window_effects(opened_id, platform.clone(), tint)
+            }),
             window::gain_focus(id),
         ])
     }
@@ -783,8 +893,11 @@ impl HyperlockApp {
         let (id, task) = window::open(settings);
         self.friction_window = Some(id);
         let platform = self.platform.clone();
+        let tint = self.palette.vibrancy_tint();
         Task::batch([
-            task.then(move |opened_id| apply_resident_window_effects(opened_id, platform.clone())),
+            task.then(move |opened_id| {
+                apply_resident_window_effects(opened_id, platform.clone(), tint)
+            }),
             window::gain_focus(id),
         ])
     }
@@ -804,8 +917,11 @@ impl HyperlockApp {
         let (id, task) = window::open(settings);
         self.braindump_window = Some(id);
         let platform = self.platform.clone();
+        let tint = self.palette.vibrancy_tint();
         Task::batch([
-            task.then(move |opened_id| apply_resident_window_effects(opened_id, platform.clone())),
+            task.then(move |opened_id| {
+                apply_resident_window_effects(opened_id, platform.clone(), tint)
+            }),
             window::gain_focus(id),
             text_input::focus(views::braindump::input_id()),
         ])
@@ -840,6 +956,7 @@ fn resident_window_settings(
 fn apply_resident_window_effects(
     id: window::Id,
     platform: Arc<dyn PlatformProvider>,
+    tint: (u8, u8, u8, u8),
 ) -> Task<Message> {
     window::run_with_handle(id, move |handle| {
         let _ = platform.configure_resident_app();
@@ -847,12 +964,13 @@ fn apply_resident_window_effects(
 
         #[cfg(target_os = "windows")]
         {
-            if window_vibrancy::apply_acrylic(&handle, Some((11, 12, 14, 220))).is_err() {
-                let _ = window_vibrancy::apply_mica(&handle, Some(true));
+            if window_vibrancy::apply_acrylic(&handle, Some(tint)).is_err() {
+                let _ = window_vibrancy::apply_mica(&handle, Some(tint.0 < 128));
             }
         }
         #[cfg(target_os = "macos")]
         {
+            let _ = tint;
             let _ = window_vibrancy::apply_vibrancy(
                 &handle,
                 window_vibrancy::NSVisualEffectMaterial::HudWindow,
@@ -862,6 +980,7 @@ fn apply_resident_window_effects(
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
+            let _ = tint;
             let _ = std::any::type_name::<window_vibrancy::Error>();
         }
 

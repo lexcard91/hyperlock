@@ -21,6 +21,7 @@ pub enum SubscriptionEvent {
     Tray(TrayAction),
     HotkeyPressed,
     KeyEscape(window::Id),
+    WindowUnfocused(window::Id),
     WindowClosed(window::Id),
 }
 
@@ -35,7 +36,7 @@ pub fn build_subscriptions(lock_active: bool) -> Subscription<SubscriptionEvent>
         tray_subscription(),
         hotkey_subscription(),
         escape_key_subscription(),
-        window::close_events().map(SubscriptionEvent::WindowClosed),
+        window_events_subscription(),
     ];
 
     if lock_active {
@@ -43,6 +44,16 @@ pub fn build_subscriptions(lock_active: bool) -> Subscription<SubscriptionEvent>
     }
 
     Subscription::batch(subs)
+}
+
+fn window_events_subscription() -> Subscription<SubscriptionEvent> {
+    event::listen_with(|ev, _status, id| match ev {
+        iced::Event::Window(window::Event::Unfocused) => {
+            Some(SubscriptionEvent::WindowUnfocused(id))
+        }
+        iced::Event::Window(window::Event::Closed) => Some(SubscriptionEvent::WindowClosed(id)),
+        _ => None,
+    })
 }
 
 fn timer_subscription() -> Subscription<SubscriptionEvent> {

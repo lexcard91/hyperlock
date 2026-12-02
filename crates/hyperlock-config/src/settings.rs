@@ -8,6 +8,15 @@ use crate::ConfigError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BubbleAnchor {
     #[default]
     Auto,
@@ -28,6 +37,7 @@ pub struct AppConfig {
     pub brown_noise_volume: f32,
     pub brain_dump_hotkey: String,
     pub bubble_anchor: BubbleAnchor,
+    pub theme: ThemePreference,
 }
 
 impl Default for AppConfig {
@@ -43,6 +53,7 @@ impl Default for AppConfig {
             brown_noise_volume: 0.25,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
             bubble_anchor: BubbleAnchor::Auto,
+            theme: ThemePreference::System,
         }
     }
 }
@@ -169,6 +180,7 @@ mod tests {
             brown_noise_volume: 0.6,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
             bubble_anchor: BubbleAnchor::TopRight,
+            theme: ThemePreference::Dark,
         };
         custom.save_to_path(&cfg_path).expect("save custom config");
 

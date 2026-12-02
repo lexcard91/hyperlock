@@ -118,4 +118,30 @@ impl PlatformProvider for MacOsPlatform {
             height: visible.size.height as f32,
         })
     }
+
+    fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
+        let output = Command::new("defaults")
+            .args(["read", "-g", "AppleAccentColor"])
+            .output()
+            .ok();
+        if let Some(out) = output {
+            if out.status.success() {
+                let code = String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .parse::<i32>()
+                    .ok();
+                return match code {
+                    Some(-1) => Some((142, 142, 147)), // Graphite
+                    Some(0) => Some((255, 59, 48)),    // Red
+                    Some(1) => Some((255, 149, 0)),    // Orange
+                    Some(2) => Some((255, 204, 0)),    // Yellow
+                    Some(3) => Some((52, 199, 89)),    // Green
+                    Some(5) => Some((175, 82, 222)),   // Purple
+                    Some(6) => Some((255, 45, 85)),    // Pink
+                    _ => Some((0, 122, 255)),          // Blue
+                };
+            }
+        }
+        Some((0, 122, 255))
+    }
 }

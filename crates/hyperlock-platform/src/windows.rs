@@ -6,6 +6,7 @@ use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, ShowWindow, SystemParametersInfoW, SPI_GETWORKAREA, SW_MINIMIZE,
 };
@@ -132,6 +133,43 @@ impl PlatformProvider for WindowsPlatform {
             })
         } else {
             None
+        }
+    }
+
+    fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
+        let subkey: Vec<u16> = r"Software\Microsoft\Windows\DWM"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let value_name: Vec<u16> = "AccentColor"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+
+        let mut dword: u32 = 0;
+        let mut data_size: u32 = size_of::<u32>() as u32;
+        // SAFETY: `subkey` and `value_name` are NUL-terminated UTF-16 slices and
+        // `dword` has `data_size = 4` bytes matching `RRF_RT_REG_DWORD`.
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                value_name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&raw mut dword).cast(),
+                &raw mut data_size,
+            )
+        };
+
+        if status == 0 && data_size == size_of::<u32>() as u32 {
+            // Windows DWM AccentColor is stored as 0xAABBGGRR.
+            let r = (dword & 0xFF) as u8;
+            let g = ((dword >> 8) & 0xFF) as u8;
+            let b = ((dword >> 16) & 0xFF) as u8;
+            Some((r, g, b))
+        } else {
+            Some((0, 120, 212))
         }
     }
 }
