@@ -2058,6 +2058,7 @@ version = "0.1.0"
 dependencies = [
  "active-win-pos-rs",
  "ctrlc",
+ "dirs 5.0.1",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "raw-window-handle",

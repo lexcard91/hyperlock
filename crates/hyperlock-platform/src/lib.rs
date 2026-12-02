@@ -1,3 +1,4 @@
+pub mod dnd;
 pub mod guard;
 
 #[cfg(target_os = "linux")]
@@ -33,6 +34,9 @@ pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
     fn minimize_active_window(&self) -> Result<(), String>;
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;
+    fn recover_pending_dnd(&self) -> Result<(), String> {
+        Ok(())
+    }
     fn configure_resident_app(&self) -> Result<(), String>;
     fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;

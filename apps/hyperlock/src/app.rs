@@ -128,6 +128,8 @@ pub enum Message {
     NewRulePatternChanged(String),
     AddRule,
     DeleteRule(String),
+    LocksActivated(Result<(), String>),
+    LocksDeactivated(Result<(), String>),
     WindowPrepared,
 }
 
@@ -222,6 +224,10 @@ impl HyperlockApp {
 
         let platform: Arc<dyn PlatformProvider> = Arc::from(default_platform_provider());
         let _ = platform.configure_resident_app();
+        if let Err(err) = platform.recover_pending_dnd() {
+            eprintln!("[hyperlock] recover_pending_dnd failed: {err}");
+            status_banner = Some(format!("Recuperación de No molestar: {err}"));
+        }
         let palette = ThemePalette::resolve(config.theme);
 
         let lock_guard = Arc::new(ActiveLockGuard::new(platform.clone()));
@@ -551,6 +557,23 @@ impl HyperlockApp {
                 self.reload_rules();
                 Task::none()
             }
+            Message::LocksActivated(res) => {
+                if let Err(err) = res {
+                    eprintln!("[hyperlock] lock_guard.activate failed: {err}");
+                    self.set_status_banner(format!("Aviso de sistema: {err}"));
+                } else {
+                    self.status_banner = None;
+                    self.banner_expires_at = None;
+                }
+                Task::none()
+            }
+            Message::LocksDeactivated(res) => {
+                if let Err(err) = res {
+                    eprintln!("[hyperlock] lock_guard.deactivate failed: {err}");
+                    self.set_status_banner(format!("Restauración con aviso: {err}"));
+                }
+                Task::none()
+            }
             Message::WindowPrepared => Task::none(),
         }
     }
@@ -583,7 +606,19 @@ impl HyperlockApp {
                 TrayAction::OpenConfigurator => self.open_configurator_window(),
                 TrayAction::BrainDump => self.open_braindump_window(),
                 TrayAction::Quit => {
-                    let _ = self.finish_active_session();
+                    if let Some(session_id) = self.active_session_id.take() {
+                        let focus_mins =
+                            i64::try_from(self.timer.session_focus_secs() / 60).unwrap_or(0);
+                        let flow_mins =
+                            i64::try_from(self.timer.session_flow_secs() / 60).unwrap_or(0);
+                        let _ = self.db.end_session(
+                            &session_id,
+                            focus_mins,
+                            flow_mins,
+                            &Utc::now().to_rfc3339(),
+                        );
+                    }
+                    let _ = self.lock_guard.deactivate();
                     iced::exit()
                 }
             },
@@ -796,14 +831,18 @@ impl HyperlockApp {
         }
 
         let domains = self.blocker.blacklisted_domains();
-        if let Err(err) = self.lock_guard.activate(&domains) {
-            self.set_status_banner(format!("Aviso de sistema: {err}"));
-        } else {
-            self.status_banner = None;
-            self.banner_expires_at = None;
-        }
+        let guard = Arc::clone(&self.lock_guard);
+        let activate_task = Task::perform(
+            async move {
+                match tokio::task::spawn_blocking(move || guard.activate(&domains)).await {
+                    Ok(res) => res,
+                    Err(err) => Err(format!("Error ejecutando bloqueo en segundo plano: {err}")),
+                }
+            },
+            Message::LocksActivated,
+        );
 
-        self.sync_bubble_geometry()
+        Task::batch([self.sync_bubble_geometry(), activate_task])
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
@@ -973,13 +1012,22 @@ impl HyperlockApp {
     }
 
     fn release_locks_and_close_friction(&mut self) -> Task<Message> {
-        if let Err(err) = self.lock_guard.deactivate() {
-            self.set_status_banner(format!("Restauración con aviso: {err}"));
-        }
+        let guard = Arc::clone(&self.lock_guard);
+        let deactivate_task = Task::perform(
+            async move {
+                match tokio::task::spawn_blocking(move || guard.deactivate()).await {
+                    Ok(res) => res,
+                    Err(err) => Err(format!(
+                        "Error restaurando bloqueos en segundo plano: {err}"
+                    )),
+                }
+            },
+            Message::LocksDeactivated,
+        );
         if let Some(id) = self.friction_window.take() {
-            window::close(id)
+            Task::batch([deactivate_task, window::close(id)])
         } else {
-            Task::none()
+            deactivate_task
         }
     }
 

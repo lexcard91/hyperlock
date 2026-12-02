@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once};
 
 use crate::{invoke_helper_elevated, PlatformProvider};
 
@@ -30,6 +30,7 @@ impl HostsApplier for HelperHostsApplier {
 pub struct ActiveLockGuard {
     active: AtomicBool,
     hosts_modified: AtomicBool,
+    op_mutex: Mutex<()>,
     platform: Arc<dyn PlatformProvider>,
     hosts_applier: Arc<dyn HostsApplier>,
 }
@@ -46,6 +47,7 @@ impl ActiveLockGuard {
         Self {
             active: AtomicBool::new(false),
             hosts_modified: AtomicBool::new(false),
+            op_mutex: Mutex::new(()),
             platform,
             hosts_applier,
         }
@@ -56,6 +58,7 @@ impl ActiveLockGuard {
     }
 
     pub fn activate(&self, blocked_domains: &[String]) -> Result<(), String> {
+        let _lock = self.op_mutex.lock();
         self.active.store(true, Ordering::SeqCst);
         let dnd_res = self.platform.set_do_not_disturb(true);
 
@@ -70,13 +73,14 @@ impl ActiveLockGuard {
         }
 
         if let Err(err) = dnd_res {
-            // DND may be unavailable on minimal window managers; keep lock active while reporting.
+            // Keep guard marked active so deactivate/Drop still restores any partial state cleanly.
             return Err(err);
         }
         Ok(())
     }
 
     pub fn deactivate(&self) -> Result<(), String> {
+        let _lock = self.op_mutex.lock();
         if !self.active.swap(false, Ordering::SeqCst) {
             return Ok(());
         }
@@ -240,6 +244,70 @@ mod tests {
 
         let dnd = platform.dnd_calls.lock().expect("lock dnd");
         assert_eq!(*dnd, vec![true, false]);
+        assert_eq!(*applier.restored_count.lock().expect("lock restored"), 1);
+    }
+
+    #[derive(Default)]
+    struct FailingEnableDndPlatform {
+        calls: Mutex<Vec<bool>>,
+    }
+
+    impl PlatformProvider for FailingEnableDndPlatform {
+        fn get_active_window(&self) -> Option<ActiveWindowInfo> {
+            None
+        }
+        fn minimize_active_window(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String> {
+            if let Ok(mut calls) = self.calls.lock() {
+                calls.push(enabled);
+            }
+            if enabled {
+                Err("simulated WNF + ToastEnabled failure".to_string())
+            } else {
+                Ok(())
+            }
+        }
+        fn configure_resident_app(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn apply_skip_taskbar(
+            &self,
+            _window: &dyn raw_window_handle::HasWindowHandle,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn apply_rounded_corners(
+            &self,
+            _window: &dyn raw_window_handle::HasWindowHandle,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn primary_work_area(&self) -> Option<crate::WorkArea> {
+            None
+        }
+        fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
+            None
+        }
+    }
+
+    #[test]
+    fn partial_dnd_failure_on_activate_still_restores_on_deactivate() {
+        let platform = Arc::new(FailingEnableDndPlatform::default());
+        let applier = Arc::new(MockHostsApplier::default());
+
+        {
+            let guard = ActiveLockGuard::with_hosts_applier(platform.clone(), applier.clone());
+            let err = guard
+                .activate(&["x.com".to_string()])
+                .expect_err("returns DND diagnostic");
+            assert!(err.contains("simulated"));
+            assert!(guard.is_active());
+        } // Drop deactivates
+
+        let calls = platform.calls.lock().expect("lock calls");
+        assert_eq!(*calls, vec![true, false]);
         assert_eq!(*applier.restored_count.lock().expect("lock restored"), 1);
     }
 }

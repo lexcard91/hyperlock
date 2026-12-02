@@ -155,15 +155,18 @@ pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
     fn minimize_active_window(&self) -> Result<(), String>;
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;
+    fn recover_pending_dnd(&self) -> Result<(), String> {
+        Ok(())
+    }
     fn configure_resident_app(&self) -> Result<(), String>;
     fn apply_skip_taskbar(&self, window: &dyn raw_window_handle::HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
 }
 ```
-- **Windows (`windows.rs`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `SystemParametersInfoW(SPI_GETWORKAREA)` + *Focus Assist* + `skip_taskbar: true`.
+- **Windows (`windows.rs` + `dnd.rs`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`. El modo **Do Not Disturb** usa estrategia en dos capas con estado previo guardado en memoria y `%LocalAppData%\hyperlock\dnd-state.json`: Capa 1 vía WNF (`ntdll.dll`: `NtQueryWnfStateData` / `NtUpdateWnfStateData` sobre `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED`, perfil `2` o `1` con verificación) y Capa 2 vía Registro (`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\PushNotifications\ToastEnabled = 0` + `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, ..., SMTO_ABORTIFHUNG, 500)`). Al iniciar, `recover_pending_dnd()` restaura cualquier estado pendiente tras un cierre forzado.
 - **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (oculto del Dock) + `active-win-pos-rs` + `NSScreen.visibleFrame` + AppleScript (`System Events` para ocultar ventana frontal y activar *Focus*).
 - **Linux (`linux.rs`):** `active-win-pos-rs` en X11 con respaldo D-Bus para Wayland (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA`), y `zbus` hacia `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit`).
-- **`ActiveLockGuard`:** Implementa `Drop` y `ctrlc::set_handler` para invocar `hyperlock-helper restore` y `set_do_not_disturb(false)` ante cualquier cierre inesperado.
+- **`ActiveLockGuard`:** Serializa `activate`/`deactivate`, se ejecuta fuera del hilo de UI (`tokio::task::spawn_blocking`) en las transiciones normales e implementa `Drop`, `Quit` síncrono y `ctrlc::set_handler` para garantizar `hyperlock-helper restore` y `set_do_not_disturb(false)` ante cualquier cierre inesperado.
 
 ---
 
