@@ -27,9 +27,10 @@ use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
 use crate::views;
 
-const BUBBLE_WIDTH: f32 = 340.0;
-const BUBBLE_IDLE_HEIGHT: f32 = 196.0;
-const BUBBLE_ACTIVE_HEIGHT: f32 = 58.0;
+const BUBBLE_IDLE_WIDTH: f32 = 328.0;
+const BUBBLE_IDLE_HEIGHT: f32 = 216.0;
+const BUBBLE_ACTIVE_WIDTH: f32 = 316.0;
+const BUBBLE_ACTIVE_HEIGHT: f32 = 56.0;
 const BUBBLE_MARGIN: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +62,6 @@ pub enum Message {
     ToggleShowSeconds,
     SelectQuickPreset(QuickPreset),
     TaskIntentChanged(String),
-    StartRecentTask(usize),
     SelectLockLevel(LockLevel),
     StartSession,
     ExtendFiveMinutes,
@@ -118,7 +118,6 @@ pub struct HyperlockApp {
     pub hotkey_manager: Option<GlobalHotKeyManager>,
     pub registered_hotkey: Option<HotKey>,
 
-    pub system_accent_rgb: (u8, u8, u8),
     pub palette: ThemePalette,
 
     pub bubble_window: Option<window::Id>,
@@ -134,7 +133,6 @@ pub struct HyperlockApp {
     pub quick_preset: QuickPreset,
     pub selected_focus_mins: u64,
     pub task_intent: String,
-    pub recent_tasks: Vec<String>,
     pub active_session_id: Option<String>,
     pub last_valid_activity_at: Option<Instant>,
     pub bypassed_grace: Option<(String, Instant)>,
@@ -180,7 +178,6 @@ impl HyperlockApp {
         let db_rules = db.list_block_rules().unwrap_or_default();
         let rules = map_db_rules(&db_rules);
         let blocker = BlockerEngine::new(rules.clone());
-        let recent_tasks = load_recent_tasks(&db);
 
         let default_lock =
             LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
@@ -188,8 +185,7 @@ impl HyperlockApp {
 
         let platform: Arc<dyn PlatformProvider> = Arc::from(default_platform_provider());
         let _ = platform.configure_resident_app();
-        let system_accent_rgb = platform.system_accent_color().unwrap_or((0, 120, 212));
-        let palette = ThemePalette::resolve(config.theme, system_accent_rgb);
+        let palette = ThemePalette::resolve(config.theme);
 
         let lock_guard = Arc::new(ActiveLockGuard::new(platform.clone()));
         if let Err(err) = ActiveLockGuard::install_ctrlc_handler(&lock_guard) {
@@ -214,7 +210,6 @@ impl HyperlockApp {
             audio,
             hotkey_manager,
             registered_hotkey,
-            system_accent_rgb,
             palette,
             bubble_window: None,
             bubble_visible: false,
@@ -227,7 +222,6 @@ impl HyperlockApp {
             quick_preset,
             selected_focus_mins,
             task_intent: String::new(),
-            recent_tasks,
             active_session_id: None,
             last_valid_activity_at: None,
             bypassed_grace: None,
@@ -323,13 +317,6 @@ impl HyperlockApp {
             }
             Message::TaskIntentChanged(val) => {
                 self.task_intent = val;
-                Task::none()
-            }
-            Message::StartRecentTask(idx) => {
-                if let Some(task) = self.recent_tasks.get(idx).cloned() {
-                    self.task_intent = task;
-                    return self.start_session();
-                }
                 Task::none()
             }
             Message::SelectLockLevel(level) => {
@@ -693,10 +680,7 @@ impl HyperlockApp {
     }
 
     fn refresh_palette(&mut self) {
-        if let Some(accent) = self.platform.system_accent_color() {
-            self.system_accent_rgb = accent;
-        }
-        self.palette = ThemePalette::resolve(self.config.theme, self.system_accent_rgb);
+        self.palette = ThemePalette::resolve(self.config.theme);
     }
 
     fn reapply_open_windows_vibrancy(&self) -> Task<Message> {
@@ -750,7 +734,6 @@ impl HyperlockApp {
             self.set_status_banner(format!("No se pudo registrar sesión: {err}"));
         } else {
             self.active_session_id = Some(session_id);
-            self.recent_tasks = load_recent_tasks(&self.db);
         }
 
         self.last_valid_activity_at = Some(Instant::now());
@@ -934,7 +917,6 @@ impl HyperlockApp {
             let _ =
                 self.db
                     .end_session(&session_id, focus_mins, flow_mins, &Utc::now().to_rfc3339());
-            self.recent_tasks = load_recent_tasks(&self.db);
         }
         Task::batch([
             self.release_locks_and_close_friction(),
@@ -965,11 +947,11 @@ impl HyperlockApp {
         self.blocker = BlockerEngine::new(self.rules.clone());
     }
 
-    fn current_bubble_height(&self) -> f32 {
+    fn current_bubble_size(&self) -> Size {
         if matches!(self.timer.state(), TimerState::Idle) {
-            BUBBLE_IDLE_HEIGHT
+            Size::new(BUBBLE_IDLE_WIDTH, BUBBLE_IDLE_HEIGHT)
         } else {
-            BUBBLE_ACTIVE_HEIGHT
+            Size::new(BUBBLE_ACTIVE_WIDTH, BUBBLE_ACTIVE_HEIGHT)
         }
     }
 
@@ -977,7 +959,7 @@ impl HyperlockApp {
         let Some(id) = self.bubble_window else {
             return Task::none();
         };
-        let size = Size::new(BUBBLE_WIDTH, self.current_bubble_height());
+        let size = self.current_bubble_size();
         let mut tasks = vec![window::resize(id, size)];
         if let Some(pos) = self.compute_anchored_point() {
             tasks.push(window::move_to(id, pos));
@@ -1008,7 +990,7 @@ impl HyperlockApp {
                 } else {
                     window::Level::Normal
                 };
-                let size = Size::new(BUBBLE_WIDTH, self.current_bubble_height());
+                let size = self.current_bubble_size();
                 let mut tasks = vec![
                     window::change_mode(id, window::Mode::Windowed),
                     window::resize(id, size),
@@ -1027,8 +1009,8 @@ impl HyperlockApp {
 
     fn compute_anchored_point(&self) -> Option<Point> {
         let area = self.platform.primary_work_area()?;
-        let height = self.current_bubble_height();
-        let x = (area.x + area.width - BUBBLE_WIDTH - BUBBLE_MARGIN).max(area.x + BUBBLE_MARGIN);
+        let size = self.current_bubble_size();
+        let x = (area.x + area.width - size.width - BUBBLE_MARGIN).max(area.x + BUBBLE_MARGIN);
         let top_right = match self.config.bubble_anchor {
             BubbleAnchor::TopRight => true,
             BubbleAnchor::BottomRight => false,
@@ -1037,7 +1019,7 @@ impl HyperlockApp {
         let y = if top_right {
             area.y + BUBBLE_MARGIN
         } else {
-            (area.y + area.height - height - BUBBLE_MARGIN).max(area.y + BUBBLE_MARGIN)
+            (area.y + area.height - size.height - BUBBLE_MARGIN).max(area.y + BUBBLE_MARGIN)
         };
         Some(Point::new(x, y))
     }
@@ -1081,7 +1063,7 @@ impl HyperlockApp {
             window::Level::Normal
         };
         let settings = resident_window_settings(
-            Size::new(BUBBLE_WIDTH, self.current_bubble_height()),
+            self.current_bubble_size(),
             self.bubble_window_position(),
             level,
         );
@@ -1104,7 +1086,7 @@ impl HyperlockApp {
             return window::gain_focus(id);
         }
         let settings = resident_window_settings(
-            Size::new(460.0, 500.0),
+            Size::new(430.0, 520.0),
             window::Position::Centered,
             window::Level::Normal,
         );
@@ -1165,29 +1147,6 @@ impl HyperlockApp {
             text_input::focus(views::braindump::input_id()),
         ])
     }
-}
-
-fn load_recent_tasks(db: &Database) -> Vec<String> {
-    let Ok(sessions) = db.list_sessions(20) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for s in sessions {
-        let trimmed = s.task_intent.trim();
-        if trimmed.is_empty() || trimmed == "Sesión de enfoque profundo" {
-            continue;
-        }
-        if !out
-            .iter()
-            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
-        {
-            out.push(trimmed.to_string());
-            if out.len() >= 2 {
-                break;
-            }
-        }
-    }
-    out
 }
 
 fn is_modifier_only_key(key: &keyboard::Key) -> bool {

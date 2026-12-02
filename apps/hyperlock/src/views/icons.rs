@@ -10,7 +10,6 @@ pub enum IconKind {
     Settings,
     Play,
     Pause,
-    Stop,
     Close,
 }
 
@@ -28,8 +27,6 @@ const SVG_PLAY: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 
 const SVG_PAUSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/></svg>"#;
 
-const SVG_STOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>"#;
-
 const SVG_CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>"#;
 
 pub fn view_sized<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Message> {
@@ -41,7 +38,6 @@ pub fn view_sized<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Me
         IconKind::Settings => SVG_SETTINGS,
         IconKind::Play => SVG_PLAY,
         IconKind::Pause => SVG_PAUSE,
-        IconKind::Stop => SVG_STOP,
         IconKind::Close => SVG_CLOSE,
     };
 

@@ -7,9 +7,9 @@ use crate::theme::ThemePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
-    Idle,
     Focus,
     FlowExtension,
+    Paused,
     CircuitBreaker,
     Break,
 }
@@ -33,7 +33,7 @@ impl HorizonBar {
             palette,
         })
         .width(Length::Fill)
-        .height(Length::Fixed(6.0))
+        .height(Length::Fixed(3.0))
         .into()
     }
 }
@@ -50,65 +50,27 @@ impl canvas::Program<Message> for HorizonBar {
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let bar_height = 6.0_f32;
-        let y = (bounds.height - bar_height).max(0.0) / 2.0;
-        let track_size = Size::new(bounds.width.max(6.0), bar_height);
-        let radius = 3.0.into();
+        let bar_height = 3.0_f32;
+        let track_size = Size::new(bounds.width.max(1.0), bar_height);
 
-        // Pista tonal translúcida sin borde wireframe.
-        let track = canvas::Path::rounded_rectangle(Point::new(0.0, y), track_size, radius);
+        let track = canvas::Path::rectangle(Point::new(0.0, 0.0), track_size);
         frame.fill(&track, self.palette.track_bg);
 
-        let fill_width = match self.phase {
-            HorizonPhase::Idle => 0.0,
-            _ => (bounds.width * self.progress).clamp(0.0, bounds.width),
-        };
-
+        let fill_width = (bounds.width * self.progress).clamp(0.0, bounds.width);
         if fill_width > 0.5 {
-            let clamped_w = fill_width.max(6.0).min(bounds.width);
-            let fill_path = canvas::Path::rounded_rectangle(
-                Point::new(0.0, y),
-                Size::new(clamped_w, bar_height),
-                radius,
-            );
+            let fill_path =
+                canvas::Path::rectangle(Point::new(0.0, 0.0), Size::new(fill_width, bar_height));
 
-            let (start_color, end_color) = match self.phase {
-                HorizonPhase::Idle => (self.palette.accent, self.palette.accent),
-                HorizonPhase::Focus => {
-                    let blend = self.progress.powf(2.0) * 0.35;
-                    (
-                        self.palette.accent,
-                        lerp_color(self.palette.accent, self.palette.flow_accent, blend),
-                    )
-                }
-                HorizonPhase::FlowExtension => (
-                    lerp_color(self.palette.accent, self.palette.flow_accent, 0.35),
-                    self.palette.flow_accent,
-                ),
-                HorizonPhase::CircuitBreaker => {
-                    (self.palette.flow_accent, self.palette.friction_accent)
-                }
-                HorizonPhase::Break => (self.palette.break_accent, self.palette.break_accent),
+            let color: Color = match self.phase {
+                HorizonPhase::Focus => self.palette.focus_accent,
+                HorizonPhase::FlowExtension => self.palette.flow_accent,
+                HorizonPhase::Paused | HorizonPhase::CircuitBreaker => self.palette.paused_accent,
+                HorizonPhase::Break => self.palette.break_accent,
             };
 
-            let gradient =
-                canvas::gradient::Linear::new(Point::new(0.0, y), Point::new(clamped_w, y))
-                    .add_stop(0.0, start_color)
-                    .add_stop(1.0, end_color);
-
-            frame.fill(&fill_path, gradient);
+            frame.fill(&fill_path, color);
         }
 
         vec![frame.into_geometry()]
-    }
-}
-
-fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
     }
 }

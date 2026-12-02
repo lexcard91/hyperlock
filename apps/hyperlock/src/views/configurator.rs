@@ -8,10 +8,11 @@ use hyperlock_core::{LockLevel, RuleKind, RuleMode};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_cta_style, capsule_style, glass_shell_style, header_icon_button_style,
-    segmented_pill_style, switch_button_style, switch_knob_style, tonal_button_style,
-    tonal_input_style, tonal_panel_style, tonal_slider_style, ThemePalette, FONT_MONO_SEMIBOLD,
-    FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    accent_cta_style, capsule_style, circular_button_style, ghost_button_style, glass_shell_style,
+    hairline_divider_style, header_icon_button_style, inset_card_style,
+    minimal_switch_button_style, minimal_switch_knob_style, segmented_pill_style,
+    thin_scrollable_style, tonal_button_style, tonal_input_style, tonal_slider_style, ThemePalette,
+    FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::views::icons::{self, IconKind};
 
@@ -22,20 +23,13 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         row![
             mouse_area(
                 row![
-                    icons::view_sized(IconKind::Settings, palette.accent, 15.0),
-                    column![
-                        text("Configuración de Hyperlock")
-                            .size(14)
-                            .font(FONT_UI_SEMIBOLD)
-                            .color(palette.text_primary),
-                        text("Los cambios se guardan automáticamente")
-                            .size(11)
-                            .font(FONT_UI)
-                            .color(palette.text_muted),
-                    ]
-                    .spacing(1),
+                    icons::view_sized(IconKind::Settings, palette.text_muted, 15.0),
+                    text("Configuración")
+                        .size(14)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_primary),
                 ]
-                .spacing(9)
+                .spacing(8)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             )
@@ -50,113 +44,204 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .spacing(8)
         .align_y(Alignment::Center),
     )
-    .padding([12, 14])
-    .style(tonal_panel_style(palette, 0.0));
+    .padding([12, 16]);
+
+    let top_divider = hairline(palette);
 
     let body = scrollable(
         column![
-            timing_section(app, palette),
+            timing_grid_section(app, palette),
+            behavior_card_section(app, palette),
             appearance_audio_section(app, palette),
             rules_section(app, palette),
         ]
         .spacing(16)
-        .padding([12, 14]),
+        .padding([14, 16]),
     )
-    .height(Length::Fill);
+    .height(Length::Fill)
+    .direction(scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new().width(4).scroller_width(4),
+    ))
+    .style(thin_scrollable_style(palette));
+
+    let bottom_divider = hairline(palette);
 
     let footer = container(
         row![
-            button(
-                text("Restablecer valores por defecto")
-                    .size(11)
-                    .font(FONT_UI_MEDIUM)
-                    .color(palette.text_muted),
-            )
-            .padding([7, 10])
-            .style(tonal_button_style(palette, false))
-            .on_press(Message::ResetDefaults),
+            button(text("Restablecer valores").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 8])
+                .style(ghost_button_style(palette))
+                .on_press(Message::ResetDefaults),
             Space::with_width(Length::Fill),
-            button(text("Listo").size(12).font(FONT_UI_SEMIBOLD))
-                .padding([7, 16])
-                .style(accent_cta_style(palette, true, None))
-                .on_press(Message::CloseConfigurator),
+            text("Guardado automático")
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     )
-    .padding([10, 14])
-    .style(tonal_panel_style(palette, 0.0));
+    .padding([10, 16]);
 
     let banner_strip: Element<'a, Message> = if let Some(msg) = &app.status_banner {
         container(
             text(msg.as_str())
                 .size(11)
                 .font(FONT_UI_MEDIUM)
-                .color(palette.accent),
+                .color(palette.focus_accent),
         )
         .width(Length::Fill)
-        .padding([6, 14])
-        .style(tonal_panel_style(palette, 0.0))
+        .padding([6, 16])
         .into()
     } else {
         Space::with_height(Length::Fixed(0.0)).into()
     };
 
-    container(column![header, banner_strip, body, footer])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(glass_shell_style(palette, 14.0))
-        .into()
+    container(column![
+        header,
+        top_divider,
+        banner_strip,
+        body,
+        bottom_divider,
+        footer,
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(glass_shell_style(palette, 14.0))
+    .into()
 }
 
-fn timing_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
-    column![
-        section_heading("Ciclos y tiempos", palette),
-        stepper_row(
-            "Duración de Enfoque",
+fn timing_grid_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let row_one = row![
+        timing_cell(
+            "Enfoque",
             app.config.focus_duration_mins,
             Message::ConfigFocusMinsStep(-5),
             Message::ConfigFocusMinsStep(5),
             palette,
         ),
-        stepper_row(
-            "Descanso Corto",
+        timing_cell(
+            "Descanso corto",
             app.config.short_break_mins,
             Message::ConfigShortBreakStep(-5),
             Message::ConfigShortBreakStep(5),
             palette,
         ),
-        stepper_row(
-            "Descanso Largo (cada 4 bloques)",
+    ]
+    .spacing(10);
+
+    let row_two = row![
+        timing_cell(
+            "Descanso largo",
             app.config.long_break_mins,
             Message::ConfigLongBreakStep(-5),
             Message::ConfigLongBreakStep(5),
             palette,
         ),
-        stepper_row(
-            "Límite Circuit Breaker (Flow máx.)",
+        timing_cell(
+            "Flow máx.",
             app.config.max_flow_extension_mins,
             Message::ConfigMaxFlowStep(-15),
             Message::ConfigMaxFlowStep(15),
             palette,
         ),
-        toggle_row(
+    ]
+    .spacing(10);
+
+    column![
+        section_heading("Ciclos y tiempos", palette),
+        column![row_one, row_two].spacing(10),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn timing_cell<'a>(
+    label: &'static str,
+    value: u64,
+    on_dec: Message,
+    on_inc: Message,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let minus_btn = button(
+        container(text("−").size(13).font(FONT_MONO_SEMIBOLD))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(24.0))
+    .height(Length::Fixed(24.0))
+    .padding(0)
+    .style(circular_button_style(palette, 12.0, false))
+    .on_press(on_dec);
+
+    let plus_btn = button(
+        container(text("+").size(13).font(FONT_MONO_SEMIBOLD))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(24.0))
+    .height(Length::Fixed(24.0))
+    .padding(0)
+    .style(circular_button_style(palette, 12.0, false))
+    .on_press(on_inc);
+
+    container(
+        column![
+            container(
+                text(label)
+                    .size(11)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_muted),
+            )
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
+            row![
+                minus_btn,
+                Space::with_width(Length::Fill),
+                text(format!("{value}m"))
+                    .size(20)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .color(palette.text_primary),
+                Space::with_width(Length::Fill),
+                plus_btn,
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .padding([10, 12])
+    .style(inset_card_style(palette, 12.0))
+    .into()
+}
+
+fn behavior_card_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let card = container(column![
+        switch_row(
             "Flow automático",
-            "Extiende el bloque sin interrumpir si hay actividad válida.",
+            "Extiende sin interrumpir si hay actividad válida.",
             app.config.auto_flow_extension,
             Message::ConfigToggleAutoFlow,
             palette,
         ),
-        toggle_row(
-            "Mostrar segundos (MM:SS)",
-            "Desactívalo para ver solo minutos en el Focus Bubble.",
+        hairline(palette),
+        switch_row(
+            "Mostrar segundos",
+            "Formato MM:SS en el Focus Bubble.",
             app.config.show_seconds,
             Message::ToggleShowSeconds,
             palette,
         ),
-    ]
-    .spacing(8)
-    .into()
+    ])
+    .style(inset_card_style(palette, 12.0));
+
+    column![section_heading("Comportamiento", palette), card]
+        .spacing(8)
+        .into()
 }
 
 fn appearance_audio_section<'a>(
@@ -222,16 +307,16 @@ fn appearance_audio_section<'a>(
         "Capturar atajo"
     };
 
-    let mut hotkey_col = column![row![
+    let mut hotkey_block = column![row![
         column![
-            text("Atajo de Brain Dump")
+            text("Atajo Brain Dump")
                 .size(12)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary),
             text(app.config.brain_dump_hotkey.as_str())
                 .size(11)
                 .font(FONT_MONO_SEMIBOLD)
-                .color(palette.accent),
+                .color(palette.text_muted),
         ]
         .spacing(2)
         .width(Length::Fill),
@@ -248,8 +333,8 @@ fn appearance_audio_section<'a>(
             .size(11)
             .font(FONT_UI_MEDIUM),
         )
-        .padding([6, 9])
-        .style(tonal_button_style(palette, app.manual_hotkey_edit))
+        .padding([6, 8])
+        .style(ghost_button_style(palette))
         .on_press(Message::ToggleManualHotkeyEdit),
     ]
     .spacing(6)
@@ -257,7 +342,7 @@ fn appearance_audio_section<'a>(
     .spacing(8);
 
     if app.manual_hotkey_edit {
-        hotkey_col = hotkey_col.push(
+        hotkey_block = hotkey_block.push(
             row![
                 text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
                     .on_input(Message::ConfigHotkeyChanged)
@@ -276,8 +361,7 @@ fn appearance_audio_section<'a>(
         );
     }
 
-    column![
-        section_heading("Apariencia y audio", palette),
+    let card = container(column![
         container(
             row![
                 text("Tema")
@@ -290,11 +374,11 @@ fn appearance_audio_section<'a>(
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([8, 12])
-        .style(tonal_panel_style(palette, 8.0)),
+        .padding([10, 12]),
+        hairline(palette),
         container(
             row![
-                text("Anclaje del Focus Bubble")
+                text("Anclaje")
                     .size(12)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
@@ -304,11 +388,11 @@ fn appearance_audio_section<'a>(
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([8, 12])
-        .style(tonal_panel_style(palette, 8.0)),
+        .padding([10, 12]),
+        hairline(palette),
         container(
             row![
-                text("Modo de bloqueo inicial")
+                text("Modo inicial")
                     .size(12)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
@@ -318,8 +402,8 @@ fn appearance_audio_section<'a>(
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding([8, 12])
-        .style(tonal_panel_style(palette, 8.0)),
+        .padding([10, 12]),
+        hairline(palette),
         container(
             column![
                 row![
@@ -330,15 +414,15 @@ fn appearance_audio_section<'a>(
                         palette.text_muted,
                         14.0,
                     ),
-                    text("Volumen de Ruido Marrón")
+                    text("Ruido marrón")
                         .size(12)
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_primary),
                     Space::with_width(Length::Fill),
                     text(format!("{:.0}%", app.config.brown_noise_volume * 100.0))
-                        .size(12)
+                        .size(11)
                         .font(FONT_MONO_SEMIBOLD)
-                        .color(palette.accent),
+                        .color(palette.text_muted),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -352,14 +436,15 @@ fn appearance_audio_section<'a>(
             ]
             .spacing(8),
         )
-        .padding([10, 12])
-        .style(tonal_panel_style(palette, 8.0)),
-        container(hotkey_col)
-            .padding([10, 12])
-            .style(tonal_panel_style(palette, 8.0)),
-    ]
-    .spacing(8)
-    .into()
+        .padding([10, 12]),
+        hairline(palette),
+        container(hotkey_block).padding([10, 12]),
+    ])
+    .style(inset_card_style(palette, 12.0));
+
+    column![section_heading("Apariencia y audio", palette), card]
+        .spacing(8)
+        .into()
 }
 
 fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
@@ -423,35 +508,31 @@ fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let mut rules_col = column![
-        section_heading("Reglas de bloqueo", palette),
-        text("Dominios interceptados vía hosts y apps vigiladas en primer plano.")
-            .size(11)
-            .font(FONT_UI)
-            .color(palette.text_muted),
-        row![kind_capsule, Space::with_width(Length::Fill), mode_capsule]
-            .align_y(Alignment::Center),
-        add_bar,
-    ]
-    .spacing(8);
+    let mut card_rows = column![container(
+        column![
+            row![kind_capsule, Space::with_width(Length::Fill), mode_capsule]
+                .align_y(Alignment::Center),
+            add_bar,
+        ]
+        .spacing(8),
+    )
+    .padding([10, 12]),];
 
     if app.rules.is_empty() {
-        rules_col = rules_col.push(
+        card_rows = card_rows.push(hairline(palette)).push(
             container(
                 text("Sin reglas personalizadas registradas.")
                     .size(11)
                     .font(FONT_UI)
                     .color(palette.text_muted),
             )
-            .padding([10, 12])
-            .width(Length::Fill)
-            .style(tonal_panel_style(palette, 8.0)),
+            .padding([10, 12]),
         );
     } else {
         for rule in &app.rules {
             let mode_color = match rule.mode {
                 RuleMode::Blacklist => palette.friction_accent,
-                RuleMode::Allowlist => palette.break_accent,
+                RuleMode::Allowlist => palette.focus_accent,
             };
             let kind_tag = match rule.kind {
                 RuleKind::Domain => "DOM",
@@ -463,7 +544,7 @@ fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a
             };
             let pat = rule.pattern.clone();
 
-            rules_col = rules_col.push(
+            card_rows = card_rows.push(hairline(palette)).push(
                 container(
                     row![
                         text(format!("{kind_tag} · {mode_tag}"))
@@ -477,30 +558,40 @@ fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a
                         Space::with_width(Length::Fill),
                         button(text("Quitar").size(11).font(FONT_UI_MEDIUM))
                             .padding([4, 8])
-                            .style(tonal_button_style(palette, false))
+                            .style(ghost_button_style(palette))
                             .on_press(Message::DeleteRule(pat)),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
                 )
-                .padding([7, 10])
-                .style(tonal_panel_style(palette, 8.0)),
+                .padding([9, 12]),
             );
         }
     }
 
-    rules_col.into()
+    column![
+        section_heading("Reglas de bloqueo", palette),
+        container(card_rows).style(inset_card_style(palette, 12.0)),
+    ]
+    .spacing(8)
+    .into()
 }
 
 fn section_heading<'a>(title: &'static str, palette: ThemePalette) -> Element<'a, Message> {
     text(title)
-        .size(13)
+        .size(11)
         .font(FONT_UI_SEMIBOLD)
-        .color(palette.text_primary)
+        .color(palette.text_muted)
         .into()
 }
 
-fn toggle_row<'a>(
+fn hairline<'a>(palette: ThemePalette) -> Element<'a, Message> {
+    container(Space::new(Length::Fill, Length::Fixed(1.0)))
+        .style(hairline_divider_style(palette))
+        .into()
+}
+
+fn switch_row<'a>(
     title: &'static str,
     description: &'static str,
     enabled: bool,
@@ -521,56 +612,34 @@ fn toggle_row<'a>(
             ]
             .spacing(2)
             .width(Length::Fill),
-            visual_switch(enabled, on_press, palette),
+            minimal_switch(enabled, on_press, palette),
         ]
         .spacing(10)
         .align_y(Alignment::Center),
     )
-    .padding([9, 12])
-    .style(tonal_panel_style(palette, 8.0))
+    .padding([10, 12])
     .into()
 }
 
-fn visual_switch<'a>(
+fn minimal_switch<'a>(
     enabled: bool,
     on_press: Message,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let knob = container(Space::new(Length::Fixed(16.0), Length::Fixed(16.0)))
-        .style(switch_knob_style(palette, enabled));
-
-    let state_label = text(if enabled { "ON" } else { "OFF" })
-        .size(10)
-        .font(FONT_UI_SEMIBOLD)
-        .color(if enabled {
-            palette.accent_fg
-        } else {
-            palette.text_primary
-        });
+        .style(minimal_switch_knob_style());
 
     let track_inner = if enabled {
-        row![
-            Space::with_width(Length::Fixed(4.0)),
-            state_label,
-            Space::with_width(Length::Fill),
-            knob,
-        ]
-        .align_y(Alignment::Center)
+        row![Space::with_width(Length::Fill), knob].align_y(Alignment::Center)
     } else {
-        row![
-            knob,
-            Space::with_width(Length::Fill),
-            state_label,
-            Space::with_width(Length::Fixed(4.0)),
-        ]
-        .align_y(Alignment::Center)
+        row![knob, Space::with_width(Length::Fill)].align_y(Alignment::Center)
     };
 
     button(track_inner)
-        .width(Length::Fixed(56.0))
-        .height(Length::Fixed(24.0))
-        .padding([4, 4])
-        .style(switch_button_style(palette, enabled))
+        .width(Length::Fixed(36.0))
+        .height(Length::Fixed(20.0))
+        .padding(2)
+        .style(minimal_switch_button_style(palette, enabled))
         .on_press(on_press)
         .into()
 }
@@ -582,7 +651,7 @@ fn theme_chip<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     button(text(label).size(11).font(FONT_UI_MEDIUM))
-        .padding([5, 9])
+        .padding([4, 8])
         .style(segmented_pill_style(palette, pref == active))
         .on_press(Message::ConfigThemeChanged(pref))
         .into()
@@ -595,7 +664,7 @@ fn anchor_chip<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     button(text(label).size(11).font(FONT_UI_MEDIUM))
-        .padding([5, 10])
+        .padding([4, 9])
         .style(segmented_pill_style(palette, anchor == active))
         .on_press(Message::ConfigBubbleAnchorChanged(anchor))
         .into()
@@ -608,47 +677,8 @@ fn default_lock_chip<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     button(text(label).size(11).font(FONT_UI_MEDIUM))
-        .padding([5, 9])
+        .padding([4, 8])
         .style(segmented_pill_style(palette, level == active))
         .on_press(Message::SelectLockLevel(level))
         .into()
-}
-
-fn stepper_row<'a>(
-    label: &'static str,
-    value: u64,
-    on_dec: Message,
-    on_inc: Message,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    container(
-        row![
-            text(label)
-                .size(12)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_primary),
-            Space::with_width(Length::Fill),
-            button(text("-").size(12).font(FONT_MONO_SEMIBOLD))
-                .padding([3, 9])
-                .style(tonal_button_style(palette, false))
-                .on_press(on_dec),
-            container(
-                text(format!("{value}m"))
-                    .size(12)
-                    .font(FONT_MONO_SEMIBOLD)
-                    .color(palette.accent),
-            )
-            .width(Length::Fixed(38.0))
-            .align_x(Alignment::Center),
-            button(text("+").size(12).font(FONT_MONO_SEMIBOLD))
-                .padding([3, 9])
-                .style(tonal_button_style(palette, false))
-                .on_press(on_inc),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([8, 12])
-    .style(tonal_panel_style(palette, 8.0))
-    .into()
 }
