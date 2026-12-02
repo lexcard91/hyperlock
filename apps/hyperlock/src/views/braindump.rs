@@ -3,9 +3,10 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_cta_style, glass_shell_style, tonal_input_style, FONT_UI, FONT_UI_MEDIUM,
+    glass_shell_style, primary_button_style, shadcn_input_style, FONT_UI, FONT_UI_MEDIUM,
     FONT_UI_SEMIBOLD,
 };
+use crate::ui::icons::{self, IconKind};
 
 pub fn input_id() -> text_input::Id {
     text_input::Id::new("hyperlock-braindump-input")
@@ -15,21 +16,28 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     let palette = app.palette;
 
     let input = text_input(
-        "Captura rápida → ~/Hyperlock/brain-dump.md (Enter guarda, Esc cierra)",
+        "Captura rápida → ~/Hyperlock/brain-dump.md",
         &app.braindump_input,
     )
     .id(input_id())
     .on_input(Message::BrainDumpInputChanged)
     .on_submit(Message::SubmitBrainDump)
     .font(FONT_UI)
-    .padding([9, 12])
+    .padding([8, 12])
     .size(13)
-    .style(tonal_input_style(palette));
+    .style(shadcn_input_style(palette));
 
-    let save_btn = button(text("Guardar").size(12).font(FONT_UI_SEMIBOLD))
-        .padding([8, 12])
-        .style(accent_cta_style(palette, true, None))
-        .on_press(Message::SubmitBrainDump);
+    let save_btn = button(
+        row![
+            icons::lucide(IconKind::Plus, palette.accent_fg, 13.0),
+            text("Guardar").size(12).font(FONT_UI_SEMIBOLD),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([8, 12])
+    .style(primary_button_style(palette, 8.0, None))
+    .on_press(Message::SubmitBrainDump);
 
     let esc_hint = text("ESC")
         .size(10)

@@ -27,40 +27,77 @@ use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
 use crate::views;
 
-const BUBBLE_IDLE_WIDTH: f32 = 328.0;
-const BUBBLE_IDLE_HEIGHT: f32 = 216.0;
+const BUBBLE_IDLE_WIDTH: f32 = 348.0;
+const BUBBLE_IDLE_HEIGHT: f32 = 172.0;
 const BUBBLE_ACTIVE_WIDTH: f32 = 316.0;
-const BUBBLE_ACTIVE_HEIGHT: f32 = 56.0;
+const BUBBLE_ACTIVE_HEIGHT: f32 = 52.0;
 const BUBBLE_MARGIN: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuickPreset {
     Mins5,
+    Mins15,
     Mins25,
     Mins45,
     Flow,
 }
 
 impl QuickPreset {
+    const ALL: [Self; 5] = [
+        Self::Mins5,
+        Self::Mins15,
+        Self::Mins25,
+        Self::Mins45,
+        Self::Flow,
+    ];
+
     pub fn from_mins(mins: u64) -> Self {
         match mins {
             5 => Self::Mins5,
+            15 => Self::Mins15,
             25 => Self::Mins25,
             _ => Self::Mins45,
         }
     }
+
+    pub fn mins(self) -> Option<u64> {
+        match self {
+            Self::Mins5 => Some(5),
+            Self::Mins15 => Some(15),
+            Self::Mins25 => Some(25),
+            Self::Mins45 => Some(45),
+            Self::Flow => None,
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let idx = Self::ALL.iter().position(|&p| p == self).unwrap_or(2) as isize;
+        let len = Self::ALL.len() as isize;
+        let next = (idx + (delta.signum() as isize)).rem_euclid(len) as usize;
+        Self::ALL[next]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TimelineSegment {
+    #[default]
+    Focus,
+    ShortBreak,
+    LongBreak,
+    MaxFlow,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Subscription(SubscriptionEvent),
     DragWindow(window::Id),
+    BubbleHovered(bool),
+    DialStep(i32),
     TogglePin,
     OpenConfigurator,
     CloseConfigurator,
     ToggleBrownNoise,
     ToggleShowSeconds,
-    SelectQuickPreset(QuickPreset),
     TaskIntentChanged(String),
     SelectLockLevel(LockLevel),
     StartSession,
@@ -75,10 +112,8 @@ pub enum Message {
     FrictionChallengePasteBlocked,
     FrictionConfirmBypass,
     FrictionReturnToFocus,
-    ConfigFocusMinsStep(i64),
-    ConfigShortBreakStep(i64),
-    ConfigLongBreakStep(i64),
-    ConfigMaxFlowStep(i64),
+    SelectTimelineSegment(TimelineSegment),
+    StepSelectedTimelineSegment(i32),
     ConfigToggleAutoFlow,
     ConfigThemeChanged(ThemePreference),
     ConfigBubbleAnchorChanged(BubbleAnchor),
@@ -122,6 +157,7 @@ pub struct HyperlockApp {
 
     pub bubble_window: Option<window::Id>,
     pub bubble_visible: bool,
+    pub bubble_hovered: bool,
     pub bubble_shown_at: Option<Instant>,
     pub bubble_hidden_by_blur_at: Option<Instant>,
     pub is_pinned: bool,
@@ -132,6 +168,7 @@ pub struct HyperlockApp {
 
     pub quick_preset: QuickPreset,
     pub selected_focus_mins: u64,
+    pub selected_timeline_segment: TimelineSegment,
     pub task_intent: String,
     pub active_session_id: Option<String>,
     pub last_valid_activity_at: Option<Instant>,
@@ -194,7 +231,7 @@ impl HyperlockApp {
 
         let audio = AudioController::new(config.brown_noise_volume);
         let quick_preset = QuickPreset::from_mins(config.focus_duration_mins);
-        let selected_focus_mins = config.focus_duration_mins;
+        let selected_focus_mins = quick_preset.mins().unwrap_or(config.focus_duration_mins);
         let banner_expires_at = status_banner
             .as_ref()
             .map(|_| Instant::now() + Duration::from_secs(4));
@@ -213,6 +250,7 @@ impl HyperlockApp {
             palette,
             bubble_window: None,
             bubble_visible: false,
+            bubble_hovered: false,
             bubble_shown_at: None,
             bubble_hidden_by_blur_at: None,
             is_pinned: false,
@@ -221,6 +259,7 @@ impl HyperlockApp {
             braindump_window: None,
             quick_preset,
             selected_focus_mins,
+            selected_timeline_segment: TimelineSegment::Focus,
             task_intent: String::new(),
             active_session_id: None,
             last_valid_activity_at: None,
@@ -270,6 +309,18 @@ impl HyperlockApp {
         match message {
             Message::Subscription(sub) => self.handle_subscription(sub),
             Message::DragWindow(id) => window::drag(id),
+            Message::BubbleHovered(hovered) => {
+                self.bubble_hovered = hovered;
+                Task::none()
+            }
+            Message::DialStep(delta) => {
+                let next = self.quick_preset.step(delta);
+                self.quick_preset = next;
+                if let Some(mins) = next.mins() {
+                    self.selected_focus_mins = mins;
+                }
+                Task::none()
+            }
             Message::TogglePin => {
                 self.is_pinned = !self.is_pinned;
                 if let Some(id) = self.bubble_window {
@@ -305,16 +356,6 @@ impl HyperlockApp {
                 let _ = self.config.save();
                 Task::none()
             }
-            Message::SelectQuickPreset(preset) => {
-                self.quick_preset = preset;
-                match preset {
-                    QuickPreset::Mins5 => self.selected_focus_mins = 5,
-                    QuickPreset::Mins25 => self.selected_focus_mins = 25,
-                    QuickPreset::Mins45 => self.selected_focus_mins = 45,
-                    QuickPreset::Flow => {}
-                }
-                Task::none()
-            }
             Message::TaskIntentChanged(val) => {
                 self.task_intent = val;
                 Task::none()
@@ -329,7 +370,6 @@ impl HyperlockApp {
             Message::ExtendFiveMinutes => {
                 self.timer
                     .handle(TimerEvent::ExtendMinutes { extra_mins: 5 });
-                self.set_status_banner("+5m añadidos");
                 Task::none()
             }
             Message::TogglePauseSession => {
@@ -361,7 +401,7 @@ impl HyperlockApp {
                 if let Err(err) = append_note(&note) {
                     self.set_status_banner(format!("Error al guardar nota: {err}"));
                 } else if !note.trim().is_empty() {
-                    self.set_status_banner("Nota guardada en ~/Hyperlock/brain-dump.md");
+                    self.set_status_banner("Nota guardada");
                 }
                 if let Some(id) = self.braindump_window.take() {
                     window::close(id)
@@ -390,28 +430,32 @@ impl HyperlockApp {
             }
             Message::FrictionConfirmBypass => self.confirm_friction_bypass(),
             Message::FrictionReturnToFocus => self.return_to_focus_from_friction(),
-            Message::ConfigFocusMinsStep(delta) => {
-                self.config.focus_duration_mins =
-                    apply_step(self.config.focus_duration_mins, delta, 5, 180);
-                self.selected_focus_mins = self.config.focus_duration_mins;
-                self.quick_preset = QuickPreset::from_mins(self.config.focus_duration_mins);
-                self.sync_config_to_timer();
+            Message::SelectTimelineSegment(seg) => {
+                self.selected_timeline_segment = seg;
                 Task::none()
             }
-            Message::ConfigShortBreakStep(delta) => {
-                self.config.short_break_mins =
-                    apply_step(self.config.short_break_mins, delta, 1, 60);
-                self.sync_config_to_timer();
-                Task::none()
-            }
-            Message::ConfigLongBreakStep(delta) => {
-                self.config.long_break_mins = apply_step(self.config.long_break_mins, delta, 5, 90);
-                self.sync_config_to_timer();
-                Task::none()
-            }
-            Message::ConfigMaxFlowStep(delta) => {
-                self.config.max_flow_extension_mins =
-                    apply_step(self.config.max_flow_extension_mins, delta, 15, 180);
+            Message::StepSelectedTimelineSegment(dir) => {
+                let sign = i64::from(dir.signum());
+                match self.selected_timeline_segment {
+                    TimelineSegment::Focus => {
+                        self.config.focus_duration_mins =
+                            apply_step(self.config.focus_duration_mins, sign * 5, 5, 180);
+                        self.selected_focus_mins = self.config.focus_duration_mins;
+                        self.quick_preset = QuickPreset::from_mins(self.config.focus_duration_mins);
+                    }
+                    TimelineSegment::ShortBreak => {
+                        self.config.short_break_mins =
+                            apply_step(self.config.short_break_mins, sign * 5, 1, 60);
+                    }
+                    TimelineSegment::LongBreak => {
+                        self.config.long_break_mins =
+                            apply_step(self.config.long_break_mins, sign * 5, 5, 90);
+                    }
+                    TimelineSegment::MaxFlow => {
+                        self.config.max_flow_extension_mins =
+                            apply_step(self.config.max_flow_extension_mins, sign * 15, 15, 180);
+                    }
+                }
                 self.sync_config_to_timer();
                 Task::none()
             }
@@ -579,7 +623,7 @@ impl HyperlockApp {
                         self.apply_and_save_hotkey(&combo);
                     }
                     None => {
-                        self.set_status_banner("Incluye Ctrl, Alt o Shift + una tecla válida");
+                        self.set_status_banner("Incluye Ctrl, Alt o Shift + una tecla");
                     }
                 }
                 Task::none()
@@ -592,6 +636,7 @@ impl HyperlockApp {
                         .unwrap_or(false);
                     if !within_grace {
                         self.bubble_visible = false;
+                        self.bubble_hovered = false;
                         self.bubble_hidden_by_blur_at = Some(Instant::now());
                         return window::change_mode(win_id, window::Mode::Hidden);
                     }
@@ -602,6 +647,7 @@ impl HyperlockApp {
                 if Some(win_id) == self.bubble_window {
                     self.bubble_window = None;
                     self.bubble_visible = false;
+                    self.bubble_hovered = false;
                 } else if Some(win_id) == self.configurator_window {
                     self.capturing_hotkey = false;
                     self.configurator_window = None;
@@ -617,7 +663,7 @@ impl HyperlockApp {
 
     fn apply_and_save_hotkey(&mut self, combo: &str) {
         let Ok(new_hk) = combo.parse::<HotKey>() else {
-            self.set_status_banner("Atajo inválido (ej. Control+Shift+Space)");
+            self.set_status_banner("Atajo inválido");
             return;
         };
 
@@ -638,7 +684,7 @@ impl HyperlockApp {
                             self.registered_hotkey = Some(prev_hk);
                         }
                     }
-                    self.set_status_banner(format!("Atajo en uso o no disponible: {err}"));
+                    self.set_status_banner(format!("Atajo no disponible: {err}"));
                     return;
                 }
             }
@@ -646,7 +692,7 @@ impl HyperlockApp {
 
         self.config.brain_dump_hotkey = combo.to_string();
         if let Err(err) = self.config.save() {
-            self.set_status_banner(format!("No se pudo guardar atajo: {err}"));
+            self.set_status_banner(format!("Error al guardar: {err}"));
         } else if registered_live {
             self.set_status_banner(format!("Atajo activo: {combo}"));
         } else {
@@ -670,7 +716,7 @@ impl HyperlockApp {
 
         let hotkey = self.config.brain_dump_hotkey.clone();
         self.apply_and_save_hotkey(&hotkey);
-        self.set_status_banner("Valores por defecto restablecidos");
+        self.set_status_banner("Restablecido");
 
         self.refresh_palette();
         Task::batch([
@@ -706,7 +752,7 @@ impl HyperlockApp {
 
     fn start_session(&mut self) -> Task<Message> {
         let intent = if self.task_intent.trim().is_empty() {
-            "Sesión de enfoque profundo".to_string()
+            "Sesión de enfoque".to_string()
         } else {
             self.task_intent.trim().to_string()
         };
@@ -736,6 +782,7 @@ impl HyperlockApp {
             self.active_session_id = Some(session_id);
         }
 
+        self.bubble_hovered = false;
         self.last_valid_activity_at = Some(Instant::now());
         self.bypassed_grace = None;
         if is_flow_start {
@@ -911,6 +958,7 @@ impl HyperlockApp {
     }
 
     fn finish_active_session(&mut self) -> Task<Message> {
+        self.bubble_hovered = false;
         if let Some(session_id) = self.active_session_id.take() {
             let focus_mins = i64::try_from(self.timer.session_focus_secs() / 60).unwrap_or(0);
             let flow_mins = i64::try_from(self.timer.session_flow_secs() / 60).unwrap_or(0);
@@ -971,6 +1019,7 @@ impl HyperlockApp {
         if let Some(id) = self.bubble_window {
             if self.bubble_visible {
                 self.bubble_visible = false;
+                self.bubble_hovered = false;
                 self.bubble_hidden_by_blur_at = None;
                 window::change_mode(id, window::Mode::Hidden)
             } else {
@@ -1007,16 +1056,27 @@ impl HyperlockApp {
         }
     }
 
+    fn resolve_anchor_flags(&self) -> (bool, bool) {
+        match self.config.bubble_anchor {
+            BubbleAnchor::TopLeft => (true, true),
+            BubbleAnchor::TopRight => (true, false),
+            BubbleAnchor::BottomLeft => (false, true),
+            BubbleAnchor::BottomRight => (false, false),
+            BubbleAnchor::Auto => (cfg!(target_os = "macos"), false),
+        }
+    }
+
     fn compute_anchored_point(&self) -> Option<Point> {
         let area = self.platform.primary_work_area()?;
         let size = self.current_bubble_size();
-        let x = (area.x + area.width - size.width - BUBBLE_MARGIN).max(area.x + BUBBLE_MARGIN);
-        let top_right = match self.config.bubble_anchor {
-            BubbleAnchor::TopRight => true,
-            BubbleAnchor::BottomRight => false,
-            BubbleAnchor::Auto => cfg!(target_os = "macos"),
+        let (top, left) = self.resolve_anchor_flags();
+
+        let x = if left {
+            area.x + BUBBLE_MARGIN
+        } else {
+            (area.x + area.width - size.width - BUBBLE_MARGIN).max(area.x + BUBBLE_MARGIN)
         };
-        let y = if top_right {
+        let y = if top {
             area.y + BUBBLE_MARGIN
         } else {
             (area.y + area.height - size.height - BUBBLE_MARGIN).max(area.y + BUBBLE_MARGIN)
@@ -1028,22 +1088,20 @@ impl HyperlockApp {
         if let Some(point) = self.compute_anchored_point() {
             return window::Position::Specific(point);
         }
-        let top_right = match self.config.bubble_anchor {
-            BubbleAnchor::TopRight => true,
-            BubbleAnchor::BottomRight => false,
-            BubbleAnchor::Auto => cfg!(target_os = "macos"),
-        };
-        if top_right {
-            window::Position::SpecificWith(|win, mon| {
+        match self.resolve_anchor_flags() {
+            (true, true) => window::Position::SpecificWith(|_win, _mon| Point::new(16.0, 36.0)),
+            (true, false) => window::Position::SpecificWith(|win, mon| {
                 Point::new((mon.width - win.width - 16.0).max(16.0), 36.0)
-            })
-        } else {
-            window::Position::SpecificWith(|win, mon| {
+            }),
+            (false, true) => window::Position::SpecificWith(|win, mon| {
+                Point::new(16.0, (mon.height - win.height - 56.0).max(16.0))
+            }),
+            (false, false) => window::Position::SpecificWith(|win, mon| {
                 Point::new(
                     (mon.width - win.width - 16.0).max(16.0),
                     (mon.height - win.height - 56.0).max(16.0),
                 )
-            })
+            }),
         }
     }
 
@@ -1086,7 +1144,7 @@ impl HyperlockApp {
             return window::gain_focus(id);
         }
         let settings = resident_window_settings(
-            Size::new(430.0, 520.0),
+            Size::new(460.0, 540.0),
             window::Position::Centered,
             window::Level::Normal,
         );

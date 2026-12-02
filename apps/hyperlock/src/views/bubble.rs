@@ -3,29 +3,30 @@ use iced::{window, Alignment, Background, Border, Color, Element, Length, Shadow
 
 use hyperlock_core::{LockLevel, TimerState};
 
-use crate::app::{HyperlockApp, Message, QuickPreset};
+use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_cta_style, capsule_style, circular_button_style, circular_cta_style, ghost_button_style,
-    glass_shell_style, hairline_divider_style, header_icon_button_style, inline_input_style,
-    preset_pill_style, segmented_pill_style, tooltip_box_style, ThemePalette, FONT_MONO,
-    FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    bubble_shell_style, capsule_style, ghost_button_style, header_icon_button_style,
+    inline_input_style, primary_button_style, segmented_pill_style, tooltip_box_style,
+    ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
+use crate::ui::icons::{self, IconKind};
+use crate::views::dial::FocusDial;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
-use crate::views::icons::{self, IconKind};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let palette = app.palette;
+    let level = app.timer.lock_level();
 
     let (body, radius) = if matches!(app.timer.state(), TimerState::Idle) {
         (idle_view(app, window_id, palette), 16.0)
     } else {
-        (active_pill_view(app, window_id, palette), 14.0)
+        (active_pill_view(app, window_id, palette), 26.0)
     };
 
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(glass_shell_style(palette, radius))
+        .style(bubble_shell_style(palette, radius, level))
         .into()
 }
 
@@ -34,7 +35,7 @@ fn idle_view<'a>(
     window_id: window::Id,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    // Fila 1 (Header 28px): Input inline sin borde + 3 íconos sin caja
+    // Fila 1 (28px): Input inline sin borde + 3 botones ghost icon (Audio, Pin, Settings)
     let intent_input = text_input("¿En qué vas a trabajar?", &app.task_intent)
         .on_input(Message::TaskIntentChanged)
         .on_submit(Message::StartSession)
@@ -46,9 +47,11 @@ fn idle_view<'a>(
 
     let audio_active = app.audio.is_playing();
     let audio_btn = icon_tooltip(
-        button(icons::view_sized(
-            IconKind::Audio {
-                active: audio_active,
+        button(icons::lucide(
+            if audio_active {
+                IconKind::Volume2
+            } else {
+                IconKind::VolumeX
             },
             if audio_active {
                 palette.focus_accent
@@ -71,9 +74,11 @@ fn idle_view<'a>(
     );
 
     let pin_btn = icon_tooltip(
-        button(icons::view_sized(
-            IconKind::Pin {
-                filled: app.is_pinned,
+        button(icons::lucide(
+            if app.is_pinned {
+                IconKind::Pin
+            } else {
+                IconKind::PinOff
             },
             if app.is_pinned {
                 palette.focus_accent
@@ -88,24 +93,20 @@ fn idle_view<'a>(
         .style(header_icon_button_style(palette, app.is_pinned))
         .on_press(Message::TogglePin),
         if app.is_pinned {
-            "Fijado (siempre visible)"
+            "Desfijar burbuja"
         } else {
-            "Fijar burbuja"
+            "Fijar siempre visible"
         },
         palette,
     );
 
     let settings_btn = icon_tooltip(
-        button(icons::view_sized(
-            IconKind::Settings,
-            palette.text_muted,
-            15.0,
-        ))
-        .width(Length::Fixed(26.0))
-        .height(Length::Fixed(26.0))
-        .padding(5)
-        .style(header_icon_button_style(palette, false))
-        .on_press(Message::OpenConfigurator),
+        button(icons::lucide(IconKind::Settings, palette.text_muted, 15.0))
+            .width(Length::Fixed(26.0))
+            .height(Length::Fixed(26.0))
+            .padding(5)
+            .style(header_icon_button_style(palette, false))
+            .on_press(Message::OpenConfigurator),
         "Configuración",
         palette,
     );
@@ -118,103 +119,84 @@ fn idle_view<'a>(
     .height(Length::Fixed(28.0))
     .align_y(Alignment::Center);
 
-    // Fila 2 (Zona Héroe): Reloj 38px + selectores 11px a la izquierda; botón circular 44x44 ▶ a la derecha
-    let hero_clock_label = if app.quick_preset == QuickPreset::Flow {
-        "∞ Flow".to_string()
-    } else if app.config.show_seconds {
-        format!("{:02}:00", app.selected_focus_mins)
-    } else {
-        format!("{}m", app.selected_focus_mins)
-    };
-
-    let hero_clock = text(hero_clock_label)
-        .size(38)
-        .line_height(1.0)
-        .font(FONT_MONO)
-        .color(palette.text_primary);
-
-    let preset_row = row![
-        preset_chip("5m", QuickPreset::Mins5, app.quick_preset, palette),
-        preset_dot(palette),
-        preset_chip("25m", QuickPreset::Mins25, app.quick_preset, palette),
-        preset_dot(palette),
-        preset_chip("45m", QuickPreset::Mins45, app.quick_preset, palette),
-        preset_dot(palette),
-        preset_chip("Flow", QuickPreset::Flow, app.quick_preset, palette),
-    ]
-    .spacing(3)
-    .align_y(Alignment::Center);
-
-    let hero_left = column![hero_clock, preset_row].spacing(6);
-
-    let drag_handle = mouse_area(Space::new(Length::Fill, Length::Fixed(54.0)))
+    let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fixed(16.0)))
         .on_press(Message::DragWindow(window_id));
 
-    let play_cta = button(
-        container(icons::view_sized(IconKind::Play, palette.accent_fg, 15.0))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-    )
-    .width(Length::Fixed(44.0))
-    .height(Length::Fixed(44.0))
-    .padding(0)
-    .style(circular_cta_style(palette))
-    .on_press(Message::StartSession);
-
-    let hero_row = row![hero_left, drag_handle, play_cta]
-        .spacing(8)
-        .align_y(Alignment::Center);
-
-    // Fila 3 (Escudo de bloqueo): Divisor hairline 1px + segmented control 30px + 1 línea 11px
-    let divider = container(Space::new(Length::Fill, Length::Fixed(1.0)))
-        .style(hairline_divider_style(palette));
+    // Fila 2 (96px): Dial graduado 96x96 a la izquierda + Selector de bloqueo y CTA Iniciar a la derecha
+    let dial = FocusDial::view(app.quick_preset, app.config.show_seconds, palette);
 
     let current_level = app.timer.lock_level();
-    let mode_capsule = container(
+    let lock_selector = container(
         row![
-            lock_pill("Suave", LockLevel::Level1, current_level, palette),
-            lock_pill("Firme", LockLevel::Level2, current_level, palette),
-            lock_pill("Bóveda", LockLevel::Level3, current_level, palette),
+            lock_segment(
+                "Suave",
+                IconKind::ShieldAlert,
+                LockLevel::Level1,
+                current_level,
+                palette
+            ),
+            lock_segment(
+                "Firme",
+                IconKind::Lock,
+                LockLevel::Level2,
+                current_level,
+                palette
+            ),
+            lock_segment(
+                "Bóveda",
+                IconKind::ShieldCheck,
+                LockLevel::Level3,
+                current_level,
+                palette
+            ),
         ]
         .spacing(2)
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(30.0))
+    .height(Length::Fixed(34.0))
     .padding(2)
     .style(capsule_style(palette, 8.0));
 
-    let description_line = if let Some(banner) = &app.status_banner {
-        text(truncate_chars(banner, 44))
-            .size(11)
-            .font(FONT_UI_MEDIUM)
-            .color(palette.focus_accent)
-    } else {
-        let desc = match current_level {
-            LockLevel::Level1 => "Suave: aviso ligero al abrir apps distractoras.",
-            LockLevel::Level2 => "Firme: espera de 15s + reto escrito para salir.",
-            LockLevel::Level3 => "Bóveda: bloqueo estricto sin salida anticipada.",
-        };
-        text(desc).size(11).font(FONT_UI).color(palette.text_muted)
-    };
-
-    let shield_section = column![divider, mode_capsule, description_line].spacing(7);
-
-    container(
-        column![
-            header,
-            hero_row,
-            Space::with_height(Length::Fill),
-            shield_section,
-        ]
-        .spacing(8),
+    let start_btn = button(
+        container(
+            row![
+                icons::lucide(IconKind::Play, palette.accent_fg, 14.0),
+                text("Iniciar").size(13).font(FONT_UI_SEMIBOLD),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .height(Length::Fill)
-    .padding(16)
-    .into()
+    .height(Length::Fixed(40.0))
+    .padding(0)
+    .style(primary_button_style(palette, 10.0, None))
+    .on_press(Message::StartSession);
+
+    let right_col = container(
+        column![lock_selector, start_btn]
+            .spacing(12)
+            .width(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(96.0))
+    .align_y(Alignment::Center);
+
+    let hero_row = row![dial, right_col]
+        .spacing(16)
+        .height(Length::Fixed(96.0))
+        .align_y(Alignment::Center);
+
+    container(column![header, drag_gap, hero_row])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(16)
+        .into()
 }
 
 fn active_pill_view<'a>(
@@ -224,6 +206,11 @@ fn active_pill_view<'a>(
 ) -> Element<'a, Message> {
     let state = app.timer.state();
     let paused = app.timer.is_paused();
+    let is_break = matches!(
+        state,
+        TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
+    );
+    let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
     let (dot_color, phase) = if paused {
         (palette.paused_accent, HorizonPhase::Paused)
@@ -254,30 +241,25 @@ fn active_pill_view<'a>(
         }
     });
 
-    let title_raw: &str = if let Some(banner) = &app.status_banner {
-        banner.as_str()
-    } else if matches!(state, TimerState::CircuitBreaker { .. }) {
-        "Toma pausa"
-    } else if matches!(state, TimerState::ShortBreak { .. }) {
-        "Descanso corto"
-    } else if matches!(state, TimerState::LongBreak { .. }) {
-        "Descanso largo"
+    let title_raw: &str = if is_break {
+        "Descanso"
+    } else if is_circuit_breaker {
+        "Límite"
     } else if app.task_intent.trim().is_empty() {
-        "Enfoque profundo"
+        "Enfoque"
     } else {
         app.task_intent.trim()
     };
 
     let title_widget = mouse_area(
         container(
-            text(truncate_chars(title_raw, 13))
-                .size(12)
-                .font(FONT_UI_MEDIUM)
-                .color(if app.status_banner.is_some() {
-                    palette.focus_accent
-                } else {
-                    palette.text_primary
-                }),
+            text(truncate_chars(
+                title_raw,
+                if app.bubble_hovered { 11 } else { 20 },
+            ))
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
         )
         .width(Length::Fill)
         .align_y(Alignment::Center),
@@ -285,137 +267,155 @@ fn active_pill_view<'a>(
     .on_press(Message::DragWindow(window_id));
 
     let clock = text(app.timer.format_clock(app.config.show_seconds))
-        .size(18)
+        .size(16)
         .font(FONT_MONO_SEMIBOLD)
-        .color(if matches!(state, TimerState::CircuitBreaker { .. }) {
+        .color(if is_circuit_breaker || paused {
             palette.paused_accent
         } else {
             palette.text_primary
         });
 
-    let secondary_btn: Element<'a, Message> = if matches!(state, TimerState::CircuitBreaker { .. })
-    {
-        button(text("Pausa").size(11).font(FONT_UI_SEMIBOLD))
-            .padding([4, 8])
-            .style(accent_cta_style(palette, true, Some(palette.paused_accent)))
-            .on_press(Message::AcknowledgeCircuitBreaker)
-            .into()
-    } else if paused {
-        button(text("Fin").size(11).font(FONT_UI_MEDIUM))
-            .padding([4, 6])
-            .style(ghost_button_style(palette))
-            .on_press(Message::StopSession)
-            .into()
-    } else {
-        button(text("+5m").size(11).font(FONT_MONO_SEMIBOLD))
-            .padding([4, 6])
-            .style(ghost_button_style(palette))
-            .on_press(Message::ExtendFiveMinutes)
-            .into()
-    };
+    let mut top_row = row![dot, title_widget, clock]
+        .spacing(6)
+        .align_y(Alignment::Center);
 
-    let pause_btn = button(
-        container(icons::view_sized(
-            if paused {
-                IconKind::Play
-            } else {
-                IconKind::Pause
-            },
-            if paused {
-                palette.paused_accent
-            } else {
-                palette.text_primary
-            },
-            11.0,
-        ))
+    if app.bubble_hovered {
+        if is_circuit_breaker {
+            top_row = top_row.push(
+                button(text("Descanso").size(11).font(FONT_UI_SEMIBOLD))
+                    .padding([3, 7])
+                    .style(primary_button_style(
+                        palette,
+                        6.0,
+                        Some(palette.paused_accent),
+                    ))
+                    .on_press(Message::AcknowledgeCircuitBreaker),
+            );
+        } else if is_break {
+            top_row = top_row.push(
+                button(icons::lucide(
+                    IconKind::SkipForward,
+                    palette.text_muted,
+                    13.0,
+                ))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .padding(5)
+                .style(header_icon_button_style(palette, false))
+                .on_press(Message::StopSession),
+            );
+        } else if paused {
+            top_row = top_row.push(
+                button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+                    .width(Length::Fixed(24.0))
+                    .height(Length::Fixed(24.0))
+                    .padding(5)
+                    .style(header_icon_button_style(palette, false))
+                    .on_press(Message::StopSession),
+            );
+        } else {
+            top_row = top_row.push(
+                button(text("+5m").size(11).font(FONT_MONO_SEMIBOLD))
+                    .padding([3, 6])
+                    .style(ghost_button_style(palette))
+                    .on_press(Message::ExtendFiveMinutes),
+            );
+        }
+
+        if !is_circuit_breaker {
+            top_row = top_row.push(
+                button(icons::lucide(
+                    if paused {
+                        IconKind::Play
+                    } else {
+                        IconKind::Pause
+                    },
+                    if paused {
+                        palette.paused_accent
+                    } else {
+                        palette.text_primary
+                    },
+                    13.0,
+                ))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .padding(5)
+                .style(header_icon_button_style(palette, paused))
+                .on_press(Message::TogglePauseSession),
+            );
+        }
+
+        top_row = top_row.push(
+            button(icons::lucide(
+                if app.is_pinned {
+                    IconKind::Pin
+                } else {
+                    IconKind::PinOff
+                },
+                if app.is_pinned {
+                    palette.focus_accent
+                } else {
+                    palette.text_muted
+                },
+                13.0,
+            ))
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .padding(5)
+            .style(header_icon_button_style(palette, app.is_pinned))
+            .on_press(Message::TogglePin),
+        );
+    }
+
+    let content_row = container(top_row)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding([0, 14])
+        .align_y(Alignment::Center);
+
+    let horizon = HorizonBar::view(app.timer.progress_ratio(), phase, palette);
+
+    mouse_area(
+        column![content_row, horizon]
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_enter(Message::BubbleHovered(true))
+    .on_exit(Message::BubbleHovered(false))
+    .into()
+}
+
+fn lock_segment<'a>(
+    label: &'static str,
+    icon: IconKind,
+    level: LockLevel,
+    active: LockLevel,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = level == active;
+    let icon_color = if selected {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
+    button(
+        container(
+            row![
+                icons::lucide(icon, icon_color, 12.0),
+                text(label).size(11).font(FONT_UI_MEDIUM),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(Alignment::Center)
         .align_y(Alignment::Center),
     )
-    .width(Length::Fixed(28.0))
-    .height(Length::Fixed(28.0))
-    .padding(0)
-    .style(circular_button_style(palette, 14.0, paused))
-    .on_press(Message::TogglePauseSession);
-
-    let pin_btn = button(icons::view_sized(
-        IconKind::Pin {
-            filled: app.is_pinned,
-        },
-        if app.is_pinned {
-            palette.focus_accent
-        } else {
-            palette.text_muted
-        },
-        14.0,
-    ))
-    .width(Length::Fixed(24.0))
-    .height(Length::Fixed(24.0))
-    .padding(5)
-    .style(header_icon_button_style(palette, app.is_pinned))
-    .on_press(Message::TogglePin);
-
-    let top_row = container(
-        row![dot, title_widget, clock, secondary_btn, pause_btn, pin_btn,]
-            .spacing(6)
-            .align_y(Alignment::Center),
-    )
     .width(Length::Fill)
     .height(Length::Fill)
-    .padding([10, 14])
-    .align_y(Alignment::Center);
-
-    let horizon = HorizonBar::view(app.timer.progress_ratio(), phase, palette);
-
-    column![top_row, horizon]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-}
-
-fn preset_chip<'a>(
-    label: &'static str,
-    preset: QuickPreset,
-    active: QuickPreset,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    let selected = preset == active;
-    button(text(label).size(11).font(if selected {
-        FONT_UI_SEMIBOLD
-    } else {
-        FONT_UI_MEDIUM
-    }))
-    .padding([3, 6])
-    .style(preset_pill_style(palette, selected))
-    .on_press(Message::SelectQuickPreset(preset))
-    .into()
-}
-
-fn preset_dot<'a>(palette: ThemePalette) -> Element<'a, Message> {
-    text("·")
-        .size(11)
-        .font(FONT_UI)
-        .color(palette.text_muted)
-        .into()
-}
-
-fn lock_pill<'a>(
-    label: &'static str,
-    level: LockLevel,
-    active: LockLevel,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    button(
-        container(text(label).size(11).font(FONT_UI_MEDIUM))
-            .width(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .padding([4, 6])
-    .style(segmented_pill_style(palette, level == active))
+    .padding([2, 4])
+    .style(segmented_pill_style(palette, selected))
     .on_press(Message::SelectLockLevel(level))
     .into()
 }

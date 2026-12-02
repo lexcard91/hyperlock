@@ -4,6 +4,7 @@ mod app;
 mod audio;
 mod subscriptions;
 mod theme;
+mod ui;
 mod views;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};

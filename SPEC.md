@@ -46,13 +46,17 @@ hyperlock/
 │   │       ├── main.rs                 # Arranque del daemon, tray, hotkeys y residente OS
 │   │       ├── app.rs                  # Estado global UI, Update y ciclo multi-ventana
 │   │       ├── subscriptions.rs        # Streams async: timer 1s, watcher 500ms, tray, hotkeys
-│   │       ├── theme.rs                # Paleta RGBA cristal, bordes hairline 1px y estilos Iced
+│   │       ├── theme.rs                # Tokens shadcn/ui Zinc, cristal translúcido y estilos Iced
 │   │       ├── audio.rs                # Fuente procedural de ruido marrón (rodio::Source)
+│   │       ├── ui/
+│   │       │   ├── mod.rs
+│   │       │   └── icons.rs            # Íconos vectoriales Lucide SVG teñidos dinámicamente
 │   │       └── views/
 │   │           ├── mod.rs
-│   │           ├── bubble.rs           # Focus Bubble fijo minimizable (340x184, AlwaysOnTop)
-│   │           ├── horizon_bar.rs      # Widget Canvas GPU anti-ceguera al tiempo
-│   │           ├── configurator.rs     # Pantalla grande solo para configuración (680x520)
+│   │           ├── bubble.rs           # Focus Bubble adaptativo (348x172 Idle / 316x52 Activo)
+│   │           ├── dial.rs             # Dial graduado Canvas interactivo (5m/15m/25m/45m/Flow)
+│   │           ├── horizon_bar.rs      # Barra semántica Canvas GPU (3.0px)
+│   │           ├── configurator.rs     # Configurador visual (460x540, sin controles operativos)
 │   │           ├── friction.rs         # Cortina de Fricción (640x420, Niveles 1, 2 y 3)
 │   │           └── braindump.rs        # Píldora flotante de captura rápida (480x64)
 │   └── hyperlock-helper/               # Binario CLI privilegiado para /etc/hosts (Hito 2)
@@ -76,43 +80,39 @@ hyperlock/
 
 ## 3. Sistema Visual y Especificación de Ventanas (`Iced` + `wgpu`)
 
-### Estética: *Frosted Glass Notification Bubble*
-- **Ventanas sin marco y sin presencia en barra de tareas/Dock:** Todas las ventanas usan `decorations: false`, `transparent: true` y `skip_taskbar: true` (en Windows/Linux), junto con `ActivationPolicy::Accessory` en macOS.
-- **Materiales de cristal nativos (`window-vibrancy`):**
-  - **Windows 11:** `window_vibrancy::apply_acrylic(&window, Some((11, 12, 14, 220)))` (con fallback a `apply_mica`).
+### Estética: *shadcn/ui Zinc + Native Translucent Glass ("Show, Don't Tell")*
+- **Ventanas sin marco y sin presencia en barra de tareas/Dock:** Todas las ventanas usan `decorations: false`, `transparent: true` (`iced::daemon::Appearance { background_color: Color::TRANSPARENT }`), `skip_taskbar: true` (Windows/Linux) y `ActivationPolicy::Accessory` (macOS).
+- **Materiales de cristal nativos (`window-vibrancy` + DWM):**
+  - **Windows 11:** `DwmSetWindowAttribute` (`DWMWA_WINDOW_CORNER_PREFERENCE = 33`, `DWMWCP_ROUND = 2`) en las 4 ventanas y `apply_acrylic` calibrado por tema (`Some((250, 250, 250, 175))` en Light y `Some((9, 9, 11, 185))` en Dark, con fallback a `apply_mica`).
   - **macOS:** `window_vibrancy::apply_vibrancy(&window, NSVisualEffectMaterial::HudWindow, None, Some(16.0))`.
-  - **Linux (X11/Wayland):** Superficie oscura translúcida `rgba(11, 12, 14, 0.90)` con borde especular de `1.0px` para garantizar legibilidad sobre cualquier fondo.
-- **Tipografía:** `JetBrains Mono` embebida (`include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")`) con espaciado tabular estricto.
+  - **Linux (X11/Wayland):** Superficie cristal Zinc translúcida con borde `1.0px` `Zinc-200`/`Zinc-800`.
+- **Tipografía e Íconos (`apps/hyperlock/src/ui/icons.rs`):** `Font::DEFAULT` para toda la UI; `JetBrains Mono` reservada estrictamente para dígitos de tiempo (`25m`, `25:00`, `+04:12`) y el reto de Nivel 2. Íconos vectoriales estilo **Lucide** (`viewBox="0 0 24 24"`, `stroke-width="1.6"`) teñidos dinámicamente vía `svg::Style`.
 
 ### Tokens Cromáticos (`apps/hyperlock/src/theme.rs`)
-- **Canvas Cristal:** *Light Glass* `rgba(247, 248, 250, 0.80)` (borde `rgba(0, 0, 0, 0.08)`); *Dark Glass* `rgba(20, 22, 26, 0.78)` (borde `rgba(255, 255, 255, 0.10)`).
-- **Superficies Internas (Inset Grouped Cards) y Divisores:** *Light* `rgba(255, 255, 255, 0.72)` con divisores `1px` `rgba(0, 0, 0, 0.06)`; *Dark* `rgba(255, 255, 255, 0.05)` con divisores `1px` `rgba(255, 255, 255, 0.07)`.
-- **Botón Primario (Tinta Carbón / Marfil):** *Light* `#14161A` fondo / `#FFFFFF` contenido; *Dark* `#F4F4F5` fondo / `#111318` contenido.
-- **Texto Primario y Secundario:** *Light* `#14161A` / `#525866`; *Dark* `#F4F4F5` / `#A1A1AA`.
-- **Estados Semánticos Exclusivos:** Focus `#0D9488` (teal), Flow `#7C3AED` (violeta), Pausa/CircuitBreaker `#D97706` (ámbar), Bloqueo `#DC2626` (rojo).
+- **Light Glass:** Canvas `rgba(250, 250, 250, 0.78)` (`Zinc-50`), Card `rgba(255, 255, 255, 0.76)`, Muted `rgba(244, 244, 245, 0.85)` (`Zinc-100`), Border `rgba(228, 228, 231, 0.85)` (`Zinc-200`), Foreground `#09090B` (`Zinc-950`), Muted Foreground `#52525B` (`Zinc-600`), Primary `#18181B` (`Zinc-900`) / `#FAFAFA`.
+- **Dark Glass:** Canvas `rgba(9, 9, 11, 0.76)` (`Zinc-950`), Card `rgba(24, 24, 27, 0.80)` (`Zinc-900`), Muted `rgba(39, 39, 42, 0.85)` (`Zinc-800`), Border `rgba(39, 39, 42, 0.90)` (`Zinc-800`), Foreground `#FAFAFA` (`Zinc-50`), Muted Foreground `#A1A1AA` (`Zinc-400`), Primary `#FAFAFA` (`Zinc-50`) / `#09090B`.
+- **Colores Semánticos Exclusivos (estados activos del motor):**
+  - `Focus`: `#0D9488` (Teal) · `FlowExtension`: `#7C3AED` (Violet) · `ShortBreak`/`LongBreak`: `#10B981` (Emerald) · `Paused`/`CircuitBreaker`: `#D97706` (Amber) · `Friction`/`Destructive`: `#DC2626` (Red).
 
 ### Especificación de las 4 Ventanas (`iced::daemon`)
-1. **Focus Bubble (`views/bubble.rs` — Adaptativo: `328 x 216 px` en `Idle` → píldora ambiental `316 x 56 px` en sesión activa, `resizable: false`, `skip_taskbar: true`):**
-   - *Posicionamiento:* Caja fija anclada cerca del área de notificaciones (esquina inferior derecha en Windows/Linux o superior derecha en macOS, o `Auto`/`Abajo`/`Arriba`), con arrastre libre. Por defecto se oculta al perder foco (`is_pinned == false`), o permanece fijada (`AlwaysOnTop`) al activar Pin.
-   - *Vista en `Idle` (`328 x 216 px`, padding `16px`, `border_radius: 16.0`):*
-     - *Fila 1 (Header `28px`):* Input de tarea inline sin borde ni fondo en reposo (`"¿En qué vas a trabajar?"`, `13px`, fondo sutil solo en hover/focus) a la izquierda; íconos vectoriales sin caja (`Audio`, `Pin`, `Ajustes`, `15px`) a la derecha.
-     - *Fila 2 (Zona Héroe):* A la izquierda, reloj protagonista en `38px` (`JetBrains Mono`: `25:00` / `25m` según `show_seconds`, o `∞ Flow`) con los 4 selectores compactos `5m · 25m · 45m · Flow` (`11px`, sin bordes) debajo. A la derecha, botón circular `44x44px` (`radius: 22.0`) en Tinta Carbón / Marfil con ícono `▶`.
-     - *Fila 3 (Escudo de bloqueo):* Divisor hairline `1px` + segmented control de ancho completo (`Suave | Firme | Bóveda`, altura `30px`) + una línea descriptiva de `11px` debajo.
-   - *Vista en estado activo (`316 x 56 px` — `Focus`, `FlowExtension`, `Paused`, `CircuitBreaker`, `ShortBreak`, `LongBreak`):*
-     - *Línea única compacta (`padding 10px 14px`):* Punto semántico (`8px`) + título truncado (`12px`) + reloj tabular (`18px`, `JetBrains Mono`) + botón ghost `+5m` (`11px`) + botón circular compacto `Pausa/Play` (`28x28px`) + `Pin`.
-     - *Horizon Bar (`3.0px` de alto):* Barra continua pegada de extremo a extremo al borde inferior interno usando el color semántico del estado.
-2. **Configurator Window (`views/configurator.rs` — `430 x 520 px`, *Inset Grouped Cards* con scroll ultradelgado de `4px`, `resizable: false`, `skip_taskbar: true`):**
-   - *Rol estricto:* Pantalla compacta **exclusiva para configuración** sin botones operativos del temporizador activo.
-   - *Secciones:*
-     - **Ciclos y tiempos:** Grilla `2 x 2` (`spacing 10px`) con tarjetas compactas: etiqueta (`11px`), número centrado (`20px`, `JetBrains Mono`) y botones circulares `-` / `+` (`24x24px`).
-     - **Comportamiento:** Tarjeta única agrupada con divisor `1px` para *Flow automático* y *Mostrar segundos*, con switches minimalistas sin texto (`36x20px`) y pulgar blanco circular.
-     - **Apariencia y audio:** Tarjeta única con divisores `1px` para tema (`Sistema`, `Claro`, `Oscuro`), anclaje (`Auto`, `Abajo`, `Arriba`), modo inicial, volumen de ruido marrón y captura interactiva del atajo de *Brain Dump*.
-     - **Reglas de bloqueo:** Tarjeta única con divisores `1px` para reglas `DOM`/`APP` en `Blacklist` o `Allowlist`.
-   - *Pie de ventana:* Botón ghost **"Restablecer valores"** a la izquierda y texto discreto **"Guardado automático"** a la derecha.
-3. **Cortina de Fricción (`views/friction.rs` — `640 x 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrada):**
-   - Aparece únicamente cuando el *watcher* detecta una app restringida en primer plano, mostrando el reto de `L1` (10s + motivo), `L2` (40 caracteres sin pegar) o `L3` (espera de 180s).
-4. **Brain Dump Modal (`views/braindump.rs` — `480 x 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrado):**
-   - Invocado por el atajo global configurado (`Control+Shift+Space` por defecto) o desde el menú de la bandeja. Guarda en `~/Hyperlock/brain-dump.md` al pulsar `Enter` y se cierra de inmediato.
+1. **Focus Bubble (`views/bubble.rs` + `views/dial.rs` — Adaptativo: `348 × 172 px` en `Idle` → píldora periférica `316 × 52 px` en estado activo, `resizable: false`, `skip_taskbar: true`):**
+   - *Posicionamiento y re-anclaje:* Soporta `BubbleAnchor` (`Auto`, `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`) recalculado vía `primary_work_area()` en cada cambio de tamaño (`348×172` ↔ `316×52`). Se oculta al perder foco si `is_pinned == false` o queda `AlwaysOnTop` si está fijado.
+   - *Vista en `Idle` (`348 × 172 px`, padding `16px`, `border_radius: 16.0`):* Cero textos instructivos o párrafos explicativos.
+     - *Fila 1 (`28px`):* Input inline sin borde en reposo (`"¿En qué vas a trabajar?"`, `13px`) + 3 botones ghost icon (`26×26px`: `Volume2`/`VolumeX`, `Pin`/`PinOff`, `Settings`).
+     - *Fila 2 (`96px`, 2 columnas, gap `16px`):* Izquierda: **Dial Graduado interactivo** (`96×96px` en `Canvas`) con rueda del mouse y clic directo para recorrer `5m → 15m → 25m → 45m → Flow`. Derecha: selector segmentado `shadcn` (`34px`: `Suave` con `ShieldAlert`, `Firme` con `Lock`, `Bóveda` con `ShieldCheck`; incrementa el contraste del borde exterior del Bubble al subir de nivel) + botón Primary (`40px`, `Play` + `"Iniciar"`).
+   - *Vista en estado activo (`316 × 52 px`, `border_radius: 26.0` — `Focus`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`, `LongBreak`, `Paused`):*
+     - *Píldora ambiental con Hover Reveal:* En reposo muestra punto semántico (`8px`) + título truncado (`"Descanso"` en breaks) + reloj tabular (`16px` `JetBrains Mono`) + `HorizonBar` (`3px` pegada al borde inferior). Al pasar el cursor revela `+5m` (Focus/Flow), `Pause`/`Play` (o `SkipForward` en breaks) y `Pin`.
+2. **Configurator Window (`views/configurator.rs` — `460 × 540 px`, header fijo `52px`, scroll `4px`, footer fijo `44px`, `resizable: false`, `skip_taskbar: true`):**
+   - *Rol estricto:* Cero controles operativos del temporizador. Footer minimalista: ghost `"Restablecer"` a la izquierda e indicador `"Guardado"` a la derecha (sin botón `"Listo"`).
+   - *4 Secciones Visuales:*
+     - **Línea de Tiempo Proporcional (`Canvas`):** Barra interactiva con `Enfoque` (Teal), `Descanso corto` (Emerald), `Descanso largo` (Emerald suave) y `Flow máx.` (Violeta), seleccionable por clic y ajustable con rueda o mini-barra `- valor +`.
+     - **Anclaje y Apariencia (2 columnas):** Izquierda: silueta de monitor (`Canvas`) con 4 nodos clicables en las esquinas (`TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`) + botón `Auto`. Derecha: 3 *swatches* visuales clicables (`Sistema`, `Claro`, `Oscuro`).
+     - **Comportamiento y Audio (`shadcn` Card con divisores `1px`):** Switches `36×20px` sin texto interno para *Flow automático* y *Mostrar segundos*, slider de ruido marrón y botón interactivo `"Capturar atajo"`.
+     - **Reglas de Bloqueo (`shadcn` Card):** Toggle `Bloqueados (L1/L2)` | `Permitidos (L3)`, input rápido con toggle `Web | App` + `+` y *Badges* removibles (`youtube.com ×`, `discord ×`).
+3. **Cortina de Fricción (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrada):**
+   - Tokens `shadcn` Zinc e íconos Lucide; destaca visualmente la intención de la sesión y el tiempo restante sobre el reto de `L1` (10s + motivo), `L2` (40 caracteres sin pegar) o `L3` (180s).
+4. **Brain Dump Modal (`views/braindump.rs` — `480 × 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrado):**
+   - Tokens `shadcn` Zinc e ícono Lucide `Plus`. Guarda en `~/Hyperlock/brain-dump.md` al pulsar `Enter` y se cierra de inmediato.
 
 ---
 

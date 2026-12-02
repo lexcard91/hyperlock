@@ -54,7 +54,7 @@ impl canvas::Program<Message> for HorizonBar {
         let track_size = Size::new(bounds.width.max(1.0), bar_height);
 
         let track = canvas::Path::rectangle(Point::new(0.0, 0.0), track_size);
-        frame.fill(&track, self.palette.track_bg);
+        frame.fill(&track, self.palette.muted_bg);
 
         let fill_width = (bounds.width * self.progress).clamp(0.0, bounds.width);
         if fill_width > 0.5 {

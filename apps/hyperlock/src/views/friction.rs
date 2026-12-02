@@ -8,61 +8,90 @@ use hyperlock_core::LockLevel;
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_cta_style, capsule_style, glass_shell_style, tonal_button_style, tonal_input_style,
-    tonal_panel_style, FONT_MONO, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    capsule_style, glass_shell_style, hairline_divider_style, outline_button_style,
+    primary_button_style, shadcn_card_style, shadcn_input_style, FONT_MONO, FONT_MONO_SEMIBOLD,
+    FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
+use crate::ui::icons::{self, IconKind};
 
 pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     let palette = app.palette;
     let target = app.friction.target.as_str();
     let intent_reminder = if app.task_intent.trim().is_empty() {
-        "Mantener el enfoque en tu sesión actual"
+        "Sesión de enfoque profundo"
     } else {
         app.task_intent.trim()
     };
+    let level = app.timer.lock_level();
+    let level_icon = match level {
+        LockLevel::Level1 => IconKind::ShieldAlert,
+        LockLevel::Level2 => IconKind::Lock,
+        LockLevel::Level3 => IconKind::ShieldCheck,
+    };
+
+    // Encabezado con intención de la sesión actual + tiempo restante destacados
+    let session_banner = container(
+        row![
+            icons::lucide(level_icon, palette.friction_accent, 15.0),
+            text(intent_reminder)
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary)
+                .width(Length::Fill),
+            text(app.timer.format_clock(app.config.show_seconds))
+                .size(14)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.focus_accent),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([10, 12])
+    .style(capsule_style(palette, 8.0));
 
     let header = column![
+        session_banner,
         row![
-            text("CORTINA DE FRICCIÓN")
-                .size(11)
+            text(format!("Intercepción: {target}"))
+                .size(19)
                 .font(FONT_UI_SEMIBOLD)
-                .color(palette.friction_accent),
+                .color(palette.text_primary),
             Space::with_width(Length::Fill),
-            text(app.timer.lock_level().label())
+            text(level.label())
                 .size(11)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_muted),
-        ],
-        text(format!("Intercepción: {target}"))
-            .size(20)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        text(format!("Intención activa: «{intent_reminder}»"))
-            .size(13)
-            .font(FONT_UI)
-            .color(palette.text_muted),
+        ]
+        .align_y(Alignment::Center),
     ]
-    .spacing(6);
+    .spacing(10);
 
-    let (mechanism_body, can_unlock): (Element<'a, Message>, bool) = match app.timer.lock_level() {
+    let (mechanism_body, can_unlock): (Element<'a, Message>, bool) = match level {
         LockLevel::Level1 => {
             let remaining = L1_WAIT_SECS.saturating_sub(app.friction.elapsed_secs);
             let unlocked = can_unlock_level1(app.friction.elapsed_secs, &app.friction.reason_input);
-            let wait_label = if remaining > 0 {
-                format!("Pausa consciente: espera {remaining}s antes de decidir...")
+            let wait_row = if remaining > 0 {
+                row![
+                    text("Pausa consciente · ")
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_muted),
+                    text(format!("{remaining}s"))
+                        .size(14)
+                        .font(FONT_MONO_SEMIBOLD)
+                        .color(palette.paused_accent),
+                ]
+                .align_y(Alignment::Center)
             } else {
-                "Tiempo cumplido. Escribe tu motivo concreto para continuar:".to_string()
+                row![text("Tiempo cumplido. Escribe tu motivo concreto:")
+                    .size(13)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary)]
             };
 
             let body = column![
-                text(wait_label)
-                    .size(13)
-                    .font(FONT_UI_MEDIUM)
-                    .color(if remaining > 0 {
-                        palette.accent
-                    } else {
-                        palette.text_primary
-                    }),
+                wait_row,
                 text_input(
                     "¿Para qué necesitas abrir esto?",
                     &app.friction.reason_input,
@@ -70,8 +99,8 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                 .on_input(Message::FrictionReasonChanged)
                 .font(FONT_UI)
                 .padding([10, 12])
-                .size(14)
-                .style(tonal_input_style(palette)),
+                .size(13)
+                .style(shadcn_input_style(palette)),
             ]
             .spacing(10)
             .into();
@@ -81,9 +110,9 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let unlocked =
                 can_unlock_level2(&app.friction.challenge, &app.friction.challenge_input);
             let paste_warning = if app.friction.paste_blocked_notice {
-                "Pegado bloqueado: debes escribir los 40 caracteres manualmente."
+                "Pegado bloqueado: escribe manualmente los 40 caracteres."
             } else {
-                "Escribe exactamente la cadena de 40 caracteres (pegar está bloqueado):"
+                "Escribe exactamente la secuencia de 40 caracteres:"
             };
 
             let body = column![
@@ -98,7 +127,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                     text(app.friction.challenge.as_str())
                         .size(14)
                         .font(FONT_MONO_SEMIBOLD)
-                        .color(palette.accent),
+                        .color(palette.text_primary),
                 )
                 .width(Length::Fill)
                 .padding([10, 12])
@@ -109,13 +138,13 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                     .font(FONT_MONO)
                     .padding([10, 12])
                     .size(13)
-                    .style(tonal_input_style(palette)),
+                    .style(shadcn_input_style(palette)),
                 text(format!(
-                    "{}/40 caracteres",
+                    "{}/40",
                     app.friction.challenge_input.chars().count()
                 ))
                 .size(11)
-                .font(FONT_UI)
+                .font(FONT_MONO_SEMIBOLD)
                 .color(palette.text_muted),
             ]
             .spacing(8)
@@ -127,28 +156,26 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let unlocked = can_unlock_level3(app.friction.elapsed_secs);
             let body = column![
                 text("Modo Bóveda activo (Allowlist estricta).")
-                    .size(14)
+                    .size(13)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
                 if remaining > 0 {
                     row![
                         text("Salida de emergencia disponible en ")
-                            .size(15)
+                            .size(14)
                             .font(FONT_UI)
                             .color(palette.text_muted),
                         text(format!("{remaining}s"))
-                            .size(18)
+                            .size(17)
                             .font(FONT_MONO_SEMIBOLD)
                             .color(palette.friction_accent),
                     ]
                     .align_y(Alignment::Center)
                 } else {
-                    row![
-                        text("Espera de 180s completada. Puedes usar la salida de emergencia.",)
-                            .size(14)
-                            .font(FONT_UI_MEDIUM)
-                            .color(palette.accent)
-                    ]
+                    row![text("Espera completada. Salida de emergencia habilitada.")
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.focus_accent)]
                 },
             ]
             .spacing(12)
@@ -158,43 +185,43 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     };
 
     let mut unlock_btn = button(
-        container(
-            text("Continuar de todas formas")
-                .size(13)
-                .font(FONT_UI_MEDIUM),
-        )
-        .width(Length::Fill)
-        .center_x(Length::Fill),
+        container(text("Continuar").size(13).font(FONT_UI_MEDIUM))
+            .width(Length::Fill)
+            .center_x(Length::Fill),
     )
     .width(Length::FillPortion(1))
     .padding([11, 14])
-    .style(tonal_button_style(palette, false));
+    .style(outline_button_style(palette, false));
     if can_unlock {
         unlock_btn = unlock_btn.on_press(Message::FrictionConfirmBypass);
     }
 
     let actions = row![
         button(
-            container(text("Volver al Enfoque").size(14).font(FONT_UI_SEMIBOLD))
+            container(text("Volver al Enfoque").size(13).font(FONT_UI_SEMIBOLD))
                 .width(Length::Fill)
                 .center_x(Length::Fill),
         )
         .width(Length::FillPortion(2))
         .padding([11, 14])
-        .style(accent_cta_style(palette, true, None))
+        .style(primary_button_style(palette, 8.0, None))
         .on_press(Message::FrictionReturnToFocus),
         unlock_btn,
     ]
     .spacing(10)
     .align_y(Alignment::Center);
 
+    let divider = container(Space::new(Length::Fill, Length::Fixed(1.0)))
+        .style(hairline_divider_style(palette));
+
     container(
         column![
             header,
+            divider,
             container(mechanism_body)
                 .width(Length::Fill)
                 .padding(14)
-                .style(tonal_panel_style(palette, 12.0)),
+                .style(shadcn_card_style(palette, 10.0)),
             Space::with_height(Length::Fill),
             actions,
         ]

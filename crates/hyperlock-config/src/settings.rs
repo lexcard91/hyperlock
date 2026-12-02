@@ -20,8 +20,10 @@ pub enum ThemePreference {
 pub enum BubbleAnchor {
     #[default]
     Auto,
-    BottomRight,
+    TopLeft,
     TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -212,5 +214,20 @@ brown_noise_volume = 2.5
         assert_eq!(loaded.brain_dump_hotkey, "Control+Shift+Space");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bubble_anchor_four_corners_and_legacy_toml_compatible() {
+        for (raw, expected) in [
+            ("auto", BubbleAnchor::Auto),
+            ("top_left", BubbleAnchor::TopLeft),
+            ("top_right", BubbleAnchor::TopRight),
+            ("bottom_left", BubbleAnchor::BottomLeft),
+            ("bottom_right", BubbleAnchor::BottomRight),
+        ] {
+            let parsed: AppConfig =
+                toml::from_str(&format!("bubble_anchor = \"{raw}\"\n")).expect("parse anchor");
+            assert_eq!(parsed.bubble_anchor, expected);
+        }
     }
 }
