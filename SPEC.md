@@ -20,7 +20,7 @@ Este documento es la especificación técnica y visual completa de **Hyperlock**
 **Hyperlock** es una herramienta de escritorio multiplataforma (Windows, macOS, Linux) escrita en Rust nativo para cerebros con **TDAH**. Sigue un modelo de interacción minimalista inspirado en *Muelle*:
 
 - **Residencia Exclusiva en System Tray / Notification Area:** Hyperlock es una app residente exclusiva del System Tray / Notification Area (iconos ocultos junto al reloj) y **nunca** debe aparecer en el Dock ni en la barra de tareas (`skip_taskbar: true` en Windows/Linux y `ActivationPolicy::Accessory` en macOS).
-- **Focus Bubble (Componente Vivo):** Al hacer clic izquierdo en el icono de la bandeja se muestra u oculta el **Focus Bubble** fijo (`320 x 196 px`, `AlwaysOnTop`, sin bordes) anclado cerca del área de notificaciones, donde se visualiza el Pomodoro, su barra de progreso, el nivel de cerrojo y controles mínimos de inicio/pausa. El botón minimizar (`—`) del Bubble lo oculta de vuelta a la bandeja sin detener el temporizador ni los bloqueos.
+- **Focus Bubble (Componente Vivo):** Al hacer clic izquierdo en el icono de la bandeja se muestra u oculta el **Focus Bubble** fijo (`340 x 184 px`, `AlwaysOnTop`, sin bordes) anclado cerca del área de notificaciones, donde se visualiza el Pomodoro, su barra de progreso, el nivel de cerrojo y controles mínimos de inicio/pausa. El botón minimizar (`—`) del Bubble lo oculta de vuelta a la bandeja sin detener el temporizador ni los bloqueos.
 - **Pantalla Grande de Configuración (Solo Ajustes):** La ventana grande (`680 x 520 px`) cumple exclusivamente el rol de configurador (similar a *Settings* en Muelle): permite definir reglas de bloqueo, tiempos, ruido ambiental y atajos, pero **no** contiene controles operativos del temporizador activo.
 - **Mecánicas TDAH:**
   - *Zero-Guilt Design:* Sin cuentas en la nube ni "rachas perdidas"; se registra energía invertida.
@@ -50,7 +50,7 @@ hyperlock/
 │   │       ├── audio.rs                # Fuente procedural de ruido marrón (rodio::Source)
 │   │       └── views/
 │   │           ├── mod.rs
-│   │           ├── bubble.rs           # Focus Bubble fijo minimizable (320x196, AlwaysOnTop)
+│   │           ├── bubble.rs           # Focus Bubble fijo minimizable (340x184, AlwaysOnTop)
 │   │           ├── horizon_bar.rs      # Widget Canvas GPU anti-ceguera al tiempo
 │   │           ├── configurator.rs     # Pantalla grande solo para configuración (680x520)
 │   │           ├── friction.rs         # Cortina de Fricción (640x420, Niveles 1, 2 y 3)
@@ -96,7 +96,7 @@ hyperlock/
 - **Acento — Fricción / Bloqueo:** `Color::from_rgb8(239, 68, 68)` (`#EF4444` — Carmesí señal)
 
 ### Especificación de las 4 Ventanas (`iced::daemon`)
-1. **Focus Bubble (`views/bubble.rs` — `320 x 196 px`, `Level::AlwaysOnTop`, `resizable: false`, `skip_taskbar: true`):**
+1. **Focus Bubble (`views/bubble.rs` — `340 x 184 px`, `Level::AlwaysOnTop`, `resizable: false`, `skip_taskbar: true`):**
    - *Posicionamiento:* Caja fija estilo notificación anclada cerca del área de notificaciones (esquina inferior derecha en Windows/Linux o superior derecha en macOS según configuración del SO), con opción de arrastre puntual si el usuario desea reubicarla.
    - *Header compacto (`28px`):* Punto de estado cromático + etiqueta de fase (`READY`, `FOCUS`, `FLOW`, `BREAK`) + botones mínimos a la derecha: toggle de ruido marrón (`~`), abrir Configurador (`⚙`) y **Minimizar a la bandeja (`—`)** (oculta la ventana sin detener el motor ni los bloqueos).
    - *Anclaje de Intención:* Input limpio de una línea cuando está en `Idle` (*"¿En qué vas a anclar tu atención?"*); texto fijo legible durante la sesión activa.

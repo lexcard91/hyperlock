@@ -3,3 +3,4 @@ pub mod bubble;
 pub mod configurator;
 pub mod friction;
 pub mod horizon_bar;
+pub mod icons;

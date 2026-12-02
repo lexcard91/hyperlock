@@ -35,6 +35,7 @@ pub trait PlatformProvider: Send + Sync {
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;
     fn configure_resident_app(&self) -> Result<(), String>;
     fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
+    fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
 }
 
@@ -79,6 +80,10 @@ impl PlatformProvider for UnsupportedPlatform {
     }
 
     fn apply_skip_taskbar(&self, _window: &dyn HasWindowHandle) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn apply_rounded_corners(&self, _window: &dyn HasWindowHandle) -> Result<(), String> {
         Ok(())
     }
 

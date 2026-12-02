@@ -101,6 +101,10 @@ impl PlatformProvider for MacOsPlatform {
         self.configure_resident_app()
     }
 
+    fn apply_rounded_corners(&self, _window: &dyn HasWindowHandle) -> Result<(), String> {
+        Ok(())
+    }
+
     fn primary_work_area(&self) -> Option<WorkArea> {
         let mtm = MainThreadMarker::new()?;
         let screen = NSScreen::mainScreen(mtm)?;

@@ -3,8 +3,8 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_button_style, glass_input_style, glass_window_style, ACCENT_FOCUS, JETBRAINS_MONO,
-    TEXT_MUTED,
+    accent_solid_button_style, glass_shell_style, tonal_input_style, FONT_UI, FONT_UI_MEDIUM,
+    FONT_UI_SEMIBOLD, TEXT_MUTED, TEXT_PRIMARY,
 };
 
 pub fn input_id() -> text_input::Id {
@@ -19,17 +19,17 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .id(input_id())
     .on_input(Message::BrainDumpInputChanged)
     .on_submit(Message::SubmitBrainDump)
-    .font(JETBRAINS_MONO)
-    .padding([10, 12])
+    .font(FONT_UI)
+    .padding([9, 12])
     .size(13)
-    .style(glass_input_style);
+    .style(tonal_input_style);
 
-    let save_btn = button(text("Guardar").size(12).font(JETBRAINS_MONO))
-        .padding([9, 12])
-        .style(accent_button_style(ACCENT_FOCUS))
+    let save_btn = button(text("Guardar").size(12).font(FONT_UI_SEMIBOLD))
+        .padding([8, 12])
+        .style(accent_solid_button_style(TEXT_PRIMARY))
         .on_press(Message::SubmitBrainDump);
 
-    let esc_hint = text("ESC").size(10).font(JETBRAINS_MONO).color(TEXT_MUTED);
+    let esc_hint = text("ESC").size(10).font(FONT_UI_MEDIUM).color(TEXT_MUTED);
 
     container(
         row![input, save_btn, esc_hint]
@@ -38,7 +38,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .padding([10, 12])
-    .style(glass_window_style(14.0))
+    .padding([10, 14])
+    .style(glass_shell_style(16.0))
     .into()
 }

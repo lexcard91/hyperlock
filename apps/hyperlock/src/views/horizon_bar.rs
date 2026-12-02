@@ -3,9 +3,7 @@ use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::app::Message;
-use crate::theme::{
-    ACCENT_BREAK, ACCENT_FLOW, ACCENT_FOCUS, ACCENT_FRICTION, BORDER_HAIRLINE, SURFACE_ELEVATED,
-};
+use crate::theme::{ACCENT_BREAK, ACCENT_FLOW, ACCENT_FOCUS, ACCENT_FRICTION};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
@@ -29,7 +27,7 @@ impl HorizonBar {
             phase,
         })
         .width(Length::Fill)
-        .height(Length::Fixed(8.0))
+        .height(Length::Fixed(6.0))
         .into()
     }
 }
@@ -51,15 +49,9 @@ impl canvas::Program<Message> for HorizonBar {
         let track_size = Size::new(bounds.width.max(6.0), bar_height);
         let radius = 3.0.into();
 
-        // Background track
+        // Pista tonal translúcida sin borde wireframe.
         let track = canvas::Path::rounded_rectangle(Point::new(0.0, y), track_size, radius);
-        frame.fill(&track, SURFACE_ELEVATED);
-        frame.stroke(
-            &track,
-            canvas::Stroke::default()
-                .with_width(1.0)
-                .with_color(BORDER_HAIRLINE),
-        );
+        frame.fill(&track, Color::from_rgba8(255, 255, 255, 0.07));
 
         let fill_width = match self.phase {
             HorizonPhase::Idle => 0.0,
@@ -67,7 +59,7 @@ impl canvas::Program<Message> for HorizonBar {
         };
 
         if fill_width > 0.5 {
-            let clamped_w = fill_width.max(8.0).min(bounds.width);
+            let clamped_w = fill_width.max(6.0).min(bounds.width);
             let fill_path = canvas::Path::rounded_rectangle(
                 Point::new(0.0, y),
                 Size::new(clamped_w, bar_height),
@@ -77,9 +69,9 @@ impl canvas::Program<Message> for HorizonBar {
             let (start_color, end_color) = match self.phase {
                 HorizonPhase::Idle => (ACCENT_FOCUS, ACCENT_FOCUS),
                 HorizonPhase::Focus => {
-                    // Smoothly blends amber toward deep violet as Focus nears completion.
+                    let warm_gold = Color::from_rgb8(251, 191, 36);
                     let blend = self.progress.powf(2.0) * 0.45;
-                    (ACCENT_FOCUS, lerp_color(ACCENT_FOCUS, ACCENT_FLOW, blend))
+                    (ACCENT_FOCUS, lerp_color(warm_gold, ACCENT_FLOW, blend))
                 }
                 HorizonPhase::FlowExtension => {
                     (lerp_color(ACCENT_FOCUS, ACCENT_FLOW, 0.45), ACCENT_FLOW)
@@ -94,11 +86,6 @@ impl canvas::Program<Message> for HorizonBar {
                     .add_stop(1.0, end_color);
 
             frame.fill(&fill_path, gradient);
-
-            // Subtle luminous tip marker to aid peripheral time awareness without numbers.
-            let tip_x = (clamped_w - 3.0).max(2.0);
-            let tip = canvas::Path::circle(Point::new(tip_x, y + bar_height / 2.0), 2.5);
-            frame.fill(&tip, Color::from_rgba8(255, 255, 255, 0.80));
         }
 
         vec![frame.into_geometry()]

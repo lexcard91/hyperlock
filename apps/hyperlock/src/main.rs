@@ -15,7 +15,7 @@ use crate::app::HyperlockApp;
 use crate::subscriptions::{
     TRAY_ID_BRAIN_DUMP, TRAY_ID_OPEN_CONFIGURATOR, TRAY_ID_QUIT, TRAY_ID_TOGGLE_BUBBLE,
 };
-use crate::theme::{JETBRAINS_MONO, JETBRAINS_MONO_BYTES};
+use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
 
 struct SystemIntegrations {
     _tray_icon: Option<TrayIcon>,
@@ -33,7 +33,7 @@ fn main() -> iced::Result {
         HyperlockApp::view,
     )
     .font(JETBRAINS_MONO_BYTES)
-    .default_font(JETBRAINS_MONO)
+    .default_font(FONT_UI)
     .subscription(HyperlockApp::subscription)
     .style(HyperlockApp::style)
     .antialiasing(true)

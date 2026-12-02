@@ -163,6 +163,13 @@ mod tests {
             Ok(())
         }
 
+        fn apply_rounded_corners(
+            &self,
+            _window: &dyn raw_window_handle::HasWindowHandle,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
         fn primary_work_area(&self) -> Option<crate::WorkArea> {
             None
         }

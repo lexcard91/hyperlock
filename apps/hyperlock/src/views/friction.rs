@@ -8,8 +8,9 @@ use hyperlock_core::LockLevel;
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_button_style, elevated_card_style, friction_card_style, ghost_button_style,
-    glass_input_style, ACCENT_FOCUS, ACCENT_FRICTION, JETBRAINS_MONO, TEXT_MUTED, TEXT_PRIMARY,
+    accent_solid_button_style, capsule_style, glass_shell_style, tonal_button_style,
+    tonal_input_style, tonal_panel_style, ACCENT_FOCUS, ACCENT_FRICTION, FONT_MONO,
+    FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD, TEXT_MUTED, TEXT_PRIMARY,
 };
 
 pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
@@ -24,19 +25,21 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
         row![
             text("CORTINA DE FRICCIÓN")
                 .size(11)
-                .font(JETBRAINS_MONO)
+                .font(FONT_UI_SEMIBOLD)
                 .color(ACCENT_FRICTION),
             Space::with_width(Length::Fill),
             text(app.timer.lock_level().label())
                 .size(11)
-                .font(JETBRAINS_MONO)
+                .font(FONT_UI_MEDIUM)
                 .color(TEXT_MUTED),
         ],
         text(format!("Intercepción: {target}"))
             .size(20)
+            .font(FONT_UI_SEMIBOLD)
             .color(TEXT_PRIMARY),
         text(format!("Intención activa: «{intent_reminder}»"))
             .size(13)
+            .font(FONT_UI)
             .color(TEXT_MUTED),
     ]
     .spacing(6);
@@ -54,7 +57,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let body = column![
                 text(wait_label)
                     .size(13)
-                    .font(JETBRAINS_MONO)
+                    .font(FONT_UI_MEDIUM)
                     .color(if remaining > 0 {
                         ACCENT_FOCUS
                     } else {
@@ -65,9 +68,10 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                     &app.friction.reason_input,
                 )
                 .on_input(Message::FrictionReasonChanged)
+                .font(FONT_UI)
                 .padding([10, 12])
                 .size(14)
-                .style(glass_input_style),
+                .style(tonal_input_style),
             ]
             .spacing(10)
             .into();
@@ -83,35 +87,35 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             };
 
             let body = column![
-                text(paste_warning)
-                    .size(12)
-                    .color(if app.friction.paste_blocked_notice {
+                text(paste_warning).size(12).font(FONT_UI).color(
+                    if app.friction.paste_blocked_notice {
                         ACCENT_FRICTION
                     } else {
                         TEXT_MUTED
-                    }),
+                    }
+                ),
                 container(
                     text(app.friction.challenge.as_str())
                         .size(14)
-                        .font(JETBRAINS_MONO)
+                        .font(FONT_MONO_SEMIBOLD)
                         .color(ACCENT_FOCUS),
                 )
                 .width(Length::Fill)
                 .padding([10, 12])
-                .style(elevated_card_style(8.0)),
+                .style(capsule_style(8.0)),
                 text_input("Escribe el reto aquí...", &app.friction.challenge_input)
                     .on_input(Message::FrictionChallengeChanged)
                     .on_paste(|_| Message::FrictionChallengePasteBlocked)
-                    .font(JETBRAINS_MONO)
+                    .font(FONT_MONO)
                     .padding([10, 12])
                     .size(13)
-                    .style(glass_input_style),
+                    .style(tonal_input_style),
                 text(format!(
                     "{}/40 caracteres",
                     app.friction.challenge_input.chars().count()
                 ))
                 .size(11)
-                .font(JETBRAINS_MONO)
+                .font(FONT_MONO)
                 .color(TEXT_MUTED),
             ]
             .spacing(8)
@@ -124,19 +128,28 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let body = column![
                 text("Modo Bóveda activo (Allowlist estricta).")
                     .size(14)
+                    .font(FONT_UI_MEDIUM)
                     .color(TEXT_PRIMARY),
-                text(if remaining > 0 {
-                    format!("Salida de emergencia disponible en {remaining}s")
+                if remaining > 0 {
+                    row![
+                        text("Salida de emergencia disponible en ")
+                            .size(15)
+                            .font(FONT_UI)
+                            .color(TEXT_MUTED),
+                        text(format!("{remaining}s"))
+                            .size(18)
+                            .font(FONT_MONO_SEMIBOLD)
+                            .color(ACCENT_FRICTION),
+                    ]
+                    .align_y(Alignment::Center)
                 } else {
-                    "Espera de 180s completada. Puedes usar la salida de emergencia.".to_string()
-                })
-                .size(18)
-                .font(JETBRAINS_MONO)
-                .color(if remaining > 0 {
-                    ACCENT_FRICTION
-                } else {
-                    ACCENT_FOCUS
-                }),
+                    row![
+                        text("Espera de 180s completada. Puedes usar la salida de emergencia.",)
+                            .size(14)
+                            .font(FONT_UI_MEDIUM)
+                            .color(ACCENT_FOCUS)
+                    ]
+                },
             ]
             .spacing(12)
             .into();
@@ -145,26 +158,30 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     };
 
     let mut unlock_btn = button(
-        container(text("Continuar de todas formas").size(13))
-            .width(Length::Fill)
-            .center_x(Length::Fill),
+        container(
+            text("Continuar de todas formas")
+                .size(13)
+                .font(FONT_UI_MEDIUM),
+        )
+        .width(Length::Fill)
+        .center_x(Length::Fill),
     )
     .width(Length::FillPortion(1))
     .padding([11, 14])
-    .style(ghost_button_style(false));
+    .style(tonal_button_style(false));
     if can_unlock {
         unlock_btn = unlock_btn.on_press(Message::FrictionConfirmBypass);
     }
 
     let actions = row![
         button(
-            container(text("Volver al Enfoque").size(14).font(JETBRAINS_MONO),)
+            container(text("Volver al Enfoque").size(14).font(FONT_UI_SEMIBOLD))
                 .width(Length::Fill)
                 .center_x(Length::Fill),
         )
         .width(Length::FillPortion(2))
         .padding([11, 14])
-        .style(accent_button_style(ACCENT_FOCUS))
+        .style(accent_solid_button_style(TEXT_PRIMARY))
         .on_press(Message::FrictionReturnToFocus),
         unlock_btn,
     ]
@@ -177,7 +194,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             container(mechanism_body)
                 .width(Length::Fill)
                 .padding(14)
-                .style(elevated_card_style(12.0)),
+                .style(tonal_panel_style(12.0)),
             Space::with_height(Length::Fill),
             actions,
         ]
@@ -186,6 +203,6 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .padding(22)
-    .style(friction_card_style())
+    .style(glass_shell_style(16.0))
     .into()
 }

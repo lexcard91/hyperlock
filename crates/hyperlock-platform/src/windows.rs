@@ -1,7 +1,11 @@
+use std::mem::size_of;
 use std::process::Command;
 
-use raw_window_handle::HasWindowHandle;
-use windows_sys::Win32::Foundation::RECT;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, ShowWindow, SystemParametersInfoW, SPI_GETWORKAREA, SW_MINIMIZE,
 };
@@ -81,6 +85,32 @@ impl PlatformProvider for WindowsPlatform {
 
     fn apply_skip_taskbar(&self, _window: &dyn HasWindowHandle) -> Result<(), String> {
         // Handled natively at window creation via `PlatformSpecific::skip_taskbar = true`.
+        Ok(())
+    }
+
+    fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String> {
+        let Ok(handle) = window.window_handle() else {
+            return Ok(());
+        };
+        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+            let hwnd = win32.hwnd.get() as HWND;
+            let preference = DWMWCP_ROUND;
+            // SAFETY: `hwnd` is a valid Win32 window handle from `RawWindowHandle::Win32`
+            // and `preference` is a stack-allocated 4-byte `DWM_WINDOW_CORNER_PREFERENCE` (`2`).
+            let hr = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                    (&raw const preference).cast(),
+                    size_of::<i32>() as u32,
+                )
+            };
+            if hr != 0 {
+                return Err(format!(
+                    "DwmSetWindowAttribute corner round returned {hr:#x}"
+                ));
+            }
+        }
         Ok(())
     }
 

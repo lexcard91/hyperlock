@@ -227,6 +227,10 @@ impl PlatformProvider for LinuxPlatform {
         Ok(())
     }
 
+    fn apply_rounded_corners(&self, _window: &dyn HasWindowHandle) -> Result<(), String> {
+        Ok(())
+    }
+
     fn primary_work_area(&self) -> Option<WorkArea> {
         let (conn, screen_num) = x11rb::connect(None).ok()?;
         let screen = conn.setup().roots.get(screen_num)?;

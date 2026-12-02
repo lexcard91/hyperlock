@@ -25,8 +25,8 @@ use crate::theme::TEXT_PRIMARY;
 use crate::views;
 use crate::views::configurator::ConfiguratorSection;
 
-const BUBBLE_WIDTH: f32 = 320.0;
-const BUBBLE_HEIGHT: f32 = 196.0;
+const BUBBLE_WIDTH: f32 = 340.0;
+const BUBBLE_HEIGHT: f32 = 184.0;
 const BUBBLE_MARGIN: f32 = 16.0;
 
 #[derive(Debug, Clone)]
@@ -864,6 +864,8 @@ fn apply_resident_window_effects(
         {
             let _ = std::any::type_name::<window_vibrancy::Error>();
         }
+
+        let _ = platform.apply_rounded_corners(&handle);
     })
     .map(|_| Message::WindowPrepared)
 }

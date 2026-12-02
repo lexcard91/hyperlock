@@ -8,10 +8,12 @@ use hyperlock_core::{RuleKind, RuleMode};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    accent_button_style, elevated_card_style, ghost_button_style, glass_input_style,
-    glass_window_style, ACCENT_BREAK, ACCENT_FOCUS, ACCENT_FRICTION, JETBRAINS_MONO, TEXT_MUTED,
-    TEXT_PRIMARY,
+    accent_solid_button_style, capsule_style, glass_shell_style, header_icon_button_style,
+    segmented_pill_style, tonal_button_style, tonal_input_style, tonal_panel_style, ACCENT_BREAK,
+    ACCENT_FOCUS, ACCENT_FRICTION, FONT_MONO, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    TEXT_MUTED, TEXT_PRIMARY,
 };
+use crate::views::icons::{self, IconKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConfiguratorSection {
@@ -24,11 +26,14 @@ pub enum ConfiguratorSection {
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let title_drag = mouse_area(
         row![
-            text("HYPERLOCK")
+            text("Hyperlock")
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(TEXT_PRIMARY),
+            text("Configuración")
                 .size(12)
-                .font(JETBRAINS_MONO)
-                .color(ACCENT_FOCUS),
-            text("Configuración").size(12).color(TEXT_MUTED),
+                .font(FONT_UI)
+                .color(TEXT_MUTED),
             Space::with_width(Length::Fill),
         ]
         .spacing(8)
@@ -39,9 +44,9 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
 
     let header = row![
         title_drag,
-        button(text("×").size(13).font(JETBRAINS_MONO))
-            .padding([4, 9])
-            .style(ghost_button_style(false))
+        button(icons::view(IconKind::MinimizeLine, TEXT_MUTED))
+            .padding([6, 6])
+            .style(header_icon_button_style(false))
             .on_press(Message::CloseConfigurator),
     ]
     .spacing(8)
@@ -65,16 +70,17 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 app.configurator_section,
             ),
             Space::with_height(Length::Fill),
-            text("Ajustes locales guardados\nen config.toml e hyperlock.db")
-                .size(10)
+            text("config.toml · hyperlock.db")
+                .size(11)
+                .font(FONT_UI)
                 .color(TEXT_MUTED),
         ]
-        .spacing(8),
+        .spacing(6),
     )
-    .width(Length::Fixed(185.0))
+    .width(Length::Fixed(186.0))
     .height(Length::Fill)
     .padding(12)
-    .style(elevated_card_style(12.0));
+    .style(tonal_panel_style(12.0));
 
     let content: Element<'a, Message> = match app.configurator_section {
         ConfiguratorSection::Rules => rules_section(app),
@@ -85,8 +91,8 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let main_area = container(content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(14)
-        .style(elevated_card_style(12.0));
+        .padding(16)
+        .style(tonal_panel_style(12.0));
 
     let mut root = column![
         header,
@@ -95,14 +101,19 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     .spacing(12);
 
     if let Some(banner) = &app.status_banner {
-        root = root.push(text(banner.as_str()).size(11).color(TEXT_MUTED));
+        root = root.push(
+            text(banner.as_str())
+                .size(11)
+                .font(FONT_UI)
+                .color(TEXT_MUTED),
+        );
     }
 
     container(root)
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(16)
-        .style(glass_window_style(16.0))
+        .style(glass_shell_style(16.0))
         .into()
 }
 
@@ -111,14 +122,19 @@ fn nav_button<'a>(
     section: ConfiguratorSection,
     active: ConfiguratorSection,
 ) -> Element<'a, Message> {
+    let selected = section == active;
     button(
-        container(text(label).size(12))
-            .width(Length::Fill)
-            .align_x(Alignment::Start),
+        container(text(label).size(12).font(if selected {
+            FONT_UI_SEMIBOLD
+        } else {
+            FONT_UI_MEDIUM
+        }))
+        .width(Length::Fill)
+        .align_x(Alignment::Start),
     )
     .width(Length::Fill)
     .padding([9, 10])
-    .style(ghost_button_style(section == active))
+    .style(segmented_pill_style(selected))
     .on_press(Message::SelectConfiguratorSection(section))
     .into()
 }
@@ -127,29 +143,48 @@ fn rules_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     let intro = text(
         "Lista negra aplica en L1/L2 (y hosts). Lista blanca define herramientas permitidas en L3 Bóveda.",
     )
-    .size(11)
+    .size(12)
+    .font(FONT_UI)
     .color(TEXT_MUTED);
 
-    let selectors = row![
-        button(text("Dominio").size(11))
-            .padding([6, 10])
-            .style(ghost_button_style(app.new_rule_kind == RuleKind::Domain))
-            .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
-        button(text("App").size(11))
-            .padding([6, 10])
-            .style(ghost_button_style(app.new_rule_kind == RuleKind::App))
-            .on_press(Message::NewRuleKindChanged(RuleKind::App)),
-        Space::with_width(Length::Fill),
-        button(text("Blacklist").size(11))
-            .padding([6, 10])
-            .style(ghost_button_style(app.new_rule_mode == RuleMode::Blacklist))
-            .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
-        button(text("Allowlist").size(11))
-            .padding([6, 10])
-            .style(ghost_button_style(app.new_rule_mode == RuleMode::Allowlist))
-            .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
-    ]
-    .spacing(6);
+    let kind_capsule = container(
+        row![
+            button(text("Dominio").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 10])
+                .style(segmented_pill_style(app.new_rule_kind == RuleKind::Domain))
+                .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
+            button(text("App").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 10])
+                .style(segmented_pill_style(app.new_rule_kind == RuleKind::App))
+                .on_press(Message::NewRuleKindChanged(RuleKind::App)),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(8.0));
+
+    let mode_capsule = container(
+        row![
+            button(text("Blacklist").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 10])
+                .style(segmented_pill_style(
+                    app.new_rule_mode == RuleMode::Blacklist
+                ))
+                .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
+            button(text("Allowlist").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 10])
+                .style(segmented_pill_style(
+                    app.new_rule_mode == RuleMode::Allowlist
+                ))
+                .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(8.0));
+
+    let selectors = row![kind_capsule, Space::with_width(Length::Fill), mode_capsule]
+        .align_y(Alignment::Center);
 
     let add_bar = row![
         text_input(
@@ -158,12 +193,13 @@ fn rules_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
         )
         .on_input(Message::NewRulePatternChanged)
         .on_submit(Message::AddRule)
+        .font(FONT_UI)
         .padding([8, 10])
         .size(12)
-        .style(glass_input_style),
-        button(text("Añadir").size(12).font(JETBRAINS_MONO))
+        .style(tonal_input_style),
+        button(text("Añadir").size(12).font(FONT_UI_SEMIBOLD))
             .padding([8, 14])
-            .style(accent_button_style(ACCENT_FOCUS))
+            .style(accent_solid_button_style(TEXT_PRIMARY))
             .on_press(Message::AddRule),
     ]
     .spacing(8)
@@ -174,6 +210,7 @@ fn rules_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
         list = list.push(
             text("No hay reglas registradas todavía.")
                 .size(12)
+                .font(FONT_UI)
                 .color(TEXT_MUTED),
         );
     } else {
@@ -195,31 +232,34 @@ fn rules_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             list = list.push(
                 container(
                     row![
-                        text(format!("[{kind_tag}:{mode_tag}]"))
+                        text(format!("{kind_tag} · {mode_tag}"))
                             .size(11)
-                            .font(JETBRAINS_MONO)
+                            .font(FONT_UI_MEDIUM)
                             .color(mode_color),
-                        text(rule.pattern.as_str()).size(12).color(TEXT_PRIMARY),
+                        text(rule.pattern.as_str())
+                            .size(12)
+                            .font(FONT_UI)
+                            .color(TEXT_PRIMARY),
                         Space::with_width(Length::Fill),
-                        button(text("Eliminar").size(11))
-                            .padding([4, 8])
-                            .style(ghost_button_style(false))
+                        button(text("Quitar").size(11).font(FONT_UI_MEDIUM))
+                            .padding([4, 9])
+                            .style(tonal_button_style(false))
                             .on_press(Message::DeleteRule(pat)),
                     ]
-                    .spacing(8)
+                    .spacing(10)
                     .align_y(Alignment::Center),
                 )
-                .padding([7, 10])
-                .style(glass_window_style(8.0)),
+                .padding([8, 10])
+                .style(tonal_panel_style(8.0)),
             );
         }
     }
 
     column![
-        text("REGLAS DE BLOQUEO")
-            .size(11)
-            .font(JETBRAINS_MONO)
-            .color(TEXT_MUTED),
+        text("Reglas de bloqueo")
+            .size(15)
+            .font(FONT_UI_SEMIBOLD)
+            .color(TEXT_PRIMARY),
         intro,
         selectors,
         add_bar,
@@ -231,12 +271,13 @@ fn rules_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
 
 fn timing_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     column![
-        text("CICLOS Y TIEMPOS")
-            .size(11)
-            .font(JETBRAINS_MONO)
-            .color(TEXT_MUTED),
-        text("Los cambios se aplican a la configuración de ciclos sin exponer controles del temporizador.")
-            .size(11)
+        text("Ciclos y tiempos")
+            .size(15)
+            .font(FONT_UI_SEMIBOLD)
+            .color(TEXT_PRIMARY),
+        text("Define la cadencia de bloques sin controles operativos del temporizador activo.")
+            .size(12)
+            .font(FONT_UI)
             .color(TEXT_MUTED),
         stepper_row(
             "Duración de Enfoque",
@@ -256,26 +297,34 @@ fn timing_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             Message::ConfigLongBreakStep(-5),
             Message::ConfigLongBreakStep(5),
         ),
-        row![
-            column![
-                text("Extensión silenciosa de Flow").size(13).color(TEXT_PRIMARY),
-                text("Continúa en FlowExtension sin interrumpir si sigues en una herramienta permitida.")
-                    .size(11)
-                    .color(TEXT_MUTED),
+        container(
+            row![
+                column![
+                    text("Extensión silenciosa de Flow")
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(TEXT_PRIMARY),
+                    text("Continúa en FlowExtension sin interrumpir si sigues en una herramienta permitida.")
+                        .size(11)
+                        .font(FONT_UI)
+                        .color(TEXT_MUTED),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                button(
+                    text(if app.config.auto_flow_extension { "Activado" } else { "Desactivado" })
+                        .size(11)
+                        .font(FONT_UI_MEDIUM),
+                )
+                .padding([6, 12])
+                .style(tonal_button_style(app.config.auto_flow_extension))
+                .on_press(Message::ConfigToggleAutoFlow),
             ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(
-                text(if app.config.auto_flow_extension { "ACTIVADO" } else { "DESACTIVADO" })
-                    .size(11)
-                    .font(JETBRAINS_MONO),
-            )
-            .padding([6, 12])
-            .style(ghost_button_style(app.config.auto_flow_extension))
-            .on_press(Message::ConfigToggleAutoFlow),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([10, 12])
+        .style(tonal_panel_style(8.0)),
         stepper_row(
             "Límite Circuit Breaker (Flow máx.)",
             app.config.max_flow_extension_mins,
@@ -283,95 +332,114 @@ fn timing_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             Message::ConfigMaxFlowStep(15),
         ),
     ]
-    .spacing(14)
+    .spacing(12)
     .into()
 }
 
 fn behavior_audio_section<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
-    let anchor_row = row![
-        anchor_chip("Auto (SO)", BubbleAnchor::Auto, app.config.bubble_anchor),
-        anchor_chip(
-            "Abajo-Der.",
-            BubbleAnchor::BottomRight,
-            app.config.bubble_anchor
-        ),
-        anchor_chip(
-            "Arriba-Der.",
-            BubbleAnchor::TopRight,
-            app.config.bubble_anchor
-        ),
-    ]
-    .spacing(6);
+    let anchor_capsule = container(
+        row![
+            anchor_chip("Auto (SO)", BubbleAnchor::Auto, app.config.bubble_anchor),
+            anchor_chip(
+                "Abajo-Der.",
+                BubbleAnchor::BottomRight,
+                app.config.bubble_anchor
+            ),
+            anchor_chip(
+                "Arriba-Der.",
+                BubbleAnchor::TopRight,
+                app.config.bubble_anchor
+            ),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(8.0));
 
     column![
-        text("COMPORTAMIENTO Y AUDIO")
-            .size(11)
-            .font(JETBRAINS_MONO)
-            .color(TEXT_MUTED),
+        text("Comportamiento y audio")
+            .size(15)
+            .font(FONT_UI_SEMIBOLD)
+            .color(TEXT_PRIMARY),
         column![
             text("Posición de anclaje del Focus Bubble")
                 .size(13)
+                .font(FONT_UI_MEDIUM)
                 .color(TEXT_PRIMARY),
-            anchor_row,
+            anchor_capsule,
         ]
-        .spacing(6),
-        row![
-            column![
-                text("Mostrar segundos por defecto (MM:SS)")
-                    .size(13)
-                    .color(TEXT_PRIMARY),
-                text("Desactívalo para mostrar solo minutos (MM) y reducir ansiedad visual.")
-                    .size(11)
-                    .color(TEXT_MUTED),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(
-                text(if app.config.show_seconds {
-                    "MM:SS"
-                } else {
-                    "Solo MM"
-                })
-                .size(11)
-                .font(JETBRAINS_MONO),
-            )
-            .padding([6, 12])
-            .style(ghost_button_style(app.config.show_seconds))
-            .on_press(Message::ToggleShowSeconds),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-        column![
+        .spacing(8),
+        container(
             row![
-                text("Volumen de Ruido Marrón").size(13).color(TEXT_PRIMARY),
-                Space::with_width(Length::Fill),
-                text(format!("{:.0}%", app.config.brown_noise_volume * 100.0))
-                    .size(12)
-                    .font(JETBRAINS_MONO)
-                    .color(ACCENT_FOCUS),
-            ],
-            slider(
-                0.0..=1.0,
-                app.config.brown_noise_volume,
-                Message::ConfigBrownNoiseVolumeChanged,
-            )
-            .step(0.05_f32),
-        ]
-        .spacing(6),
+                column![
+                    text("Mostrar segundos por defecto (MM:SS)")
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(TEXT_PRIMARY),
+                    text("Desactívalo para mostrar solo minutos y reducir ansiedad visual.")
+                        .size(11)
+                        .font(FONT_UI)
+                        .color(TEXT_MUTED),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                button(
+                    text(if app.config.show_seconds {
+                        "MM:SS"
+                    } else {
+                        "Solo MM"
+                    })
+                    .size(11)
+                    .font(FONT_UI_MEDIUM),
+                )
+                .padding([6, 12])
+                .style(tonal_button_style(app.config.show_seconds))
+                .on_press(Message::ToggleShowSeconds),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([10, 12])
+        .style(tonal_panel_style(8.0)),
+        container(
+            column![
+                row![
+                    text("Volumen de Ruido Marrón")
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(TEXT_PRIMARY),
+                    Space::with_width(Length::Fill),
+                    text(format!("{:.0}%", app.config.brown_noise_volume * 100.0))
+                        .size(12)
+                        .font(FONT_MONO)
+                        .color(ACCENT_FOCUS),
+                ],
+                slider(
+                    0.0..=1.0,
+                    app.config.brown_noise_volume,
+                    Message::ConfigBrownNoiseVolumeChanged,
+                )
+                .step(0.05_f32),
+            ]
+            .spacing(8),
+        )
+        .padding([10, 12])
+        .style(tonal_panel_style(8.0)),
         column![
             text("Atajo global de Brain Dump")
                 .size(13)
+                .font(FONT_UI_MEDIUM)
                 .color(TEXT_PRIMARY),
             row![
                 text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
                     .on_input(Message::ConfigHotkeyChanged)
-                    .font(JETBRAINS_MONO)
+                    .font(FONT_UI)
                     .padding([8, 10])
                     .size(12)
-                    .style(glass_input_style),
-                button(text("Guardar").size(11).font(JETBRAINS_MONO))
-                    .padding([8, 12])
-                    .style(ghost_button_style(false))
+                    .style(tonal_input_style),
+                button(text("Guardar").size(12).font(FONT_UI_MEDIUM))
+                    .padding([8, 14])
+                    .style(tonal_button_style(false))
                     .on_press(Message::SaveHotkeyConfig),
             ]
             .spacing(8),
@@ -387,9 +455,9 @@ fn anchor_chip<'a>(
     anchor: BubbleAnchor,
     active: BubbleAnchor,
 ) -> Element<'a, Message> {
-    button(text(label).size(11))
+    button(text(label).size(11).font(FONT_UI_MEDIUM))
         .padding([6, 10])
-        .style(ghost_button_style(anchor == active))
+        .style(segmented_pill_style(anchor == active))
         .on_press(Message::ConfigBubbleAnchorChanged(anchor))
         .into()
 }
@@ -400,23 +468,30 @@ fn stepper_row<'a>(
     on_dec: Message,
     on_inc: Message,
 ) -> Element<'a, Message> {
-    row![
-        text(label).size(13).color(TEXT_PRIMARY),
-        Space::with_width(Length::Fill),
-        button(text("-").size(13).font(JETBRAINS_MONO))
-            .padding([5, 11])
-            .style(ghost_button_style(false))
-            .on_press(on_dec),
-        text(format!("{value}m"))
-            .size(13)
-            .font(JETBRAINS_MONO)
-            .color(ACCENT_FOCUS),
-        button(text("+").size(13).font(JETBRAINS_MONO))
-            .padding([5, 11])
-            .style(ghost_button_style(false))
-            .on_press(on_inc),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
+    container(
+        row![
+            text(label)
+                .size(13)
+                .font(FONT_UI_MEDIUM)
+                .color(TEXT_PRIMARY),
+            Space::with_width(Length::Fill),
+            button(text("-").size(13).font(FONT_MONO))
+                .padding([4, 10])
+                .style(tonal_button_style(false))
+                .on_press(on_dec),
+            text(format!("{value}m"))
+                .size(13)
+                .font(FONT_MONO)
+                .color(ACCENT_FOCUS),
+            button(text("+").size(13).font(FONT_MONO))
+                .padding([4, 10])
+                .style(tonal_button_style(false))
+                .on_press(on_inc),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([8, 12])
+    .style(tonal_panel_style(8.0))
     .into()
 }
