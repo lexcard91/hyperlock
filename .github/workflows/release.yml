@@ -53,22 +53,42 @@ jobs:
           RUSTFLAGS: "-D warnings"
         run: cargo build --release --workspace
 
-      - name: Package Windows ZIP archive
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found"
+          }
+
+      - name: Package Windows Setup installer and portable ZIP
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" "packaging\windows\hyperlock.iss"
+
           $stage = "dist\stage\hyperlock-$tag-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target\release\hyperlock.exe" "$stage\hyperlock.exe"
           Copy-Item "target\release\hyperlock-helper.exe" "$stage\hyperlock-helper.exe"
+          Copy-Item "apps\hyperlock\assets\hyperlock.ico" "$stage\hyperlock.ico"
+          Copy-Item "LICENSE" "$stage\LICENSE"
           Copy-Item "README.md" "$stage\README.md"
           Compress-Archive -Path "$stage\*" -DestinationPath "dist\hyperlock-$tag-windows-x86_64.zip" -Force
 
-      - name: Upload Windows artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: dist/hyperlock-*-windows-x86_64.zip
+          path: |
+            dist/Hyperlock-*-windows-x64-setup.exe
+            dist/hyperlock-*-windows-x86_64.zip
 
   linux:
     name: Build Linux (x86_64)
@@ -348,7 +368,7 @@ jobs:
           body: |
             ### Instalación por sistema operativo
 
-            - **Windows (`x86_64`):** Descarga `hyperlock-${{ github.ref_name }}-windows-x86_64.zip`, extrae la carpeta y ejecuta `hyperlock.exe`. Para bloquear sitios sin prompts UAC repetitivos, activa el servicio desde **Configuración → Bloqueos**.
+            - **Windows (`x86_64`):** Descarga **`Hyperlock-*-windows-x64-setup.exe`** (instalador recomendado y usado por la actualización automática integrada) o el paquete portable `hyperlock-${{ github.ref_name }}-windows-x86_64.zip`. Para bloquear sitios sin prompts UAC repetitivos, activa el servicio desde **Configuración → Bloqueos**.
             - **Linux (`x86_64`):**
               - Debian / Ubuntu: `sudo apt install ./hyperlock_*_amd64.deb`
               - Otras distribuciones: extrae `hyperlock-${{ github.ref_name }}-linux-x86_64.tar.gz` y ejecuta `./install.sh` (instala en `~/.local/bin` y `~/.local/share/applications`).

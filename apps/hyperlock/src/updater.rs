@@ -512,6 +512,10 @@ mod tests {
             "prerelease": false,
             "assets": [
                 {
+                    "name": "Hyperlock-0.2.0-windows-x64-setup.exe",
+                    "browser_download_url": "https://example.com/Hyperlock-0.2.0-windows-x64-setup.exe"
+                },
+                {
                     "name": "hyperlock-v0.2.0-windows-x86_64.zip",
                     "browser_download_url": "https://example.com/hyperlock-v0.2.0-windows-x86_64.zip"
                 },
@@ -541,9 +545,29 @@ mod tests {
         match parse_release_payload_for(json, "0.1.3", "windows", "x86_64") {
             UpdateStatus::Available(info) => assert_eq!(
                 info.asset_name.as_deref(),
+                Some("Hyperlock-0.2.0-windows-x64-setup.exe")
+            ),
+            other => panic!("expected Available for windows setup, got {other:?}"),
+        }
+
+        let win_zip_only = r#"{
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/lexcard91/hyperlock/releases/tag/v0.2.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "hyperlock-v0.2.0-windows-x86_64.zip",
+                    "browser_download_url": "https://example.com/hyperlock-v0.2.0-windows-x86_64.zip"
+                }
+            ]
+        }"#;
+        match parse_release_payload_for(win_zip_only, "0.1.3", "windows", "x86_64") {
+            UpdateStatus::Available(info) => assert_eq!(
+                info.asset_name.as_deref(),
                 Some("hyperlock-v0.2.0-windows-x86_64.zip")
             ),
-            other => panic!("expected Available for windows, got {other:?}"),
+            other => panic!("expected Available for windows zip fallback, got {other:?}"),
         }
 
         match parse_release_payload_for(json, "0.1.3", "linux", "x86_64") {

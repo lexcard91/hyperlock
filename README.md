@@ -81,8 +81,8 @@ La mayoría de los temporizadores rompen tu concentración cuando entras en **Fl
 Descarga el paquete para tu sistema operativo desde [**GitHub Releases**](https://github.com/lexcard91/hyperlock/releases/latest):
 
 ### Windows (`x86_64`)
-1. Descarga `hyperlock-v<version>-windows-x86_64.zip` y extrae su contenido en una carpeta.
-2. Ejecuta `hyperlock.exe` (aparecerá en la bandeja del sistema junto al reloj).
+1. Descarga el instalador **`Hyperlock-<version>-windows-x64-setup.exe`** (recomendado; compatible con descarga e instalación automática desde la app) o el paquete portable `hyperlock-v<version>-windows-x86_64.zip`.
+2. Ejecuta **Hyperlock** (aparecerá en la bandeja del sistema junto al reloj).
 3. *(Opcional recomendado)* Ve a **Configuración → Bloqueos** y activa el **Servicio de bloqueo web (sin UAC)** para evitar avisos de administrador en cada sesión.
 
 ### Linux (`x86_64`)
