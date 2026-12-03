@@ -935,34 +935,63 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     .padding([12, 12])
     .style(shadcn_card_style(palette, 10.0));
 
-    let anchor_card = container(
-        column![
-            row![
-                text("Anclaje en pantalla")
+    let always_on_top_row = container(
+        row![
+            column![
+                text("Mantener siempre visible al iniciar")
                     .size(13)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
-                Space::with_width(Length::Fill),
-                button(text("Auto").size(11).font(FONT_UI_SEMIBOLD))
-                    .padding([4, 9])
-                    .style(segmented_pill_style(
-                        palette,
-                        app.config.bubble_anchor == BubbleAnchor::Auto,
-                    ))
-                    .on_press(Message::ConfigBubbleAnchorChanged(BubbleAnchor::Auto)),
+                text("Activa Always on Top en el Focus Bubble desde que arranca la app")
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
             ]
-            .align_y(Alignment::Center),
-            canvas(MonitorAnchorCanvas {
-                anchor: app.config.bubble_anchor,
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(
+                app.config.always_on_top_by_default,
+                Message::ConfigToggleAlwaysOnTopByDefault,
                 palette,
-            })
-            .width(Length::Fill)
-            .height(Length::Fixed(88.0)),
+            ),
         ]
-        .spacing(8),
+        .spacing(10)
+        .align_y(Alignment::Center),
     )
+    .padding([10, 12]);
+
+    let anchor_card = container(column![
+        container(
+            column![
+                row![
+                    text("Anclaje en pantalla")
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    Space::with_width(Length::Fill),
+                    button(text("Auto").size(11).font(FONT_UI_SEMIBOLD))
+                        .padding([4, 9])
+                        .style(segmented_pill_style(
+                            palette,
+                            app.config.bubble_anchor == BubbleAnchor::Auto,
+                        ))
+                        .on_press(Message::ConfigBubbleAnchorChanged(BubbleAnchor::Auto)),
+                ]
+                .align_y(Alignment::Center),
+                canvas(MonitorAnchorCanvas {
+                    anchor: app.config.bubble_anchor,
+                    palette,
+                })
+                .width(Length::Fill)
+                .height(Length::Fixed(88.0)),
+            ]
+            .spacing(8),
+        )
+        .padding([12, 12]),
+        hairline(palette),
+        always_on_top_row,
+    ])
     .width(Length::Fill)
-    .padding([12, 12])
     .style(shadcn_card_style(palette, 10.0));
 
     let capture_btn_label = if app.capturing_hotkey {

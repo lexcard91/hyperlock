@@ -123,6 +123,7 @@ pub struct AppConfig {
     pub default_lock_level: u8,
     pub brain_dump_hotkey: String,
     pub bubble_anchor: BubbleAnchor,
+    pub always_on_top_by_default: bool,
     pub theme: ThemePreference,
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
@@ -144,6 +145,7 @@ impl Default for AppConfig {
             default_lock_level: 1,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
             bubble_anchor: BubbleAnchor::Auto,
+            always_on_top_by_default: false,
             theme: ThemePreference::System,
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
@@ -250,6 +252,7 @@ mod tests {
         assert!(!cfg.show_seconds);
         assert_eq!(cfg.default_lock_level, 1);
         assert_eq!(cfg.brain_dump_hotkey, "Control+Shift+Space");
+        assert!(!cfg.always_on_top_by_default);
         assert_eq!(cfg.state_palette, StatePalette::Standard);
         assert_eq!(cfg.custom_state_colors, CustomStateColors::default());
     }
@@ -277,6 +280,7 @@ mod tests {
             default_lock_level: 3,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
             bubble_anchor: BubbleAnchor::TopRight,
+            always_on_top_by_default: true,
             theme: ThemePreference::Dark,
             state_palette: StatePalette::Custom,
             custom_state_colors: CustomStateColors {
@@ -319,6 +323,7 @@ auto_flow_extension = false
         assert!(loaded.completion_notification_enabled);
         assert!(!loaded.strict_break_mode);
         assert_eq!(loaded.strict_break_grace_secs, 15);
+        assert!(!loaded.always_on_top_by_default);
         assert_eq!(loaded.state_palette, StatePalette::Standard);
         assert_eq!(loaded.brain_dump_hotkey, "Control+Shift+Space");
 

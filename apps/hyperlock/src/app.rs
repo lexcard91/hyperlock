@@ -152,6 +152,7 @@ pub enum Message {
     ConfigStatePaletteChanged(StatePalette),
     ConfigCustomColorChanged(StateColorSlot, String),
     ConfigBubbleAnchorChanged(BubbleAnchor),
+    ConfigToggleAlwaysOnTopByDefault,
     ToggleHotkeyCapture,
     ToggleManualHotkeyEdit,
     ConfigHotkeyChanged(String),
@@ -309,6 +310,8 @@ impl HyperlockApp {
             .as_ref()
             .map(|_| Instant::now() + Duration::from_secs(4));
 
+        let initial_pinned = config.always_on_top_by_default;
+
         let mut app = Self {
             config,
             db,
@@ -325,7 +328,7 @@ impl HyperlockApp {
             bubble_hovered: false,
             bubble_shown_at: None,
             bubble_hidden_by_blur_at: None,
-            is_pinned: false,
+            is_pinned: initial_pinned,
             configurator_window: None,
             config_tab: ConfigTab::Focus,
             friction_window: None,
@@ -652,6 +655,22 @@ impl HyperlockApp {
                     if let Some(pos) = self.compute_anchored_point() {
                         return window::move_to(id, pos);
                     }
+                }
+                Task::none()
+            }
+            Message::ConfigToggleAlwaysOnTopByDefault => {
+                let next = !self.config.always_on_top_by_default;
+                self.config.always_on_top_by_default = next;
+                self.is_pinned = next;
+                let _ = self.config.save();
+                self.set_status_banner("Guardado");
+                if let Some(id) = self.bubble_window {
+                    let level = if self.is_pinned {
+                        window::Level::AlwaysOnTop
+                    } else {
+                        window::Level::Normal
+                    };
+                    return window::change_level(id, level);
                 }
                 Task::none()
             }
@@ -1227,6 +1246,7 @@ impl HyperlockApp {
 
     fn reset_defaults(&mut self) -> Task<Message> {
         self.config = AppConfig::default();
+        self.is_pinned = self.config.always_on_top_by_default;
         self.capturing_hotkey = false;
         self.manual_hotkey_edit = false;
         self.selected_focus_mins = self.config.focus_duration_mins;
@@ -1242,10 +1262,19 @@ impl HyperlockApp {
         self.set_status_banner("Restablecido");
 
         self.refresh_palette();
-        Task::batch([
+        let mut tasks = vec![
             self.sync_bubble_geometry(),
             self.reapply_open_windows_vibrancy(),
-        ])
+        ];
+        if let Some(id) = self.bubble_window {
+            let level = if self.is_pinned {
+                window::Level::AlwaysOnTop
+            } else {
+                window::Level::Normal
+            };
+            tasks.push(window::change_level(id, level));
+        }
+        Task::batch(tasks)
     }
 
     fn refresh_palette(&mut self) {
