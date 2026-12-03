@@ -1,156 +1,156 @@
 # SPEC.md — Hyperlock (100% Native Rust Architecture)
 
-## 0. Contrato de Ejecución Autónoma (Reglas para el Agente)
-Este documento es la especificación técnica y visual completa de **Hyperlock**. Al construir este proyecto, debes cumplir estrictamente estas reglas:
+## 0. Autonomous Execution Contract
+This document defines the complete technical and visual specification of **Hyperlock**. Every change in this repository must adhere strictly to these rules:
 
-1. **Cero Tecnologías Web:** Prohibido usar Tauri, Electron, WebViews, HTML, CSS, JavaScript o Node.js. Toda la aplicación (lógica, interfaz gráfica en GPU y herramientas de sistema) debe estar escrita en **Rust puro**.
-2. **Bucle de Verificación Obligatorio:** Tras implementar o modificar cualquier módulo, ejecuta en la terminal:
+1. **Zero Web Technologies:** No Tauri, Electron, WebViews, HTML, CSS, JavaScript, or Node.js. All application logic, GPU-rendered UI, and OS integrations must be written in **pure Rust**.
+2. **Mandatory Verification Loop:** After implementing or modifying any module, run in the terminal:
    - `cargo fmt --all --check`
    - `RUSTFLAGS="-D warnings" cargo check --workspace --tests`
    - `cargo test --workspace`
    - `RUSTFLAGS="-D warnings" cargo build --release --workspace`
-   No avances al siguiente hito mientras existan errores de compilación, tests fallidos o advertencias sin resolver.
-3. **Aislamiento Multiplataforma:** Toda llamada nativa de sistema operativo (Windows, macOS, Linux) debe residir exclusivamente en `crates/hyperlock-platform` detrás del *trait* `PlatformProvider` usando `#[cfg(target_os = "...")]`.
-4. **Resiliencia y Seguridad (Zero-Panic):** Prohibido usar `.unwrap()` en rutas de ejecución de producción. Cualquier modificación al archivo `hosts` o al silencio de notificaciones del sistema operativo debe revertirse automáticamente mediante el *trait* `Drop` y captura de señales (`ctrlc`).
+   Do not move forward while compilation errors, failing tests, or compiler warnings exist.
+3. **Cross-Platform Isolation:** All OS-specific calls (Windows, macOS, Linux) must reside exclusively inside `crates/hyperlock-platform` behind the `PlatformProvider` trait using `#[cfg(target_os = "...")]`.
+4. **Resilience & Safety (Zero-Panic):** Zero `.unwrap()` calls in production execution paths. Any mutation to the `hosts` file or OS notification mute state must revert cleanly via the `Drop` trait and signal handlers (`ctrlc`).
 
 ---
 
-## 1. Visión del Producto y Modelo de Interacción
+## 1. Product Vision & Interaction Model
 
-**Hyperlock** es una herramienta de escritorio multiplataforma (Windows, macOS, Linux) escrita en Rust nativo para cerebros con **TDAH**. Sigue un modelo de interacción minimalista de instrumento de escritorio:
+**Hyperlock** is a cross-platform desktop tool (Windows, macOS, Linux) written in native Rust for **ADHD** minds. It follows a minimalist desktop-instrument interaction model:
 
-- **Residencia Exclusiva en System Tray / Notification Area:** Hyperlock es una app residente exclusiva del System Tray / Notification Area (iconos ocultos junto al reloj) y **nunca** debe aparecer en el Dock ni en la barra de tareas (`skip_taskbar: true` en Windows/Linux y `ActivationPolicy::Accessory` en macOS).
-- **Focus Bubble Unificado (Píldora Única `320 × 52 px`, sin saltos de tamaño):** Al hacer clic izquierdo en el icono de la bandeja se muestra u oculta el **Focus Bubble** fijo (`320 × 52 px`, `border_radius: 26.0`, `AlwaysOnTop` al fijar, sin bordes) anclado cerca del área de notificaciones. Mantiene siempre el mismo tamaño en `Idle` y en estados activos para evitar saltos en pantalla, con inicio/detención instantáneos (<16ms optimista) y `Stop` sujeto a la fricción del nivel activo.
-- **Pantalla Grande de Configuración con Menú Lateral (`640 × 500 px`, Solo Ajustes):** La ventana grande cumple exclusivamente el rol de configurador (`Enfoque`, `Bloqueos`, `Apariencia`, `Acerca de y Actualizaciones`), sin controles operativos del temporizador activo.
-- **Mecánicas TDAH:**
-  - *Zero-Guilt Design:* Sin cuentas en la nube ni "rachas perdidas"; se registra energía invertida.
-  - *Anti-Time-Blindness:* Barra periférica continua en GPU (`HorizonBar` de `3px`) que muta suavemente según fase (`Focus`, `FlowExtension`, `Paused`/`CircuitBreaker`, `Break`), permitiendo alternar `MM:SS` vs `MM` con clic directo.
-  - *3 Niveles de Cerrojo:* Fricción progresiva (`L1`, `L2`, `L3`) tanto al interceptar distracciones como al detener una sesión activa.
+- **Exclusive System Tray / Notification Area Residence:** Hyperlock lives exclusively in the System Tray / Notification Area next to the clock and must **never** appear in the Dock or taskbar (`skip_taskbar: true` on Windows/Linux and `ActivationPolicy::Accessory` on macOS).
+- **Unified Focus Bubble (`320 × 52 px`, zero layout jumps):** Left-clicking the tray icon shows or hides the fixed **Focus Bubble** (`320 × 52 px`, `border_radius: 26.0`, `AlwaysOnTop` when pinned, borderless) anchored near the notification area. It maintains the exact same dimensions across `Idle` and active states to avoid screen jumps, with optimistic `<16 ms` start/stop transitions and `Stop` protected by the active lock level's friction curtain.
+- **Standalone Settings Window (`640 × 500 px`, Settings Only):** The larger window serves strictly as the configurator (`Focus`, `Blocking`, `Appearance`, `About`), without active timer playback controls.
+- **ADHD Mechanics:**
+  - *Zero-Guilt Design:* No cloud accounts and no "broken streaks"; energy invested is recorded locally.
+  - *Anti-Time-Blindness:* Continuous GPU-rendered peripheral bar (`HorizonBar`, `3px`) that shifts colors smoothly by phase (`Focus`, `FlowExtension`, `Paused`/`CircuitBreaker`, `Break`), with click-to-toggle `MM:SS` vs `MM`.
+  - *3 Lock Levels:* Progressive friction (`L1`, `L2`, `L3`) triggered both when opening blocked distractions and when attempting to stop an active session.
 
 ---
 
-## 2. Arquitectura del Cargo Workspace
+## 2. Cargo Workspace Architecture
 
 ```text
 hyperlock/
 ├── SPEC.md
 ├── rust-toolchain.toml                 # channel = "stable"
-├── Cargo.toml                          # Workspace root y dependencias compartidas
+├── Cargo.toml                          # Workspace root and shared dependencies
 ├── apps/
-│   ├── hyperlock/                      # Binario GUI principal (iced::daemon + wgpu)
+│   ├── hyperlock/                      # Main GUI binary (iced::daemon + wgpu)
 │   │   ├── Cargo.toml
-│   │   ├── build.rs                    # Pipeline automático SVG/PNG → .ico/.icns/PNG/RGBA en OUT_DIR + winresource
+│   │   ├── build.rs                    # Automatic SVG/PNG → .ico/.icns/PNG/RGBA pipeline in OUT_DIR + winresource
 │   │   ├── assets/
-│   │   │   ├── icon.svg                # Logo oficial fuente (y tray.svg opcional para bandeja)
-│   │   │   ├── hyperlock.ico           # Recurso ICO sincronizado para instalador Windows
+│   │   │   ├── icon.svg                # Official source logo (and optional tray.svg for tray icon)
+│   │   │   ├── hyperlock.ico           # Synced ICO resource for Windows binary & installer
 │   │   │   └── fonts/
 │   │   │       └── JetBrainsMono-Regular.ttf
 │   │   └── src/
-│   │       ├── main.rs                 # Arranque del daemon, panic hook, tray_icon_64.rgba (HiDPI + hyperlock.tray.v2), hotkeys y residente OS
-│   │       ├── app.rs                  # Estado global UI, Update optimista/async y ciclo multi-ventana
-│   │       ├── diagnostics.rs          # Log rotativo local (hyperlock.log), panic hook e Issue pre-rellenado
-│   │       ├── i18n.rs                 # Localización ES/EN completa en memoria y detección de idioma del SO
-│   │       ├── rules_io.rs             # Packs rápidos e importación/exportación .txt/.csv
-│   │       ├── updater.rs              # Comprobación y descarga de GitHub Releases (ureq + semver)
-│   │       ├── subscriptions.rs        # Streams async: timer 1s, watcher 500ms, tray, hotkeys
-│   │       ├── theme.rs                # Tokens shadcn/ui Zinc, perfiles StatePalette, Rainbow y contraste dinámico
+│   │       ├── main.rs                 # Daemon startup, panic hook, tray_icon_64.rgba (HiDPI + hyperlock.tray.v2), hotkeys & OS residence
+│   │       ├── app.rs                  # Global UI state, optimistic/async updates & multi-window lifecycle
+│   │       ├── diagnostics.rs          # Local rotating log (hyperlock.log), panic hook & pre-filled GitHub Issue
+│   │       ├── i18n.rs                 # In-memory ES/EN localization and OS language detection
+│   │       ├── rules_io.rs             # Quick Packs and .txt/.csv import/export
+│   │       ├── updater.rs              # GitHub Releases check and download (ureq + semver)
+│   │       ├── subscriptions.rs        # Async streams: 1s timer, 500ms window watcher, tray events, hotkeys
+│   │       ├── theme.rs                # shadcn/ui Zinc tokens, StatePalette profiles, Rainbow & dynamic contrast
 │   │       ├── ui/
 │   │       │   ├── mod.rs
-│   │       │   └── icons.rs            # Íconos vectoriales Lucide SVG teñidos dinámicamente
+│   │       │   └── icons.rs            # Dynamically tinted Lucide SVG vector icons
 │   │       └── views/
 │   │           ├── mod.rs
-│   │           ├── bubble.rs           # Focus Bubble unificado (320x52 Idle, AwaitingDecision, Activo y aviso estricto)
-│   │           ├── horizon_bar.rs      # Barra semántica Canvas GPU (3.0px sólido o gradiente Rainbow)
-│   │           ├── configurator.rs     # Configurador lateral (640x500, sidebar 164px)
-│   │           ├── friction.rs         # Cortina de Fricción (640x420, Niveles 1, 2 y 3)
-│   │           └── braindump.rs        # Píldora flotante de captura rápida (480x64)
-│   └── hyperlock-helper/               # Servicio Windows + CLI privilegiado para hosts
+│   │           ├── bubble.rs           # Unified Focus Bubble (320x52 Idle, AwaitingDecision, Active & strict-break badge)
+│   │           ├── horizon_bar.rs      # GPU Canvas semantic bar (3.0px solid or Rainbow gradient)
+│   │           ├── configurator.rs     # Side-nav Settings window (640x500, 164px sidebar)
+│   │           ├── friction.rs         # Friction Curtain (640x420, Levels 1, 2 & 3)
+│   │           └── braindump.rs        # Floating quick-capture pill (480x64)
+│   └── hyperlock-helper/               # Windows Service + privileged CLI for hosts management
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs                 # CLI (apply/restore/status/--service/--install-service/--uninstall-service)
-│           ├── pipe.rs                 # Protocolo JSON Named Pipe y validación estricta de dominios
-│           └── service.rs              # SCM Windows (HyperlockHelper) + Named Pipe SDDL en %ProgramData%\Hyperlock
+│           ├── pipe.rs                 # JSON Named Pipe protocol & strict domain validation
+│           └── service.rs              # Windows SCM (HyperlockHelper) + Named Pipe SDDL under %ProgramData%\Hyperlock
 ├── crates/
-│   ├── hyperlock-config/               # Persistencia SQLite y config.toml compatible (`LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
-│   ├── hyperlock-core/                 # Máquina de estados (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), descanso estricto, bloqueo y braindump
-│   └── hyperlock-platform/             # Adaptadores nativos por SO
+│   ├── hyperlock-config/               # SQLite & config.toml persistence (`LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
+│   ├── hyperlock-core/                 # State machine (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), strict break, blocker & braindump
+│   └── hyperlock-platform/             # OS native adapters
 │       ├── Cargo.toml
 │       └── src/
-│           ├── lib.rs                  # Trait PlatformProvider, ServiceStatus, ChimeKind, OpenAppInfo, WorkArea
-│           ├── chime.rs                # Síntesis PCM/WAV en memoria (44.1 kHz 16-bit mono, OnceLock)
-│           ├── dnd.rs                  # Persistencia dnd-state.json y recuperación tras cierre forzado
-│           ├── guard.rs                # ActiveLockGuard con omisión de listas vacías, Drop, Mutex y ctrlc
-│           ├── pipe_client.rs          # Cliente Named Pipe \\.\pipe\hyperlock-helper y ShellExecuteExW
-│           ├── windows.rs              # Core Audio, PlaySoundW, WinRT Toast silente, GetLastInputInfo, EnumWindows radar, servicio Windows y Win32/DWM
+│           ├── lib.rs                  # PlatformProvider trait, ServiceStatus, ChimeKind, OpenAppInfo, WorkArea
+│           ├── chime.rs                # In-memory PCM/WAV synthesis (44.1 kHz 16-bit mono, OnceLock)
+│           ├── dnd.rs                  # dnd-state.json persistence & crash recovery
+│           ├── guard.rs                # ActiveLockGuard skipping empty domain sets, Drop, Mutex & ctrlc
+│           ├── pipe_client.rs          # Named Pipe client \\.\pipe\hyperlock-helper & ShellExecuteExW
+│           ├── windows.rs              # Core Audio, PlaySoundW, silent WinRT Toast, GetLastInputInfo, EnumWindows radar, Windows service & Win32/DWM
 │           ├── macos.rs                # ActivationPolicy::Accessory + alert volume 0 + afplay/osascript + CGEventSource idle + System Events radar
 │           └── linux.rs                # X11/Wayland radar + XScreenSaver idle + zbus Inhibit/Notify + pw-play/paplay/aplay
 ```
 
 ---
 
-## 3. Sistema Visual y Especificación de Ventanas (`Iced` + `wgpu`)
+## 3. Visual System & Window Specification (`Iced` + `wgpu`)
 
-### Estética: *shadcn/ui Zinc + Native Translucent Glass ("Show, Don't Tell")*
-- **Ventanas sin marco y sin presencia en barra de tareas/Dock:** Todas las ventanas usan `decorations: false`, `transparent: true` (`iced::daemon::Appearance { background_color: Color::TRANSPARENT }`), `skip_taskbar: true` (Windows/Linux) y `ActivationPolicy::Accessory` (macOS). Sus íconos de ventana y bandeja se generan automáticamente desde `apps/hyperlock/assets/icon.svg` (y opcional `assets/tray.svg`) en `apps/hyperlock/build.rs` usando `resvg`/`usvg`/`tiny-skia`/`png`/`ico`/`icns` + `winresource` en Windows.
-- **Materiales de cristal nativos (`window-vibrancy` + DWM):**
-  - **Windows 11:** `DwmSetWindowAttribute` (`DWMWA_WINDOW_CORNER_PREFERENCE = 33`, `DWMWCP_ROUND = 2`) en las 4 ventanas y `apply_acrylic` calibrado por tema (`Some((250, 250, 250, 175))` en Light y `Some((9, 9, 11, 185))` en Dark, con fallback a `apply_mica`).
+### Aesthetic: *shadcn/ui Zinc + Native Translucent Glass ("Show, Don't Tell")*
+- **Borderless Windows Excluded from Taskbar/Dock:** All windows use `decorations: false`, `transparent: true` (`iced::daemon::Appearance { background_color: Color::TRANSPARENT }`), `skip_taskbar: true` (Windows/Linux), and `ActivationPolicy::Accessory` (macOS). Window and tray icons are generated automatically from `apps/hyperlock/assets/icon.svg` (and optional `assets/tray.svg`) in `apps/hyperlock/build.rs` using `resvg`/`usvg`/`tiny-skia`/`png`/`ico`/`icns` + `winresource` on Windows.
+- **Native Glass Materials (`window-vibrancy` + DWM):**
+  - **Windows 11:** `DwmSetWindowAttribute` (`DWMWA_WINDOW_CORNER_PREFERENCE = 33`, `DWMWCP_ROUND = 2`) across all 4 windows and theme-calibrated `apply_acrylic` (`Some((250, 250, 250, 175))` in Light and `Some((9, 9, 11, 185))` in Dark, with `apply_mica` fallback).
   - **macOS:** `window_vibrancy::apply_vibrancy(&window, NSVisualEffectMaterial::HudWindow, None, Some(16.0))`.
-  - **Linux (X11/Wayland):** Superficie cristal Zinc translúcida con borde `1.0px` `Zinc-200`/`Zinc-800`.
-- **Tipografía e Íconos (`apps/hyperlock/src/ui/icons.rs`):** `Font::DEFAULT` para toda la UI; `JetBrains Mono` reservada estrictamente para dígitos de tiempo (`25m`, `25:00`, `+04:12`) y el reto de Nivel 2. Íconos vectoriales estilo **Lucide** (`viewBox="0 0 24 24"`, `stroke-width="1.6"`) teñidos dinámicamente vía `svg::Style`. Sin ruido marrón ni `rodio`; los timbres de finalización se sintetizan en Rust puro en memoria.
+  - **Linux (X11/Wayland):** Translucent Zinc glass surface with a `1.0px` `Zinc-200`/`Zinc-800` border.
+- **Typography & Icons (`apps/hyperlock/src/ui/icons.rs`):** Default system UI font throughout; `JetBrains Mono` reserved strictly for timer digits (`25m`, `25:00`, `+04:12`) and the Level 2 challenge. Vector **Lucide** icons (`viewBox="0 0 24 24"`, `stroke-width="1.6"`) dynamically tinted via `svg::Style`. No brown noise or `rodio`; completion chimes are synthesized in pure Rust in memory.
 
-### Tokens Cromáticos y Perfiles de Estado (`apps/hyperlock/src/theme.rs`)
-- **Light / Warm Glass:** `Light` (`Zinc-50` `rgba(250, 250, 250, 0.78)`), `Paper` (crema cálida `rgba(249, 245, 235, 0.84)`, `#292524`).
-- **Dark Glass:** `Nord` (ártico mate `rgba(46, 52, 64, 0.84)`), `Midnight` (azul cobalto profundo `rgba(11, 17, 32, 0.82)`), `Dark` (`Zinc-950` `rgba(9, 9, 11, 0.76)`).
-- **Perfiles configurables (`StatePalette` en `hyperlock-config`, orden alineado `Focus → Corto → Largo → Hiperfoco`):**
-  - `Standard` *(default)*: Focus `#0D9488`, Descanso corto `#10B981`, Descanso largo `#34D399`, Flow/Hiperfoco `#7C3AED`, Paused/CircuitBreaker `#D97706`.
-  - `Heatmap`: Progresión ordenada rojo→verde hacia Hiperfoco: Focus `#EF4444` (Rojo), Descanso corto `#F97316` (Naranja), Descanso largo `#EAB308` (Amarillo), Hiperfoco/Flow `#22C55E` (Verde), Paused `#F59E0B`.
-  - `Monochrome`: Escala neutra monotónica de 4 pasos adaptada al tema (Light: `#18181B` → `#52525B` → `#71717A` → `#A1A1AA`; Dark: `#71717A` → `#A1A1AA` → `#D4D4D8` → `#FAFAFA`) con contraste automático en *toggles*, botones y texto.
-  - `Custom`: Lee `CustomStateColors { focus, flow, break_color, paused }` mediante `parse_hex_rgb`, cayendo al color `Standard` ante valores inválidos o incompletos. *(Variantes heredadas `TrafficLight` y `Rainbow` se preservan para compatibilidad con `config.toml` previos).*
+### Color Tokens & State Profiles (`apps/hyperlock/src/theme.rs`)
+- **Light / Warm Glass:** `Light` (`Zinc-50` `rgba(250, 250, 250, 0.78)`), `Paper` (warm cream `rgba(249, 245, 235, 0.84)`, `#292524`).
+- **Dark Glass:** `Nord` (arctic matte `rgba(46, 52, 64, 0.84)`), `Midnight` (deep cobalt `rgba(11, 17, 32, 0.82)`), `Dark` (`Zinc-950` `rgba(9, 9, 11, 0.76)`).
+- **Configurable Profiles (`StatePalette` in `hyperlock-config`, aligned order `Focus → Short Break → Long Break → Hyperfocus`):**
+  - `Standard` *(default)*: Focus `#0D9488`, Short Break `#10B981`, Long Break `#34D399`, Flow/Hyperfocus `#7C3AED`, Paused/CircuitBreaker `#D97706`.
+  - `Heatmap`: Ordered red→green progression into Hyperfocus: Focus `#EF4444` (Red), Short Break `#F97316` (Orange), Long Break `#EAB308` (Yellow), Hyperfocus/Flow `#22C55E` (Green), Paused `#F59E0B`.
+  - `Monochrome`: 4-step monotonic neutral scale adapted to theme polarity (Light: `#18181B` → `#52525B` → `#71717A` → `#A1A1AA`; Dark: `#71717A` → `#A1A1AA` → `#D4D4D8` → `#FAFAFA`) with automatic contrast on toggles, buttons, and text.
+  - `Custom`: Reads `CustomStateColors { focus, flow, break_color, paused }` via `parse_hex_rgb`, falling back to `Standard` colors on invalid/empty values. *(Legacy `TrafficLight` and `Rainbow` variants remain supported for backward-compatible `config.toml` parsing).*
 
-### Especificación de las 4 Ventanas (`iced::daemon`)
-1. **Focus Bubble (`views/bubble.rs` — Píldora Única `320 × 52 px`, `border_radius: 26.0`, `resizable: false`, `skip_taskbar: true`):**
-   - *Posicionamiento:* Soporta 8 posiciones + `Auto` (`TopLeft`, `TopCenter`, `TopRight`, `MiddleLeft`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`, `Auto`) calculadas vía `primary_work_area()`, con tamaño constante `320 × 52` entre `Idle`, `AwaitingDecision` y estados activos. Se oculta al perder foco si `is_pinned == false` o queda `AlwaysOnTop` si está fijado.
-   - *Vista en `Idle` (`320 × 52 px`, padding `0 12px`):* Sin input de título ni dial circular.
-     - *Izquierda:* Selector segmentado compacto de 3 íconos Lucide (`ShieldAlert`, `Lock`, `ShieldCheck`) con tooltip breve al hover y cambio de densidad en el borde exterior del Bubble.
-     - *Centro:* Lectura tabular `JetBrains Mono` (`17px`: `25:00`, `25m` o `∞ Flow`); clic alterna `MM:SS` vs `MM` y rueda del mouse recorre presets rápidos (`5m`, `15m`, `25m`, `45m`, `Flow`).
-     - *Derecha:* Botón circular (`30 × 30 px`) con triángulo `Play` sólido vectorial GPU de contraste garantizado (`contrast_fg(focus_accent)`) + íconos ghost `Pin` (`26 × 26 px`) y `Settings` (`26 × 26 px`, teñido en color de foco en reposo si hay actualización pendiente).
-   - *Vista en `AwaitingDecision` (`320 × 52 px`, borde suavemente iluminado, controles siempre visibles sin requerir hover):*
-     - Mantiene el bloqueo activo mientras el usuario decide (`AskInPill`), mostrando punto semántico + botón compacto `Descanso Xm` (`FinishToBreak` → libera bloqueos e inicia descanso corto o largo), botón secundario ghost `+ Flow` (`ContinueFlow` → `FlowExtension`) y botón discreto `×` (`Stop` → `Idle`). Si transcurren `3 min` (`180 s`) sin respuesta y existe actividad reciente de mouse/teclado (`< 15 s`), continúa automáticamente a **Hiperfoco (`FlowExtension`)**.
-   - *Vista en Estado Activo (`320 × 52 px` — `Focus`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`, `LongBreak`, `Paused`):*
-     - *En reposo del cursor:* Punto semántico (`8px`) + ícono discreto (`Coffee` en descansos corto/largo con color diferenciado, cerrojo activo en enfoque/Flow) a la izquierda; tiempo tabular (`18px` `JetBrains Mono`) a la derecha; y `HorizonBar` (`3px`) pegada al borde inferior interno. Si `StrictBreakReset` ocurre en modo estricto, muestra durante `3 s` borde Ámbar y aviso breve `"Descanso reiniciado"` dentro de la misma píldora.
-     - *Hover reveal (`mouse_area`):* En `Focus`: `+5m`, `Pause`/`Play`, `Stop`, `Pin`, `Settings`. En `FlowExtension` y `CircuitBreaker`: acción principal con ícono `Coffee` + `"Descanso"` (`FinishToBreak` encadenado al descanso corto/largo) junto a `Stop`, `Pin`, `Settings`. En `ShortBreak` / `LongBreak`: `Saltar` (`SkipForward` → `Idle`, salida de emergencia garantizada aun tras reinicios), `Pause`/`Play`, `Pin`, `Settings`.
-2. **Configurator Window (`views/configurator.rs` — `640 × 500 px`, header `48px`, barra lateral `164px`, scrollbar `4px`, footer `44px`, `resizable: false`, `skip_taskbar: true`):**
-   - *Rol estricto:* Cero controles operativos del temporizador. En la base fija de la barra lateral aparece una tarjeta persistente de actualización en vivo siempre que exista nueva versión o descarga pendiente (`Actualizar` / `Instalar ahora`) además de la píldora `"Nuevo"` en **Acerca de**. Footer: `"Restablecer"` a la izquierda e indicador `"Guardado automático"` / estado a la derecha.
-   - *4 Paneles Laterales:*
-     - **Enfoque:** Línea de tiempo proporcional interactiva (`Canvas`: `Enfoque`, `Descanso corto` en pasos `1, 5, 10, 15...`, `Descanso largo`, `Flow máx.`) con botón de restablecimiento rápido **Pomodoro (25/5/15)** (`apply_pomodoro_preset`) + tarjeta de comportamiento con selector segmentado **"Al terminar enfoque"** (`Preguntar` | `Descanso` | `Flow` vía `EndOfFocusAction`), switch **"Descanso estricto"** (*"Reinicia el descanso si usas el mouse o teclado tras 15 s"*), switch `Sonido al finalizar` con botón de altavoz (`Volume2`) para vista previa en vivo, switch `Notificación al finalizar` y switch `Mostrar segundos`.
-     - **Bloqueos:** Tarjeta superior **Servicio de bloqueo web (sin UAC)** con estado en vivo (`Activo` / `Inactivo` / `No instalado`) y activación/desinstalación con un único UAC (`ShellExecuteExW`); selector `Bloqueados (L1/L2)` | `Permitidos (L3)`; tarjeta **Apps abiertas ahora** (`Actualizar` en segundo plano vía `list_open_windows()` + `+ Bloquear`/`+ Permitir` en un clic); **Packs rápidos** (*Redes sociales*, *Video y streaming*, *Noticias*, *Juegos*); **Importar / Exportar** listas `.txt`/`.csv` vía diálogo nativo `rfd`; alta manual (`Web | App`) y *Badges* removibles.
-     - **Apariencia:** 6 *swatches* vivos en 2 filas ordenadas (`Sistema`, `Claro`, `Papel` / `Nord`, `Medianoche`, `Oscuro`), tarjeta **Color de estados** en lista vertical uniforme de ancho completo con 4 opciones (`Estándar`, `Heatmap`, `Monocromático`, `Personalizado`, manteniendo compatibilidad con variantes heredadas en `config.toml`) + editor de 4 filas hex con 6 muestras rápidas Tailwind cuando se elige `Personalizado`, grilla 3×3 de tarjetas con vista previa moderna del escritorio (`AnchorPreviewCanvas`: 4 esquinas, centros superior/inferior, laterales centrados y `Auto`) con switch **"Mantener siempre visible al iniciar"** (`always_on_top_by_default`) y captura de atajo (`"Capturar atajo"` / edición manual).
-     - **Acerca de y Actualizaciones:** Logo oficial pre-escalado (`OUT_DIR/about_icon_80.rgba` vía `FilterQuality::Bicubic`, mostrado a `40 × 40` con filtro lineal), versión actual (`CARGO_PKG_VERSION`), compilación/licencia, tarjeta **Feedback y diagnóstico** (*Reportar fallo / Feedback* hacia GitHub Issue pre-rellenado con datos anonimizados + *Copiar diagnóstico*), accesos directos al explorador (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`, `hyperlock.log`) y comprobador automático al iniciar + cada 4 h en GitHub Releases (`/releases/latest` con fallback `/releases?per_page=5` y web `expanded_assets` vía `ureq`, notificación nativa de escritorio al detectar nueva versión, y botón **Descargar e instalar** / **Instalar** que ejecuta el instalador del SO y cierra limpiamente la app). Tipografía del Configurator calibrada en `12–16 px`.
-3. **Cortina de Fricción (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrada):**
-   - Activa tanto ante apps/sitios bloqueados como al pulsar `Stop` durante un bloqueo activo (`Focus`, `FlowExtension`, `CircuitBreaker`); aplica `L1` (10s + motivo), `L2` (40 caracteres sin caracteres ambiguos `0/O/1/I/l`, bloqueo de pegado y diagnóstico en vivo de coincidencia) o `L3` (180s).
-4. **Brain Dump Modal (`views/braindump.rs` — `480 × 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrado):**
-   - Guarda en `~/Hyperlock/brain-dump.md` al pulsar `Enter` y se cierra de inmediato.
-
----
-
-## 4. Integración System Tray y Event Loop (`iced::daemon`)
-
-1. **Comportamiento en System Tray / Notification Area (`tray-icon`):**
-   - Al iniciar `hyperlock`, reside exclusivamente en el System Tray / Notification Area con `OUT_DIR/tray_icon_32.rgba` (generado desde `tray.svg` o `icon.svg`) y abre el **Focus Bubble** anclado cerca del área de notificaciones.
-   - Hacer clic izquierdo en el icono de la bandeja muestra u oculta directamente el **Focus Bubble** (el menú contextual solo se abre con clic derecho), sin detener el temporizador ni los bloqueos.
-   - Menú contextual del tray:
-     - `toggle_bubble`: *"Mostrar / Minimizar Focus Bubble"*
-     - `open_configurator`: *"Configurar Hyperlock..."*
-     - `brain_dump`: *"Captura Rápida (Brain Dump)"*
-     - `quit`: *"Salir y Restaurar Bloqueos"* (ejecuta restauración síncrona de `hosts` y silencio antes de cerrar).
-2. **Watchers y Suscripciones (`subscriptions.rs`):**
-   - *Timer Tick (`1000 ms`):* Avanza `TimerEngine` (`TimerCommand::Tick { idle_duration_ms }`), aplica `strict_break_mode` tras `strict_break_grace_secs` (15 s iniciales + 5 s cooldown) emitiendo `StrictBreakReset`, encadena ciclos de 4 bloques (`ShortBreak` en 1–3, `LongBreak` en 4) y dispara `ChimeKind` / notificaciones de forma asíncrona ante `FocusCompleted`, `CircuitBreakerReached` y `BreakCompleted`.
-   - *Window Guard (`500 ms`):* Activo durante `Focus`, `AwaitingDecision`, `FlowExtension` y `CircuitBreaker`. Consulta `PlatformProvider::get_active_window()`, evalúa con `BlockerEngine` y, ante infracción, minimiza la ventana infractora y levanta la *Cortina de Fricción*.
-   - *Global Hotkey (`global-hotkey`):* Escucha el atajo configurado (`Control+Shift+Space` por defecto) para abrir/enfocar `braindump.rs`.
+### Specification of the 4 Windows (`iced::daemon`)
+1. **Focus Bubble (`views/bubble.rs` — Unified Pill `320 × 52 px`, `border_radius: 26.0`, `resizable: false`, `skip_taskbar: true`):**
+   - *Positioning:* Supports 8 positions + `Auto` (`TopLeft`, `TopCenter`, `TopRight`, `MiddleLeft`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`, `Auto`) computed from `primary_work_area()`, preserving exact `320 × 52` dimensions across `Idle`, `AwaitingDecision`, and active states. Auto-hides on blur if `is_pinned == false` or remains `AlwaysOnTop` when pinned.
+   - *`Idle` View (`320 × 52 px`, padding `0 12px`):* No title input or circular dial.
+     - *Left:* Compact 3-segment Lucide icon selector (`ShieldAlert`, `Lock`, `ShieldCheck`) with short hover tooltip and border density change around the Bubble.
+     - *Center:* Tabular `JetBrains Mono` readout (`17px`: `25:00`, `25m`, or `∞ Flow`); click toggles `MM:SS` vs `MM` and mouse wheel cycles quick presets (`5m`, `15m`, `25m`, `45m`, `Flow`).
+     - *Right:* Circular `30 × 30 px` button with GPU-drawn `Play` triangle (`contrast_fg(focus_accent)`) plus `26 × 26 px` ghost `Pin` and `Settings` icon buttons (`Settings` tinted with focus accent when an update is ready).
+   - *`AwaitingDecision` View (`320 × 52 px`, softly highlighted border, controls always visible without hover):*
+     - Keeps locks active while awaiting decision (`AskInPill`), displaying semantic dot + compact `Break Xm` button (`FinishToBreak` → releases locks and starts short or long break), ghost `+ Flow` button (`ContinueFlow` → `FlowExtension`), and subtle `×` (`Stop` → `Idle`). If `3 min` (`180 s`) elapse without user response while recent input is detected (`< 15 s`), automatically transitions to **Hyperfocus (`FlowExtension`)**.
+   - *Active View (`320 × 52 px` — `Focus`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`, `LongBreak`, `Paused`):*
+     - *At rest:* Semantic dot (`8px`) + state icon (`Coffee` with distinct short/long break colors, or lock icon during focus/Flow) on the left; `18px` `JetBrains Mono` clock on the right; `HorizonBar` (`3px`) along the bottom inner edge. When `StrictBreakReset` fires in strict break mode, displays a `3 s` amber border and brief `"Break reset"` badge inside the pill.
+     - *Hover reveal (`mouse_area`):* In `Focus`: `+5m`, `Pause`/`Play`, `Stop`, `Pin`, `Settings`. In `FlowExtension` / `CircuitBreaker`: primary `Coffee` + `"Break"` button (`FinishToBreak` chained to short/long break) plus `Stop`, `Pin`, `Settings`. In `ShortBreak` / `LongBreak`: `Skip` (`SkipForward` → `Idle`, guaranteed emergency exit even after resets), `Pause`/`Play`, `Pin`, `Settings`.
+2. **Settings Window (`views/configurator.rs` — `640 × 500 px`, `48px` header, `164px` sidebar, `4px` scrollbar, `44px` footer, `resizable: false`, `skip_taskbar: true`):**
+   - *Strict Role:* Zero live timer controls. Bottom of sidebar shows a live update callout whenever a release or download is ready (`Update` / `Install now`) plus a `"New"` pill on **About**. Footer: `"Reset"` button on left and `"Auto-saved"` / banner status on right.
+   - *4 Side Panels:*
+     - **Focus:** Proportional interactive timeline (`Canvas`: `Focus`, `Short break` stepping `1, 5, 10, 15...`, `Long break`, `Max Flow`) with quick **Pomodoro (25/5/15)** reset (`apply_pomodoro_preset`) + behavior card containing **"On focus end"** segmented control (`Ask` | `Break` | `Flow` via `EndOfFocusAction`), **"Strict break"** toggle (*"Resets break if mouse or keyboard activity occurs past 15 s"*), `Completion sound` toggle with live speaker preview (`Volume2`), `Completion notification` toggle, and `Show seconds` toggle.
+     - **Blocking:** Top **Web Blocker Service (UAC-free)** status card (`Active` / `Stopped` / `Not installed`) with single-UAC install/uninstall (`ShellExecuteExW`); `Blocked (L1/L2)` | `Allowed (L3)` mode selector; **Open apps now** card (background `list_open_windows()` refresh + one-click `+ Block`/`+ Allow`); **Quick packs** (*Social media*, *Video & streaming*, *News*, *Games*); **Import / Export** `.txt`/`.csv` via native `rfd` dialog; manual add bar (`Web | App`) and removable rule badges.
+     - **Appearance:** Live **Language** segmented switcher (`System` | `Español` | `English`) with immediate cross-window + tray menu refresh, 6 theme swatches (`System`, `Light`, `Paper` / `Nord`, `Midnight`, `Dark`), full-width vertical **State colors** card (`Standard`, `Heatmap`, `Monochrome`, `Custom` + 4 hex rows with 6 Tailwind swatches), 3×3 `AnchorPreviewCanvas` screen anchor grid (`Auto`, 4 corners, top/bottom center, left/right middle) with **"Keep always on top at startup"** toggle (`always_on_top_by_default`), and global Brain Dump hotkey capture/editor.
+     - **About:** Pre-scaled logo (`OUT_DIR/about_icon_80.rgba` via `FilterQuality::Bicubic`, rendered `40 × 40`), current version (`CARGO_PKG_VERSION`), license/target, **Feedback & diagnostics** card (*Report issue / Feedback* pre-filled GitHub Issue + *Copy diagnostics*), OS explorer shortcuts (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`, `hyperlock.log`), and automatic GitHub Releases updater (checking on startup + every 4 h via `/releases/latest`, `/releases?per_page=5`, and web `expanded_assets` fallback using `ureq`, desktop notifications, and **Download & install** launching the OS installer cleanly).
+3. **Friction Curtain (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centered):**
+   - Shown on blocked app/site interception or when pressing `Stop` during active lock (`Focus`, `FlowExtension`, `CircuitBreaker`); enforces `L1` (10s + reason), `L2` (40 chars avoiding `0/O/1/I/l`, paste blocked, live mismatch feedback), or `L3` (180s).
+4. **Brain Dump Pill (`views/braindump.rs` — `480 × 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centered):**
+   - Appends to `~/Hyperlock/brain-dump.md` on `Enter` and closes immediately.
 
 ---
 
-## 5. Adaptadores de Sistema Operativo (`crates/hyperlock-platform`)
+## 4. System Tray Integration & Event Loop (`iced::daemon`)
+
+1. **System Tray / Notification Area (`tray-icon`):**
+   - Launches into the System Tray / Notification Area using `OUT_DIR/tray_icon_64.rgba` (`64×64` HiDPI, explicit `.with_id("hyperlock.tray.v2")`, plus `set_icon()` shell refresh) and opens the **Focus Bubble** anchored near the notification area.
+   - Left-clicking the tray icon toggles the **Focus Bubble** visibility without opening the menu (menu appears on right-click) and without disturbing running timers or locks.
+   - Localized tray context menu (refreshed live via `TrayMenuHandles`):
+     - `toggle_bubble`: *"Show / Hide Focus Bubble"* / *"Mostrar / Minimizar Focus Bubble"*
+     - `open_configurator`: *"Configure Hyperlock..."* / *"Configurar Hyperlock..."*
+     - `brain_dump`: *"Quick Capture (Brain Dump)"* / *"Captura Rápida (Brain Dump)"*
+     - `quit`: *"Quit and Restore Blocks"* / *"Salir y Restaurar Bloqueos"* (synchronously restores `hosts` and system mute state before exiting).
+2. **Watchers & Subscriptions (`subscriptions.rs`):**
+   - *Timer Tick (`1000 ms`):* Advances `TimerEngine` (`TimerCommand::Tick { idle_duration_ms }`), enforces `strict_break_mode` after `strict_break_grace_secs` (15 s + 5 s cooldown) emitting `StrictBreakReset`, chains 4-block cycles (`ShortBreak` on 1–3, `LongBreak` on 4), and dispatches `ChimeKind` / OS notifications asynchronously on `FocusCompleted`, `CircuitBreakerReached`, and `BreakCompleted`.
+   - *Window Guard (`500 ms`):* Active during `Focus`, `AwaitingDecision`, `FlowExtension`, and `CircuitBreaker`. Queries `PlatformProvider::get_active_window()`, evaluates with `BlockerEngine`, and upon violation minimizes the offending window and raises the *Friction Curtain*.
+   - *Global Hotkey (`global-hotkey`):* Listens for the configured shortcut (`Control+Shift+Space` by default) to open/focus `braindump.rs`.
+
+---
+
+## 5. OS Platform Adapters (`crates/hyperlock-platform`)
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,27 +209,27 @@ pub trait PlatformProvider: Send + Sync {
     fn uninstall_web_blocker_service(&self) -> Result<(), String>;
 }
 ```
-- **Windows (`windows.rs` + `chime.rs` + `dnd.rs` + `pipe_client.rs` + `hyperlock-helper`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `GetLastInputInfo` (`GetTickCount().wrapping_sub(dwTime)`) para inactividad global sin privilegios + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`.
-  - **Timbres propios sin `rodio` (`chime.rs` + `PlaySoundW`):** `chime.rs` sintetiza en Rust puro dos WAV PCM 16-bit mono a `44.1 kHz` cacheados con `OnceLock<Vec<u8>>` (`FocusComplete` ~650 ms de dos notas cálidas; `BreakComplete` ~380 ms tipo campana suave). En Windows se reproducen en memoria vía `PlaySoundW(..., SND_MEMORY | SND_ASYNC | SND_NODEFAULT)` sin `SND_SYSTEM`, sonando por la sesión propia de `hyperlock.exe` incluso mientras Core Audio silencia los sonidos del sistema. Las notificaciones visuales usan WinRT `ToastNotificationManager` con `<audio silent="true"/>`.
-  - **Bloqueo Web sin UAC (Servicio `HyperlockHelper` + Named Pipe `\\.\pipe\hyperlock-helper`):** `hyperlock-helper.exe --install-service` copia el binario a `C:\ProgramData\Hyperlock\hyperlock-helper.exe` y registra el servicio `SERVICE_AUTO_START` en el SCM (`--service`). El servidor crea el *pipe* con SDDL `D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` para permitir comunicación sin elevar desde `hyperlock.exe`, acepta JSON por línea (`ping`, `apply`, `restore`), valida estrictamente cada dominio (`[a-z0-9.-]`, sin espacios/`#`/saltos de línea, máx. 253) y restaura `hosts` + `ipconfig /flushdns` ante `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN`. El cliente omite toda llamada si no hay dominios web efectivos, usa el *pipe* con timeout de `1500 ms` y solo recurre a `ShellExecuteExW("runas")` si el servicio no está instalado.
-  - **Silencio oficial vía Windows Core Audio (`IAudioSessionManager2` + `ISimpleAudioVolume`):** Inicializa COM (`CoInitializeEx(..., COINIT_MULTITHREADED)` tolerando `RPC_E_CHANGED_MODE`), accede a `IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia)`, enumera sesiones vía `GetSessionEnumerator`, ubica la sesión de sonidos del sistema con `IAudioSessionControl2::IsSystemSoundsSession() == S_OK`, guarda `GetMute()` en memoria y `%LocalAppData%\hyperlock\dnd-state.json`, y ejecuta `SetMute(true)` sin alterar música ni llamadas. Al desactivar o en `recover_pending_dnd()` al arranque, restaura `SetMute(prev_muted)` y elimina `dnd-state.json`.
-  - **Radar de apps abiertas (`list_open_windows`):** `EnumWindows` filtrando `IsWindowVisible`, títulos no vacíos, excluyendo `WS_EX_TOOLWINDOW` y el proceso actual, resolviendo el ejecutable con `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW` y deduplicando por app.
-- **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (oculto del Dock) + `active-win-pos-rs` + `CGEventSourceSecondsSinceLastEventType` + `NSScreen.visibleFrame` + AppleScript (`System Events` para ocultar ventana frontal y listar apps regulares abiertas) + `afplay` sobre WAV cacheado + notificación silente vía `osascript` + silencio de alertas guardando/restaurando `alert volume` (`set volume alert volume 0`).
-- **Linux (`linux.rs`):** `active-win-pos-rs` en X11 con respaldo D-Bus para Wayland (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar / `screensaver::query_info` para inactividad con fallback `None`), `pw-play`/`paplay`/`aplay` con fallback silencioso, y `zbus` hacia `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit` + `Notify` con `suppress-sound: true`).
-- **`ActiveLockGuard` y recuperación de `hosts`:** Omite el helper cuando no hay dominios web efectivos, serializa `activate`/`deactivate`, ejecuta I/O fuera del hilo de UI (`tokio::task::spawn_blocking`), realiza escritura atómica con `fsync` + reintentos ante bloqueos transitorios y limpia temporales huérfanos. Además de `Drop`, `Quit`, `ctrlc` y el inicio/parada del servicio `HyperlockHelper`, [`recover_orphaned_hosts_if_present`](crates/hyperlock-platform/src/guard.rs) detecta en el arranque cualquier bloque `# >>> HYPERLOCK-START` residual tras un cierre brusco o apagón y lo restaura automáticamente.
+- **Windows (`windows.rs` + `chime.rs` + `dnd.rs` + `pipe_client.rs` + `hyperlock-helper`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `GetLastInputInfo` (`GetTickCount().wrapping_sub(dwTime)`) for unprivileged global idle detection + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`.
+  - **Built-in Chimes (`chime.rs` + `PlaySoundW`):** `chime.rs` synthesizes two `44.1 kHz` 16-bit mono PCM WAV buffers in pure Rust cached via `OnceLock<Vec<u8>>` (`FocusComplete` ~650 ms warm two-note chime; `BreakComplete` ~380 ms gentle bell). Played from memory via `PlaySoundW(..., SND_MEMORY | SND_ASYNC | SND_NODEFAULT)` without `SND_SYSTEM`, sounding on `hyperlock.exe`'s own session even while Core Audio mutes system sounds. Visual notifications use silent WinRT `ToastNotificationManager` (`<audio silent="true"/>`).
+  - **UAC-Free Web Blocking (`HyperlockHelper` Service + Named Pipe `\\.\pipe\hyperlock-helper`):** `hyperlock-helper.exe --install-service` copies the binary to `C:\ProgramData\Hyperlock\hyperlock-helper.exe` and registers a `SERVICE_AUTO_START` service (`--service`). The pipe server creates the endpoint with SDDL `D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` allowing unprivileged clients to send line-delimited JSON (`ping`, `apply`, `restore`), validates domains strictly (`[a-z0-9.-]`, no spaces/`#`/newlines, max 253), and restores `hosts` + runs `ipconfig /flushdns` on `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN`. Clients skip helper calls when there are no effective domains, connect with a `1500 ms` timeout, and fall back to `ShellExecuteExW("runas")` only when the service is not installed.
+  - **Core Audio System-Sound Mute (`IAudioSessionManager2` + `ISimpleAudioVolume`):** Initializes COM (`CoInitializeEx(..., COINIT_MULTITHREADED)` tolerating `RPC_E_CHANGED_MODE`), opens `IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia)`, enumerates sessions via `GetSessionEnumerator`, identifies the system sounds session via `IAudioSessionControl2::IsSystemSoundsSession() == S_OK`, snapshots `GetMute()` in memory and `%LocalAppData%\hyperlock\dnd-state.json`, and calls `SetMute(true)` without affecting music or calls. On deactivation or startup `recover_pending_dnd()`, restores `SetMute(prev_muted)` and deletes `dnd-state.json`.
+  - **Open-App Radar (`list_open_windows`):** `EnumWindows` filtering `IsWindowVisible` and non-empty titles, excluding `WS_EX_TOOLWINDOW` and the current process, resolving executable names via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, and deduplicating per app.
+- **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (hidden from Dock) + `active-win-pos-rs` + `CGEventSourceSecondsSinceLastEventType` + `NSScreen.visibleFrame` + AppleScript (`System Events` front window hiding & regular app radar) + `afplay` over cached WAV + silent notification via `osascript` + alert volume save/restore (`set volume alert volume 0`).
+- **Linux (`linux.rs`):** `active-win-pos-rs` on X11 with Wayland D-Bus fallbacks (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar / `screensaver::query_info` idle with `None` fallback), `pw-play`/`paplay`/`aplay` with silent fallback, and `zbus` over `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit` + `Notify` with `suppress-sound: true`).
+- **`ActiveLockGuard` & `hosts` Recovery:** Skips helper calls when no domains are active, serializes `activate`/`deactivate`, offloads I/O off the UI thread (`tokio::task::spawn_blocking`), uses atomic writes with `fsync` + transient-lock retries, and cleans up orphaned temp files. Beyond `Drop`, `Quit`, `ctrlc`, and `HyperlockHelper` start/stop hooks, [`recover_orphaned_hosts_if_present`](crates/hyperlock-platform/src/guard.rs) scans on startup for stale `# >>> HYPERLOCK-START` blocks left by sudden power loss and cleans them automatically.
 
 ---
 
-## 6. Distribución Multiplataforma y CI/CD (`.github/workflows/release.yml`)
+## 6. Cross-Platform Distribution & CI/CD (`.github/workflows/release.yml`)
 
-El pipeline automatizado se dispara al crear tags `v*` (ej. `v0.2.0`) o manualmente con `workflow_dispatch`, con `RUSTFLAGS="-D warnings"` y caché `Swatinem/rust-cache@v2`:
+Triggered automatically on `v*` tags (e.g., `v0.2.0`) or manually via `workflow_dispatch`, built with `RUSTFLAGS="-D warnings"` and `Swatinem/rust-cache@v2`:
 
-1. **Exportación determinista de recursos (`apps/hyperlock/build.rs`):**
-   - `winresource` permanece aislado en `[target.'cfg(windows)'.build-dependencies]` y protegido con `#[cfg(target_os = "windows")]` para permitir compilación limpia en Linux y macOS.
-   - Si la variable `HYPERLOCK_EXPORT_ASSETS_DIR` está definida, `build.rs` exporta `hyperlock.ico`, `icon_256.png`, `icon_512.png` y `hyperlock.icns` a esa ruta para los pasos de empaquetado.
-2. **Jobs por plataforma:**
-   - **`windows` (`windows-latest`):** Ejecuta `cargo fmt --all --check`, `cargo test --workspace` y `cargo build --release --workspace`; compila el instalador Inno Setup (`Hyperlock-${VERSION}-windows-x64-setup.exe` vía `packaging/windows/hyperlock.iss`, usado por el auto-actualizador de la app) y empaqueta `hyperlock.exe`, `hyperlock-helper.exe`, `hyperlock.ico`, `LICENSE` y `README.md` en `hyperlock-${TAG}-windows-x86_64.zip`.
-   - **`linux` (`ubuntu-latest`):** Instala cabeceras GTK3 / AppIndicator / X11 / Wayland / XScreenSaver / xdo / ALSA, valida tests + build `--release` y emite tanto `hyperlock-${TAG}-linux-x86_64.tar.gz` (con `install.sh`, `hyperlock.desktop` e ícono `512px`) como `hyperlock_${VERSION}_amd64.deb` (`dpkg-deb --build`).
-   - **`macos` (`macos-latest`):** Compila `aarch64-apple-darwin` y `x86_64-apple-darwin`, construye los bundles `Hyperlock.app` (`CFBundleIdentifier: work.lexcard.hyperlock`, `LSUIElement: true`, firma ad-hoc `codesign --force --deep --sign -`) y genera `hyperlock-${TAG}-macos-aarch64.dmg` y `hyperlock-${TAG}-macos-x86_64.dmg` vía `hdiutil create`.
-   - **`publish`:** Descarga los artefactos, calcula `SHA256SUMS.txt` y publica la Release en GitHub con `softprops/action-gh-release@v2` incluyendo instrucciones por SO (`xattr -cr /Applications/Hyperlock.app` en macOS).
-3. **Sincronización con `updater.rs`:** `select_asset_for_target` selecciona automáticamente el instalador exacto según `std::env::consts::OS` y `std::env::consts::ARCH` (distinguiendo entre `.dmg` `aarch64` vs `x86_64`, `.deb` / `.tar.gz` en Linux y `.zip` / instaladores en Windows).
+1. **Deterministic Asset Export (`apps/hyperlock/build.rs`):**
+   - `winresource` remains isolated under `[target.'cfg(windows)'.build-dependencies]` and guarded with `#[cfg(target_os = "windows")]` so Linux and macOS builds compile cleanly.
+   - When `HYPERLOCK_EXPORT_ASSETS_DIR` is set, `build.rs` exports `hyperlock.ico`, `icon_256.png`, `icon_512.png`, and `hyperlock.icns` into that directory for packaging steps.
+2. **Platform Jobs:**
+   - **`windows` (`windows-latest`):** Runs `cargo fmt --all --check`, `cargo test --workspace`, and `cargo build --release --workspace`; builds the Inno Setup installer (`Hyperlock-${VERSION}-windows-x64-setup.exe` via `packaging/windows/hyperlock.iss`, used by the built-in auto-updater) and archives `hyperlock.exe`, `hyperlock-helper.exe`, `hyperlock.ico`, `LICENSE`, and `README.md` into `hyperlock-${TAG}-windows-x86_64.zip`.
+   - **`linux` (`ubuntu-latest`):** Installs GTK3 / AppIndicator / X11 / Wayland / XScreenSaver / xdo / ALSA headers, verifies tests + `--release` build, and produces `hyperlock-${TAG}-linux-x86_64.tar.gz` (with `install.sh`, `hyperlock.desktop`, and `512px` icon) plus `hyperlock_${VERSION}_amd64.deb` (`dpkg-deb --build`).
+   - **`macos` (`macos-latest`):** Compiles both `aarch64-apple-darwin` and `x86_64-apple-darwin`, constructs `Hyperlock.app` bundles (`CFBundleIdentifier: work.lexcard.hyperlock`, `LSUIElement: true`, ad-hoc `codesign --force --deep --sign -`), and packages `hyperlock-${TAG}-macos-aarch64.dmg` and `hyperlock-${TAG}-macos-x86_64.dmg` via `hdiutil create`.
+   - **`publish`:** Downloads all artifacts, generates `SHA256SUMS.txt`, and publishes the GitHub Release via `softprops/action-gh-release@v2` including OS-specific installation instructions.
+3. **Sync with `updater.rs`:** `select_asset_for_target` automatically selects the matching OS/arch artifact based on `std::env::consts::OS` and `std::env::consts::ARCH` (`aarch64` vs `x86_64` `.dmg`, Linux `.deb`/`.tar.gz`, Windows installer `.exe`/`.zip`).

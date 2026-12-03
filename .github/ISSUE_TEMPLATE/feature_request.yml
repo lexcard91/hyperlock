@@ -1,19 +1,19 @@
-name: Sugerir mejora / Feedback
-description: Propón una nueva función, ajuste visual o mejora de flujo TDAH
+name: Feature Request / Feedback
+description: Suggest a new feature, UI improvement, or ADHD workflow enhancement
 title: "[Feedback]: "
 labels: ["feedback"]
 body:
   - type: textarea
     id: idea
     attributes:
-      label: Tu idea o sugerencia
-      description: Cuéntanos qué te ayudaría a mantener mejor el enfoque o reducir fricción.
+      label: Your idea or suggestion
+      description: Tell us what would help you stay in flow or reduce friction even better.
     validations:
       required: true
   - type: dropdown
     id: os
     attributes:
-      label: Sistema operativo principal
+      label: Primary operating system
       options:
         - Windows
         - macOS

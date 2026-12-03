@@ -1,16 +1,16 @@
 <div align="center">
   <img src="docs/images/logo.png" alt="Hyperlock Logo" width="88" height="88" />
   <h1>Hyperlock</h1>
-  <p><strong>Temporizador Pomodoro, motor de Hiperfoco y bloqueador de distracciones en Rust nativo, diseñado para mentes TDAH.</strong></p>
+  <p><strong>Native Rust Pomodoro timer, Hyperfocus engine, and distraction blocker built for ADHD minds.</strong></p>
 
   <p>
     <a href="https://github.com/lexcard91/hyperlock/releases/latest">
       <img src="https://img.shields.io/github/v/release/lexcard91/hyperlock?style=flat-square&color=0D9488" alt="Latest Release" />
     </a>
     <a href="https://github.com/lexcard91/hyperlock/releases">
-      <img src="https://img.shields.io/github/downloads/lexcard91/hyperlock/total?style=flat-square&color=2563EB&label=Descargas" alt="Total Downloads" />
+      <img src="https://img.shields.io/github/downloads/lexcard91/hyperlock/total?style=flat-square&color=2563EB&label=Downloads" alt="Total Downloads" />
     </a>
-    <img src="https://img.shields.io/badge/Rust-100%25%20Nativo-orange?style=flat-square&logo=rust" alt="100% Native Rust" />
+    <img src="https://img.shields.io/badge/Rust-100%25%20Native-orange?style=flat-square&logo=rust" alt="100% Native Rust" />
     <img src="https://img.shields.io/badge/UI-iced%20%2B%20wgpu-3B82F6?style=flat-square" alt="iced + wgpu" />
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="MIT License" />
@@ -18,144 +18,145 @@
   </p>
 
   <p>
-    <a href="https://github.com/lexcard91/hyperlock/releases/latest">Descargar última versión</a> ·
-    <a href="#vista-previa">Vista previa</a> ·
-    <a href="#caracter%C3%ADsticas-principales">Características</a> ·
-    <a href="#arquitectura">Arquitectura</a> ·
-    <a href="SPEC.md">Especificación técnica (SPEC.md)</a>
+    <a href="https://github.com/lexcard91/hyperlock/releases/latest">Download Latest Release</a> ·
+    <a href="#preview">Preview</a> ·
+    <a href="#key-features">Key Features</a> ·
+    <a href="#quick-install">Quick Install</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="SPEC.md">Technical Spec (SPEC.md)</a>
   </p>
 </div>
 
 ---
 
-## Vista previa
+## Preview
 
 <div align="center">
-  <p><strong>Focus Bubble unificado (320 × 52 px · Always-On-Top opcional)</strong></p>
-  <img src="docs/images/focus-bubble.png" alt="Focus Bubble real de Hyperlock (320x52)" width="360" />
+  <p><strong>Unified Focus Bubble (320 × 52 px · Optional Always-On-Top)</strong></p>
+  <img src="docs/images/focus-bubble.png" alt="Hyperlock Focus Bubble (320x52)" width="360" />
   <br /><br />
-  <p><strong>Configurador (Línea de tiempo proporcional · Heatmap · Descanso estricto)</strong></p>
-  <img src="docs/images/configurator.png" alt="Configuración de Hyperlock en vivo" width="640" />
+  <p><strong>Settings Window (Proportional Timeline · Heatmap · Strict Break)</strong></p>
+  <img src="docs/images/configurator.png" alt="Hyperlock Settings Window" width="640" />
 </div>
 
 ---
 
-## ¿Por qué Hyperlock?
+## Why Hyperlock?
 
-La mayoría de los temporizadores rompen tu concentración cuando entras en **Flow** o te castigan con rachas perdidas. **Hyperlock** es un instrumento de escritorio ultraligero —sin Electron, sin WebViews ni cuentas en la nube— pensado para trabajar **con** tu cerebro y no en su contra:
+Most timers break your momentum right when you enter **Flow** or punish you with broken streaks. **Hyperlock** is an ultra-lightweight desktop instrument — zero Electron, zero WebViews, zero cloud accounts — designed to work **with** your brain rather than against it:
 
-- **Cero fricción para empezar, fricción inteligente para rendirte:** Inicia un bloque en menos de `16 ms` desde el *Focus Bubble* y protege tu atención con tres niveles progresivos de cerrojo.
-- **Anti-ceguera temporal (*Anti-Time-Blindness*):** Una barra periférica continua en GPU (`HorizonBar`) cambia de color según la fase actual para que percibas el paso del tiempo de un vistazo.
-- **Residencia silenciosa en bandeja del sistema:** Vive junto al reloj sin ocupar espacio en la barra de tareas ni en el Dock.
-
----
-
-## Características principales
-
-### 🫧 Focus Bubble unificado y 9 puntos de anclaje
-- **Píldora flotante fija (`320 × 52 px`):** Mantiene exactamente el mismo tamaño en reposo, decisión o sesión activa para evitar saltos visuales en pantalla.
-- **9 posiciones con vista previa de escritorio:** Elige en **Apariencia** entre las 4 esquinas, centros superior/inferior, laterales centrados o `Auto`, mediante tarjetas visuales en tiempo real.
-- **Siempre visible configurable (`Always On Top`):** Actívalo desde el inicio o fíjalo al instante con un clic.
-- **Interacción rápida:** Alterna `MM:SS` / `MM` con clic o recorre presets (`5m`, `15m`, `25m`, `45m`, `∞ Flow`) con la rueda del mouse.
-
-### ⚡ Pomodoro encadenado + Hiperfoco (`Flow`)
-- **Ciclos completos de 4 bloques:** Encadena automáticamente descansos cortos tras los bloques 1–3 y descanso largo tras el bloque 4, más preset de un clic **Pomodoro (25/5/15)**.
-- **3 modos al terminar el bloque:**
-  - **Preguntar en la píldora** *(por defecto)*: Decide si tomar descanso o pasar a `+ Flow`. Si pasan **3 minutos** sin respuesta y detecta actividad reciente, continúa automáticamente en **Hiperfoco** para no cortar tu ritmo.
-  - **Descanso automático:** Libera bloqueos e inicia el descanso correspondiente al instante.
-  - **Auto-Flow:** Extiende el tiempo en modo `+00:01` hasta el límite de seguridad (*Circuit Breaker*).
-
-### 🛡️ Bloqueo Web sin UAC, Radar de Apps y Resiliencia ante cierres
-- **Servicio Windows sin prompts UAC repetitivos:** `HyperlockHelper` gestiona el bloqueo de dominios mediante Named Pipe seguro, con escritura atómica (`fsync` + reintentos ante bloqueos de caché DNS/antivirus), limpieza de temporales y recuperación automática tanto al iniciar el servicio/app como ante `Drop` o cierre brusco/apagón.
-- **Radar de apps abiertas y Quick Packs:** Detecta ventanas activas en vivo para bloquearlas o permitirlas en un clic, además de incluir paquetes rápidos (*Redes sociales*, *Video y streaming*, *Noticias*, *Juegos*) e importación/exportación `.txt` y `.csv`.
-- **Cortina de Fricción en 3 niveles (tanto al abrir distracciones como al pulsar `Stop`):**
-  - **L1 (Suave):** Pausa de 10 segundos y registro breve del motivo.
-  - **L2 (Estándar):** Reto tipográfico de 40 caracteres sin caracteres ambiguos (`0/O/1/I/l`), con bloqueo de pegado.
-  - **L3 (Estricto / Allowlist):** Solo permite apps y sitios esenciales; exige esperar 180 segundos para detener.
-
-### ☕ Modo Descanso Estricto
-- Detecta actividad global de mouse o teclado sin privilegios elevados mientras estás en descanso.
-- Tras un periodo de gracia de `15 s`, reinicia el temporizador de descanso para asegurar una pausa real (conservando la salida de emergencia manual cuando sea necesaria).
-
-### 🔕 Silencio inteligente de sistema + Timbres propios en Rust
-- **No corta tu música ni tus llamadas:** En Windows silencia exclusivamente la sesión de **sonidos del sistema** mediante **Core Audio** (`IAudioSessionManager2`) y la restaura automáticamente al terminar (con recuperación en disco tras cierres forzados).
-- **Avisos sonoros sintetizados en memoria:** Timbres propios en PCM/WAV (`44.1 kHz`) sin dependencias pesadas que suenan en tu sesión propia incluso con las alertas de Windows silenciadas, junto con notificaciones silenciosas.
-
-### 🎨 Cristal nativo, temas, idioma y paletas semánticas
-- **Estética Translúcida Nativa:** Efecto Acrylic / Mica en Windows 11, Vibrancy en macOS y cristal translúcido en Linux.
-- **Multilenguaje (`Sistema` / `Español` / `English`):** Detección automática del idioma del sistema operativo al iniciar y cambio en caliente desde **Apariencia** (actualiza ventanas, menú del tray, notificaciones y Cortina de Fricción).
-- **Temas visuales:** `Sistema`, `Claro`, `Papel`, `Nord`, `Medianoche` y `Oscuro`.
-- **Perfiles de color por estado:** `Estándar`, **`Heatmap`** (progresión ordenada rojo → naranja → amarillo → verde hacia el hiperfoco), `Monocromático` de alto contraste y `Personalizado` con muestras rápidas.
-
-### 🧠 Brain Dump instantáneo y Actualizaciones automáticas
-- **Captura rápida con atajo global (`Ctrl+Shift+Space` configurable):** Anota cualquier idea intrusiva en `~/Hyperlock/brain-dump.md` en dos segundos sin abandonar tu sesión.
-- **Actualizador integrado:** Comprueba nuevas versiones en **GitHub Releases** al iniciar y cada 4 horas (con respaldo sin límite de API), notifica al instante y permite descargar e instalar directamente desde la app.
+- **Zero friction to start, smart friction to quit:** Start a focus block in under `16 ms` from the *Focus Bubble* and protect your attention with three progressive lock levels.
+- **Anti-Time-Blindness:** A continuous GPU-rendered peripheral bar (`HorizonBar`) shifts colors by phase so you can feel time passing at a glance.
+- **Quiet System Tray residence:** Lives next to your clock without cluttering your taskbar or Dock.
 
 ---
 
-## Instalación rápida
+## Key Features
 
-Descarga el paquete para tu sistema operativo desde [**GitHub Releases**](https://github.com/lexcard91/hyperlock/releases/latest):
+### 🫧 Unified Focus Bubble & 9 Screen Anchors
+- **Fixed floating pill (`320 × 52 px`):** Keeps the exact same footprint across Idle, Decision, and Active states with zero visual layout jumps.
+- **9 positions with live desktop preview:** Pick any of the 4 corners, top/bottom center, left/right middle, or `Auto` from **Appearance** using live preview cards.
+- **Configurable Always-On-Top:** Enable from startup or toggle pinning in one click.
+- **Quick interactions:** Click the clock to toggle `MM:SS` / `MM`, or scroll the mouse wheel to cycle presets (`5m`, `15m`, `25m`, `45m`, `∞ Flow`).
+
+### ⚡ Chained Pomodoro + Hyperfocus (`Flow`)
+- **Full 4-block cycles:** Automatically chains short breaks after blocks 1–3 and a long break after block 4, plus a one-click **Pomodoro (25/5/15)** preset.
+- **3 End-of-Focus behaviors:**
+  - **Ask in pill** *(default)*: Choose between taking a break or extending with `+ Flow`. If **3 minutes** pass with no click while recent input is detected, Hyperlock automatically transitions into **Hyperfocus** so your rhythm stays intact.
+  - **Auto-Break:** Immediately releases blocks and starts the scheduled break.
+  - **Auto-Flow:** Continues counting upward (`+00:01`) until hitting the configurable **Circuit Breaker** safety limit.
+
+### 🛡️ UAC-Free Web Blocking, Live App Radar & Crash Resilience
+- **UAC-free Windows service:** `HyperlockHelper` manages domain blocks over a secured Named Pipe with atomic writes (`fsync` + transient AV/DNS lock retries), temp-file cleanup, and automatic recovery on startup, `Drop`, or sudden shutdown.
+- **Live open-window radar & Quick Packs:** Inspect open windows to block or allow apps in one click, apply built-in packs (*Social Media*, *Video & Streaming*, *News*, *Games*), and import/export `.txt` & `.csv` rule lists.
+- **3-level Friction Curtain (triggered by blocked targets or pressing `Stop`):**
+  - **L1 (Soft):** 10-second mindful pause + brief reason prompt.
+  - **L2 (Firm):** 40-character manual typing challenge avoiding ambiguous glyphs (`0/O/1/I/l`), with paste disabled.
+  - **L3 (Vault / Strict Allowlist):** Allows only approved essentials and enforces a 180-second cooldown before unlocking.
+
+### ☕ Strict Break Mode
+- Detects global mouse or keyboard activity without elevated privileges during breaks.
+- After a `15 s` grace period, resets the break timer to ensure a real rest (while still keeping manual `Skip` available when genuinely needed).
+
+### 🔕 Smart System Mute + Built-in Rust Chimes
+- **Never interrupts music or calls:** On Windows, mutes only the **Windows System Sounds** audio session via **Core Audio** (`IAudioSessionManager2`) and restores the previous mute state cleanly (with disk snapshot recovery after hard exits).
+- **In-memory synthesized chimes:** Built-in PCM/WAV chimes (`44.1 kHz`) play on Hyperlock's own audio stream even while system alerts are muted, paired with silent native notifications.
+
+### 🎨 Native Glass UI, Multi-Language, Themes & State Palettes
+- **Native Translucency:** Acrylic / Mica on Windows 11, Vibrancy on macOS, and crisp translucent glass on Linux.
+- **Multi-language (`System` / `Español` / `English`):** Automatically detects OS locale at startup and switches live from **Appearance** (updates all 4 windows, tray menu, notifications, and Friction Curtain).
+- **Visual themes:** `System`, `Light`, `Paper`, `Nord`, `Midnight`, and `Dark`.
+- **State color profiles:** `Standard`, **`Heatmap`** (red → orange → yellow → green progression toward Hyperfocus), high-contrast `Monochrome`, and `Custom` with quick swatches.
+
+### 🧠 Instant Brain Dump & Built-in Auto-Updater
+- **Global capture hotkey (`Control+Shift+Space` configurable):** Jot down intrusive thoughts into `~/Hyperlock/brain-dump.md` in two seconds without breaking flow.
+- **Built-in updater & diagnostics:** Checks **GitHub Releases** on launch and every 4 hours, notifies on new releases, downloads and launches platform installers directly from the app, and provides pre-filled anonymous diagnostic reports.
+
+---
+
+## Quick Install
+
+Download the package for your operating system from [**GitHub Releases**](https://github.com/lexcard91/hyperlock/releases/latest):
 
 ### Windows (`x86_64`)
-1. Descarga el instalador **`Hyperlock-<version>-windows-x64-setup.exe`** (recomendado; compatible con descarga e instalación automática desde la app) o el paquete portable `hyperlock-v<version>-windows-x86_64.zip`.
-2. Ejecuta **Hyperlock** (aparecerá en la bandeja del sistema junto al reloj).
-3. *(Opcional recomendado)* Ve a **Configuración → Bloqueos** y activa el **Servicio de bloqueo web (sin UAC)** para evitar avisos de administrador en cada sesión.
+1. Download **`Hyperlock-<version>-windows-x64-setup.exe`** (recommended; supported by the built-in auto-updater) or the portable archive `hyperlock-v<version>-windows-x86_64.zip`.
+2. Launch **Hyperlock** (runs quietly in the System Tray next to your clock).
+3. *(Recommended)* Open **Settings → Blocking** and click **Enable service** once to enable UAC-free web blocking.
 
 ### Linux (`x86_64`)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
   sudo apt install ./hyperlock_<version>_amd64.deb
   ```
-- **Instalación universal (`.tar.gz`):**
+- **Universal tarball (`.tar.gz`):**
   ```bash
   tar -xzf hyperlock-v<version>-linux-x86_64.tar.gz
   cd hyperlock-v<version>-linux-x86_64
   ./install.sh
   ```
-  *(Instala los binarios en `~/.local/bin`, el ícono de `512px` y la entrada de escritorio en `~/.local/share/applications`.)*
+  *(Installs binaries to `~/.local/bin`, the `512px` icon, and the desktop entry to `~/.local/share/applications`.)*
 
 ### macOS (`Apple Silicon` / `Intel`)
-1. Descarga `hyperlock-v<version>-macos-aarch64.dmg` (Apple Silicon) o `hyperlock-v<version>-macos-x86_64.dmg` (Intel).
-2. Abre la imagen y arrastra `Hyperlock.app` hacia **Aplicaciones**.
-3. Al tratarse de una app open-source sin notarización de pago de Apple, la primera vez ábrela **sin usar Terminal**:
-   - Haz **clic derecho (o `Ctrl` + clic) → Abrir** sobre `Hyperlock.app` dentro de *Aplicaciones*, o
-   - Si macOS muestra el aviso de desarrollador no verificado, abre **Ajustes del Sistema → Privacidad y seguridad** y pulsa **"Abrir de todas formas"**.
-   - *(Opcional en Terminal: `xattr -cr /Applications/Hyperlock.app`)*
+1. Download `hyperlock-v<version>-macos-aarch64.dmg` (Apple Silicon) or `hyperlock-v<version>-macos-x86_64.dmg` (Intel).
+2. Open the disk image and drag `Hyperlock.app` into **Applications**.
+3. Because this open-source app is ad-hoc signed without paid Apple notarization, open it the first time **without needing Terminal**:
+   - **Right-click (or `Ctrl` + click) → Open** on `Hyperlock.app` in *Applications*, or
+   - Go to **System Settings → Privacy & Security** and click **"Open Anyway"**.
+   - *(Optional Terminal alternative: `xattr -cr /Applications/Hyperlock.app`)*
 
 ---
 
-## Arquitectura
+## Architecture
 
-Proyecto estructurado como Cargo Workspace en **Rust puro** (`edition = "2021"`), con cero `.unwrap()` en rutas de producción y recuperación garantizada ante cierres inesperados (`Drop` + `ctrlc` + recuperación de estado en disco):
+Structured as a **100% Native Rust** Cargo Workspace (`edition = "2021"`), with zero `.unwrap()` calls in production paths and guaranteed lock recovery (`Drop` + `ctrlc` + on-disk state recovery):
 
-| Crate / App | Responsabilidad |
+| Crate / App | Responsibility |
 | :--- | :--- |
-| [`apps/hyperlock`](apps/hyperlock) | Interfaz gráfica GPU en `iced` + `wgpu`, Focus Bubble, Configurador, Cortina de Fricción, Brain Dump, temas y auto-actualizador. |
-| [`apps/hyperlock-helper`](apps/hyperlock-helper) | Servicio de sistema en Windows (`HyperlockHelper`) y CLI para bloqueo web seguro vía Named Pipe sin UAC repetitivo. |
-| [`crates/hyperlock-core`](crates/hyperlock-core) | Máquina de estados (`TimerEngine`), encadenamiento de bloques, descanso estricto, `BlockerEngine` y Brain Dump. |
-| [`crates/hyperlock-config`](crates/hyperlock-config) | Configuración tipada (`config.toml`), paletas, anclajes y persistencia local en SQLite (`rusqlite`). |
-| [`crates/hyperlock-platform`](crates/hyperlock-platform) | Abstracción nativa (`PlatformProvider`) para Windows, macOS y Linux: Core Audio, `chime.rs`, inactividad global, radar de ventanas y `ActiveLockGuard`. |
+| [`apps/hyperlock`](apps/hyperlock) | GPU UI in `iced` + `wgpu`, Focus Bubble, Settings, Friction Curtain, Brain Dump, ES/EN i18n, themes, and auto-updater. |
+| [`apps/hyperlock-helper`](apps/hyperlock-helper) | Windows System Service (`HyperlockHelper`) and privileged CLI for UAC-free hosts blocking over Named Pipes. |
+| [`crates/hyperlock-core`](crates/hyperlock-core) | State machine (`TimerEngine`), block chaining, strict break mode, `BlockerEngine`, and Brain Dump writer. |
+| [`crates/hyperlock-config`](crates/hyperlock-config) | Typed configuration (`config.toml`), language/theme preferences, anchors, and SQLite persistence (`rusqlite`). |
+| [`crates/hyperlock-platform`](crates/hyperlock-platform) | Native OS adapters (`PlatformProvider`) for Windows, macOS, and Linux: Core Audio, `chime.rs`, idle detection, window radar, and `ActiveLockGuard`. |
 
-Para conocer todos los detalles técnicos, consulta [`SPEC.md`](SPEC.md).
+For full technical details, see [`SPEC.md`](SPEC.md).
 
 ---
 
-## Compilar desde el código fuente
+## Build from Source
 
-Requiere [Rust estable](https://rustup.rs/).
+Requires [stable Rust](https://rustup.rs/).
 
 ```bash
-# Verificar formato, compilación estricta y tests
+# Check formatting, strict lints, and run all tests
 cargo fmt --all --check
 cargo test --workspace
 
-# Compilar binarios optimizados
+# Build optimized release binaries
 cargo build --release --workspace
 ```
 
 ---
 
 <div align="center">
-  <sub>Licencia <a href="LICENSE">MIT</a> · Hecho en Rust para proteger tu atención.</sub>
+  <sub>Licensed under <a href="LICENSE">MIT</a> · Built in Rust to protect your focus.</sub>
 </div>

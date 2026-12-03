@@ -1,25 +1,25 @@
-name: Reportar un fallo (Bug Report)
-description: Reporta un error, bloqueo o cierre inesperado en Hyperlock
+name: Bug Report
+description: Report a bug, unexpected block, or crash in Hyperlock
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: textarea
     id: what-happened
     attributes:
-      label: ¿Qué ocurrió?
-      description: Describe brevemente qué estabas haciendo y qué esperabas que pasara.
+      label: What happened?
+      description: Briefly describe what you were doing and what you expected to happen.
     validations:
       required: true
   - type: input
     id: environment
     attributes:
-      label: Versión y sistema operativo
-      placeholder: "Ej. v0.2.1 · Windows 11 / macOS 15 / Ubuntu 24.04"
+      label: Version & Operating System
+      placeholder: "e.g. v0.2.1 · Windows 11 / macOS 15 / Ubuntu 24.04"
     validations:
       required: true
   - type: textarea
     id: diagnostics
     attributes:
-      label: Diagnóstico o registro (opcional)
-      description: En Hyperlock ve a Configuración → Acerca de → "Copiar diagnóstico" y pégalo aquí (no incluye sitios bloqueados ni notas).
+      label: Diagnostics or log snippet (optional)
+      description: In Hyperlock go to Settings → About → "Copy diagnostics" and paste it here (never includes blocked sites or private notes).
       render: text

@@ -367,16 +367,16 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            ### Instalación por sistema operativo
+            ### Installation by OS
 
-            - **Windows (`x86_64`):** Descarga **`Hyperlock-*-windows-x64-setup.exe`** (instalador recomendado y usado por la actualización automática integrada) o el paquete portable `hyperlock-${{ github.ref_name }}-windows-x86_64.zip`. Para bloquear sitios sin prompts UAC repetitivos, activa el servicio desde **Configuración → Bloqueos**.
+            - **Windows (`x86_64`):** Download **`Hyperlock-*-windows-x64-setup.exe`** (recommended installer, also used by the built-in auto-updater) or the portable archive `hyperlock-${{ github.ref_name }}-windows-x86_64.zip`. To block websites without repeated UAC prompts, enable the background service under **Settings → Blocking**.
             - **Linux (`x86_64`):**
               - Debian / Ubuntu: `sudo apt install ./hyperlock_*_amd64.deb`
-              - Otras distribuciones: extrae `hyperlock-${{ github.ref_name }}-linux-x86_64.tar.gz` y ejecuta `./install.sh` (instala en `~/.local/bin` y `~/.local/share/applications`).
-            - **macOS (`Apple Silicon aarch64` / `Intel x86_64`):** Descarga el `.dmg` correspondiente a tu arquitectura y arrastra `Hyperlock.app` a **Aplicaciones**. La primera vez, abre con **clic derecho → Abrir** (o en **Ajustes del Sistema → Privacidad y seguridad → Abrir de todas formas**), o bien ejecuta en Terminal:
+              - Other distributions: extract `hyperlock-${{ github.ref_name }}-linux-x86_64.tar.gz` and run `./install.sh` (installs to `~/.local/bin` and `~/.local/share/applications`).
+            - **macOS (`Apple Silicon aarch64` / `Intel x86_64`):** Download the `.dmg` for your architecture and drag `Hyperlock.app` to **Applications**. On first launch, **right-click → Open** (or go to **System Settings → Privacy & Security → Open Anyway**), or run in Terminal:
               ```bash
               xattr -cr /Applications/Hyperlock.app
               ```
 
-            Verifica la integridad de los binarios con `SHA256SUMS.txt`.
+            Verify binary checksums against `SHA256SUMS.txt`.
           files: artifacts/*
