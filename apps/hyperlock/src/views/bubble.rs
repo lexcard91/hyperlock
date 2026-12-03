@@ -6,7 +6,7 @@ use iced::{
 };
 
 use hyperlock_config::StatePalette;
-use hyperlock_core::{LockLevel, TimerState};
+use hyperlock_core::{BreakKind, LockLevel, TimerState};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
@@ -15,6 +15,7 @@ use crate::theme::{
     FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
+use crate::updater::UpdateStatus;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
@@ -47,15 +48,19 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
 fn awaiting_decision_pill_view<'a>(
     app: &'a HyperlockApp,
     window_id: window::Id,
-    next_break: hyperlock_core::BreakKind,
+    next_break: BreakKind,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let break_mins = app.timer.break_duration_mins(next_break);
     let break_label = format!("Descanso {break_mins}m");
+    let (break_color, horizon_phase) = match next_break {
+        BreakKind::Short => (palette.break_accent, HorizonPhase::ShortBreak),
+        BreakKind::Long => (palette.long_break_accent, HorizonPhase::LongBreak),
+    };
     let dot_color = if palette.state_palette == StatePalette::Rainbow {
         rainbow_dot_color(app.rainbow_tick)
     } else {
-        palette.break_accent
+        break_color
     };
     let btn_fg = contrast_fg(palette.focus_accent);
 
@@ -123,7 +128,7 @@ fn awaiting_decision_pill_view<'a>(
     .padding([0, 12])
     .align_y(Alignment::Center);
 
-    let horizon = HorizonBar::view(1.0, HorizonPhase::Break, palette);
+    let horizon = HorizonBar::view(1.0, horizon_phase, palette);
 
     column![content_row, horizon]
         .width(Length::Fill)
@@ -218,14 +223,30 @@ fn idle_pill_view<'a>(
         palette,
     );
 
+    let has_pending_update = matches!(
+        app.update_status,
+        UpdateStatus::Available(_) | UpdateStatus::Downloaded { .. }
+    );
     let settings_btn = icon_tooltip(
-        button(icons::lucide(IconKind::Settings, palette.text_muted, 14.0))
-            .width(Length::Fixed(26.0))
-            .height(Length::Fixed(26.0))
-            .padding(6)
-            .style(header_icon_button_style(palette, false))
-            .on_press(Message::OpenConfigurator),
-        "Ajustes",
+        button(icons::lucide(
+            IconKind::Settings,
+            if has_pending_update {
+                palette.focus_accent
+            } else {
+                palette.text_muted
+            },
+            14.0,
+        ))
+        .width(Length::Fixed(26.0))
+        .height(Length::Fixed(26.0))
+        .padding(6)
+        .style(header_icon_button_style(palette, has_pending_update))
+        .on_press(Message::OpenConfigurator),
+        if has_pending_update {
+            "Ajustes · Actualización disponible"
+        } else {
+            "Ajustes"
+        },
         tooltip::Position::Left,
         palette,
     );
@@ -273,10 +294,14 @@ fn active_pill_view<'a>(
         let base_phase = match state {
             TimerState::Idle => HorizonPhase::Focus,
             TimerState::Focus { .. } => HorizonPhase::Focus,
-            TimerState::AwaitingDecision { .. } => HorizonPhase::Break,
+            TimerState::AwaitingDecision { next_break } => match next_break {
+                BreakKind::Short => HorizonPhase::ShortBreak,
+                BreakKind::Long => HorizonPhase::LongBreak,
+            },
             TimerState::FlowExtension { .. } => HorizonPhase::FlowExtension,
             TimerState::CircuitBreaker { .. } => HorizonPhase::CircuitBreaker,
-            TimerState::ShortBreak { .. } | TimerState::LongBreak { .. } => HorizonPhase::Break,
+            TimerState::ShortBreak { .. } => HorizonPhase::ShortBreak,
+            TimerState::LongBreak { .. } => HorizonPhase::LongBreak,
         };
         let color = if palette.state_palette == StatePalette::Rainbow
             && !matches!(state, TimerState::CircuitBreaker { .. } | TimerState::Idle)
@@ -286,9 +311,12 @@ fn active_pill_view<'a>(
             match state {
                 TimerState::Idle => palette.text_muted,
                 TimerState::Focus { .. } => palette.focus_accent,
-                TimerState::AwaitingDecision { .. }
-                | TimerState::ShortBreak { .. }
-                | TimerState::LongBreak { .. } => palette.break_accent,
+                TimerState::AwaitingDecision { next_break } => match next_break {
+                    BreakKind::Short => palette.break_accent,
+                    BreakKind::Long => palette.long_break_accent,
+                },
+                TimerState::ShortBreak { .. } => palette.break_accent,
+                TimerState::LongBreak { .. } => palette.long_break_accent,
                 TimerState::FlowExtension { .. } => palette.flow_accent,
                 TimerState::CircuitBreaker { .. } => palette.paused_accent,
             }
@@ -314,6 +342,8 @@ fn active_pill_view<'a>(
             IconKind::Coffee,
             if strict_reset_active {
                 palette.paused_accent
+            } else if matches!(state, TimerState::LongBreak { .. }) {
+                palette.long_break_accent
             } else {
                 palette.break_accent
             },

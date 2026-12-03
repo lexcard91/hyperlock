@@ -13,6 +13,9 @@ pub enum ThemePreference {
     System,
     Light,
     Dark,
+    Paper,
+    Midnight,
+    Nord,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -29,6 +32,7 @@ pub enum EndOfFocusAction {
 pub enum StatePalette {
     #[default]
     Standard,
+    Heatmap,
     TrafficLight,
     Monochrome,
     Rainbow,
@@ -371,6 +375,7 @@ auto_flow_extension = false
 
         for (raw, expected) in [
             ("standard", StatePalette::Standard),
+            ("heatmap", StatePalette::Heatmap),
             ("traffic_light", StatePalette::TrafficLight),
             ("monochrome", StatePalette::Monochrome),
             ("rainbow", StatePalette::Rainbow),
@@ -379,6 +384,19 @@ auto_flow_extension = false
             let parsed: AppConfig = toml::from_str(&format!("state_palette = \"{raw}\"\n"))
                 .expect("parse state_palette");
             assert_eq!(parsed.state_palette, expected);
+        }
+
+        for (raw, expected) in [
+            ("system", ThemePreference::System),
+            ("light", ThemePreference::Light),
+            ("dark", ThemePreference::Dark),
+            ("paper", ThemePreference::Paper),
+            ("midnight", ThemePreference::Midnight),
+            ("nord", ThemePreference::Nord),
+        ] {
+            let parsed: AppConfig =
+                toml::from_str(&format!("theme = \"{raw}\"\n")).expect("parse theme");
+            assert_eq!(parsed.theme, expected);
         }
     }
 

@@ -33,7 +33,8 @@ use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
 use crate::updater::{
-    check_latest_release, download_release_asset, UpdateStatus, REPO_RELEASES_URL,
+    check_latest_release, download_release_asset, launch_update_installer, UpdateStatus,
+    REPO_RELEASES_URL,
 };
 use crate::views;
 
@@ -174,8 +175,9 @@ pub enum Message {
     RulesExported(Result<Option<PathBuf>, String>),
     CheckForUpdates,
     UpdatesChecked(UpdateStatus),
-    DownloadUpdate,
+    DownloadAndInstallUpdate,
     UpdateDownloaded(Result<PathBuf, String>),
+    InstallDownloadedUpdate,
     OpenConfigFolder,
     OpenDataFolder,
     OpenBrainDumpFile,
@@ -251,6 +253,8 @@ pub struct HyperlockApp {
     pub service_status: ServiceStatus,
     pub service_action_in_progress: bool,
     pub update_status: UpdateStatus,
+    pub last_notified_update_tag: Option<String>,
+    pub auto_install_on_download: bool,
     pub rainbow_tick: u64,
     pub strict_break_notice_until: Option<Instant>,
 }
@@ -355,6 +359,8 @@ impl HyperlockApp {
             service_status: ServiceStatus::NotInstalled,
             service_action_in_progress: false,
             update_status: UpdateStatus::Checking,
+            last_notified_update_tag: None,
+            auto_install_on_download: false,
             rainbow_tick: 0,
             strict_break_notice_until: None,
         };
@@ -850,39 +856,49 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::CheckForUpdates => {
-                self.update_status = UpdateStatus::Checking;
-                spawn_update_check()
-            }
-            Message::UpdatesChecked(status) => {
-                self.update_status = status;
+                if !matches!(self.update_status, UpdateStatus::Downloading(_)) {
+                    self.update_status = UpdateStatus::Checking;
+                    return spawn_update_check();
+                }
                 Task::none()
             }
-            Message::DownloadUpdate => {
-                let UpdateStatus::Available(info) = self.update_status.clone() else {
+            Message::UpdatesChecked(status) => {
+                if matches!(
+                    self.update_status,
+                    UpdateStatus::Downloading(_) | UpdateStatus::Downloaded { .. }
+                ) {
                     return Task::none();
+                }
+                let notify_info = match &status {
+                    UpdateStatus::Available(info)
+                        if self.last_notified_update_tag.as_deref() != Some(info.tag.as_str()) =>
+                    {
+                        Some(info.clone())
+                    }
+                    _ => None,
                 };
-                let (Some(url), Some(name)) =
-                    (info.asset_download_url.clone(), info.asset_name.clone())
-                else {
-                    let _ = open_url_in_os(&info.html_url);
-                    return Task::none();
-                };
-                self.update_status = UpdateStatus::Downloading(info);
-                Task::perform(
-                    async move {
-                        match tokio::task::spawn_blocking(move || {
-                            download_release_asset(&url, &name, env!("CARGO_PKG_VERSION"))
-                        })
-                        .await
-                        {
-                            Ok(res) => res,
-                            Err(e) => Err(format!("Error de descarga: {e}")),
-                        }
-                    },
-                    Message::UpdateDownloaded,
-                )
+                self.update_status = status;
+                if let Some(info) = notify_info {
+                    self.last_notified_update_tag = Some(info.tag.clone());
+                    let platform = Arc::clone(&self.platform);
+                    let title = format!("Actualización disponible ({})", info.tag);
+                    let body = "Hay una nueva versión de Hyperlock en GitHub. Abre Configuración → Acerca de para descargar e instalar.".to_string();
+                    return Task::perform(
+                        async move {
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = platform.send_completion_notification(&title, &body);
+                            })
+                            .await;
+                        },
+                        |()| Message::CompletionAlertDispatched,
+                    );
+                }
+                Task::none()
             }
+            Message::DownloadAndInstallUpdate => self.start_update_download(true),
             Message::UpdateDownloaded(res) => {
+                let should_auto_install = self.auto_install_on_download;
+                self.auto_install_on_download = false;
                 match res {
                     Ok(saved_path) => {
                         let release = match &self.update_status {
@@ -897,14 +913,24 @@ impl HyperlockApp {
                         };
                         self.update_status = UpdateStatus::Downloaded {
                             release,
-                            saved_path,
+                            saved_path: saved_path.clone(),
                         };
                         self.set_status_banner("Actualización descargada");
+                        if should_auto_install {
+                            return self.launch_installer_and_exit(&saved_path);
+                        }
                     }
                     Err(err) => {
                         eprintln!("[hyperlock] update download failed: {err}");
                         self.update_status = UpdateStatus::Unavailable;
+                        self.set_status_banner("No se pudo descargar la actualización");
                     }
+                }
+                Task::none()
+            }
+            Message::InstallDownloadedUpdate => {
+                if let UpdateStatus::Downloaded { saved_path, .. } = self.update_status.clone() {
+                    return self.launch_installer_and_exit(&saved_path);
                 }
                 Task::none()
             }
@@ -1207,6 +1233,15 @@ impl HyperlockApp {
                     self.friction_window = None;
                 } else if Some(win_id) == self.braindump_window {
                     self.braindump_window = None;
+                }
+                Task::none()
+            }
+            SubscriptionEvent::UpdateCheckTick => {
+                if !matches!(
+                    self.update_status,
+                    UpdateStatus::Downloading(_) | UpdateStatus::Downloaded { .. }
+                ) {
+                    return spawn_update_check();
                 }
                 Task::none()
             }
@@ -1893,6 +1928,48 @@ impl HyperlockApp {
             window::gain_focus(id),
             text_input::focus(views::braindump::input_id()),
         ])
+    }
+
+    fn start_update_download(&mut self, auto_install: bool) -> Task<Message> {
+        let UpdateStatus::Available(info) = self.update_status.clone() else {
+            return Task::none();
+        };
+        let (Some(url), Some(name)) = (info.asset_download_url.clone(), info.asset_name.clone())
+        else {
+            self.auto_install_on_download = false;
+            let _ = open_url_in_os(&info.html_url);
+            return Task::none();
+        };
+        self.auto_install_on_download = auto_install;
+        self.update_status = UpdateStatus::Downloading(info);
+        Task::perform(
+            async move {
+                match tokio::task::spawn_blocking(move || {
+                    download_release_asset(&url, &name, env!("CARGO_PKG_VERSION"))
+                })
+                .await
+                {
+                    Ok(res) => res,
+                    Err(e) => Err(format!("Error de descarga: {e}")),
+                }
+            },
+            Message::UpdateDownloaded,
+        )
+    }
+
+    fn launch_installer_and_exit(&mut self, saved_path: &std::path::Path) -> Task<Message> {
+        let _ = self.lock_guard.deactivate();
+        match launch_update_installer(saved_path) {
+            Ok(true) => iced::exit(),
+            Ok(false) => {
+                self.set_status_banner("Instalador abierto");
+                Task::none()
+            }
+            Err(err) => {
+                self.set_status_banner(err);
+                Task::none()
+            }
+        }
     }
 }
 

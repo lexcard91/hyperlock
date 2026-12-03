@@ -28,6 +28,7 @@ pub enum SubscriptionEvent {
     },
     WindowUnfocused(window::Id),
     WindowClosed(window::Id),
+    UpdateCheckTick,
 }
 
 pub const TRAY_ID_TOGGLE_BUBBLE: &str = "toggle_bubble";
@@ -41,6 +42,7 @@ pub fn build_subscriptions(
 ) -> Subscription<SubscriptionEvent> {
     let mut subs = vec![
         timer_subscription(),
+        update_poll_subscription(),
         tray_subscription(),
         hotkey_subscription(),
         escape_key_subscription(),
@@ -56,6 +58,27 @@ pub fn build_subscriptions(
     }
 
     Subscription::batch(subs)
+}
+
+fn update_poll_subscription() -> Subscription<SubscriptionEvent> {
+    Subscription::run(|| {
+        stream::channel(4, |mut sender| async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(4 * 3600));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // Skip immediate first tick because initialization triggers an immediate check.
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                if sender
+                    .send(SubscriptionEvent::UpdateCheckTick)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    })
 }
 
 fn window_events_subscription() -> Subscription<SubscriptionEvent> {

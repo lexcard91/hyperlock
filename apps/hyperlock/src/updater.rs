@@ -8,6 +8,8 @@ use serde::Deserialize;
 pub const REPO_SLUG: &str = "lexcard91/hyperlock";
 pub const REPO_RELEASES_URL: &str = "https://github.com/lexcard91/hyperlock/releases";
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/lexcard91/hyperlock/releases/latest";
+const RELEASES_LIST_API: &str =
+    "https://api.github.com/repos/lexcard91/hyperlock/releases?per_page=5";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -135,14 +137,11 @@ pub fn select_asset_for_os<'a>(
         .map(|(_, a)| a)
 }
 
-pub fn parse_release_payload(
-    json_body: &str,
+fn evaluate_release_payload(
+    payload: GitHubReleasePayload,
     current_version: &str,
     target_os: &str,
 ) -> UpdateStatus {
-    let Ok(payload) = serde_json::from_str::<GitHubReleasePayload>(json_body) else {
-        return UpdateStatus::Unavailable;
-    };
     if payload.draft || payload.prerelease {
         return UpdateStatus::UpToDate;
     }
@@ -167,6 +166,32 @@ pub fn parse_release_payload(
     })
 }
 
+pub fn parse_release_payload(
+    json_body: &str,
+    current_version: &str,
+    target_os: &str,
+) -> UpdateStatus {
+    let Ok(payload) = serde_json::from_str::<GitHubReleasePayload>(json_body) else {
+        return UpdateStatus::Unavailable;
+    };
+    evaluate_release_payload(payload, current_version, target_os)
+}
+
+pub fn parse_releases_list_payload(
+    json_body: &str,
+    current_version: &str,
+    target_os: &str,
+) -> UpdateStatus {
+    let Ok(list) = serde_json::from_str::<Vec<GitHubReleasePayload>>(json_body) else {
+        return UpdateStatus::Unavailable;
+    };
+    if let Some(stable) = list.into_iter().find(|r| !r.draft && !r.prerelease) {
+        evaluate_release_payload(stable, current_version, target_os)
+    } else {
+        UpdateStatus::UpToDate
+    }
+}
+
 pub fn check_latest_release(current_version: &str) -> UpdateStatus {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(4))
@@ -174,13 +199,25 @@ pub fn check_latest_release(current_version: &str) -> UpdateStatus {
         .build();
 
     let ua = format!("hyperlock/{current_version}");
-    let resp = agent
+    if let Ok(response) = agent
         .get(LATEST_RELEASE_API)
         .set("User-Agent", &ua)
         .set("Accept", "application/vnd.github+json")
-        .call();
+        .call()
+    {
+        if response.status() == 200 {
+            if let Ok(body) = response.into_string() {
+                return parse_release_payload(&body, current_version, std::env::consts::OS);
+            }
+        }
+    }
 
-    let Ok(response) = resp else {
+    let Ok(response) = agent
+        .get(RELEASES_LIST_API)
+        .set("User-Agent", &ua)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+    else {
         return UpdateStatus::Unavailable;
     };
     if response.status() != 200 {
@@ -190,7 +227,7 @@ pub fn check_latest_release(current_version: &str) -> UpdateStatus {
         return UpdateStatus::Unavailable;
     };
 
-    parse_release_payload(&body, current_version, std::env::consts::OS)
+    parse_releases_list_payload(&body, current_version, std::env::consts::OS)
 }
 
 pub fn download_release_asset(
@@ -232,6 +269,68 @@ pub fn download_release_asset(
 
     fs::write(&dest, &bytes).map_err(|e| format!("No se pudo guardar actualización: {e}"))?;
     Ok(dest)
+}
+
+pub fn launch_update_installer(path: &std::path::Path) -> Result<bool, String> {
+    if !path.exists() {
+        return Err(format!("No se encontró el instalador: {}", path.display()));
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    #[cfg(target_os = "windows")]
+    {
+        if ext == "exe" {
+            std::process::Command::new(path)
+                .spawn()
+                .map_err(|e| format!("No se pudo ejecutar el instalador: {e}"))?;
+            return Ok(true);
+        }
+        if ext == "msi" {
+            std::process::Command::new("msiexec")
+                .arg("/i")
+                .arg(path)
+                .spawn()
+                .map_err(|e| format!("No se pudo ejecutar msiexec: {e}"))?;
+            return Ok(true);
+        }
+        let target = path.parent().unwrap_or(path);
+        std::process::Command::new("explorer")
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir la carpeta de descarga: {e}"))?;
+        return Ok(false);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = ext;
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el paquete: {e}"))?;
+        Ok(false)
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let _ = ext;
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("No se pudo abrir el instalador: {e}"))?;
+        Ok(false)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = ext;
+        Err("Instalación automática no soportada en este sistema".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +388,42 @@ mod tests {
         match parse_release_payload("not-json", "0.1.0", "windows") {
             UpdateStatus::Unavailable => {}
             other => panic!("expected Unavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_releases_list_fallback_skips_prerelease_and_draft() {
+        let json = r#"[
+            {
+                "tag_name": "v0.3.0-beta.1",
+                "html_url": "https://example.com/beta",
+                "draft": false,
+                "prerelease": true,
+                "assets": []
+            },
+            {
+                "tag_name": "v0.2.1",
+                "html_url": "https://example.com/v0.2.1",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                    {
+                        "name": "Hyperlock-0.2.1-windows-x64-setup.exe",
+                        "browser_download_url": "https://example.com/setup-0.2.1.exe"
+                    }
+                ]
+            }
+        ]"#;
+
+        match parse_releases_list_payload(json, "0.1.2", "windows") {
+            UpdateStatus::Available(info) => {
+                assert_eq!(info.tag, "v0.2.1");
+                assert_eq!(
+                    info.asset_name.as_deref(),
+                    Some("Hyperlock-0.2.1-windows-x64-setup.exe")
+                );
+            }
+            other => panic!("expected Available, got {other:?}"),
         }
     }
 }

@@ -13,7 +13,8 @@ pub enum HorizonPhase {
     FlowExtension,
     Paused,
     CircuitBreaker,
-    Break,
+    ShortBreak,
+    LongBreak,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -87,7 +88,8 @@ impl canvas::Program<Message> for HorizonBar {
                     HorizonPhase::Paused | HorizonPhase::CircuitBreaker => {
                         self.palette.paused_accent
                     }
-                    HorizonPhase::Break => self.palette.break_accent,
+                    HorizonPhase::ShortBreak => self.palette.break_accent,
+                    HorizonPhase::LongBreak => self.palette.long_break_accent,
                 };
                 frame.fill(&fill_path, color);
             }

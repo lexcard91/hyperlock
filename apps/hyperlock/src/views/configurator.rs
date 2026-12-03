@@ -17,7 +17,7 @@ use hyperlock_platform::ServiceStatus;
 use crate::app::{ConfigTab, HyperlockApp, Message, StateColorSlot, TimelineSegment};
 use crate::rules_io::QuickPack;
 use crate::theme::{
-    badge_button_style, capsule_style, ghost_button_style, glass_shell_style,
+    badge_button_style, capsule_style, contrast_fg, ghost_button_style, glass_shell_style,
     hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
     minimal_switch_knob_style, outline_button_style, primary_button_style,
     resolve_palette_preview_colors, rgb8, segmented_pill_style, shadcn_card_style,
@@ -60,47 +60,57 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     .padding([0, 16])
     .align_y(Alignment::Center);
 
-    let has_update_badge = matches!(app.update_status, UpdateStatus::Available(_));
-    let sidebar = container(
-        column![
-            sidebar_item(
-                ConfigTab::Focus,
-                "Enfoque",
-                IconKind::Clock,
-                false,
-                app.config_tab,
-                palette,
-            ),
-            sidebar_item(
-                ConfigTab::Blocks,
-                "Bloqueos",
-                IconKind::Shield,
-                false,
-                app.config_tab,
-                palette,
-            ),
-            sidebar_item(
-                ConfigTab::Appearance,
-                "Apariencia",
-                IconKind::Palette,
-                false,
-                app.config_tab,
-                palette,
-            ),
-            sidebar_item(
-                ConfigTab::About,
-                "Acerca de",
-                IconKind::Info,
-                has_update_badge,
-                app.config_tab,
-                palette,
-            ),
-        ]
-        .spacing(4),
-    )
-    .width(Length::Fixed(164.0))
-    .height(Length::Fill)
-    .padding([12, 10]);
+    let has_update_badge = matches!(
+        app.update_status,
+        UpdateStatus::Available(_) | UpdateStatus::Downloaded { .. }
+    );
+    let mut sidebar_col = column![
+        sidebar_item(
+            ConfigTab::Focus,
+            "Enfoque",
+            IconKind::Clock,
+            false,
+            app.config_tab,
+            palette,
+        ),
+        sidebar_item(
+            ConfigTab::Blocks,
+            "Bloqueos",
+            IconKind::Shield,
+            false,
+            app.config_tab,
+            palette,
+        ),
+        sidebar_item(
+            ConfigTab::Appearance,
+            "Apariencia",
+            IconKind::Palette,
+            false,
+            app.config_tab,
+            palette,
+        ),
+        sidebar_item(
+            ConfigTab::About,
+            "Acerca de",
+            IconKind::Info,
+            has_update_badge,
+            app.config_tab,
+            palette,
+        ),
+    ]
+    .spacing(4)
+    .height(Length::Fill);
+
+    if let Some(update_box) = sidebar_update_callout(app, palette) {
+        sidebar_col = sidebar_col
+            .push(Space::with_height(Length::Fill))
+            .push(update_box);
+    }
+
+    let sidebar = container(sidebar_col)
+        .width(Length::Fixed(164.0))
+        .height(Length::Fill)
+        .padding([12, 10]);
 
     let vertical_sep = container(Space::new(Length::Fixed(1.0), Length::Fill))
         .style(hairline_divider_style(palette));
@@ -207,17 +217,23 @@ fn sidebar_item<'a>(
     .align_y(Alignment::Center);
 
     if show_badge_dot {
+        let badge_fg = contrast_fg(palette.focus_accent);
         content = content.push(
-            container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0))).style(move |_| {
-                container::Style {
-                    background: Some(Background::Color(palette.focus_accent)),
-                    border: Border {
-                        radius: 4.0.into(),
-                        color: Color::TRANSPARENT,
-                        width: 0.0,
-                    },
-                    ..Default::default()
-                }
+            container(
+                text("Nuevo")
+                    .size(10)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(badge_fg),
+            )
+            .padding([1, 5])
+            .style(move |_| container::Style {
+                background: Some(Background::Color(palette.focus_accent)),
+                border: Border {
+                    radius: 999.0.into(),
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                },
+                ..Default::default()
             }),
         );
     }
@@ -228,6 +244,140 @@ fn sidebar_item<'a>(
         .style(sidebar_nav_button_style(palette, selected))
         .on_press(Message::SelectConfigTab(tab))
         .into()
+}
+
+fn sidebar_update_callout<'a>(
+    app: &'a HyperlockApp,
+    palette: ThemePalette,
+) -> Option<Element<'a, Message>> {
+    match &app.update_status {
+        UpdateStatus::Available(info) => {
+            let btn_fg = contrast_fg(palette.focus_accent);
+            let action_btn = if info.asset_download_url.is_some() {
+                button(
+                    row![
+                        icons::lucide(IconKind::Download, btn_fg, 11.0),
+                        text("Actualizar").size(11).font(FONT_UI_SEMIBOLD),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([5, 8])
+                .style(primary_button_style(
+                    palette,
+                    6.0,
+                    Some(palette.focus_accent),
+                ))
+                .on_press(Message::DownloadAndInstallUpdate)
+            } else {
+                button(
+                    text("Ver release")
+                        .size(11)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(btn_fg),
+                )
+                .width(Length::Fill)
+                .padding([5, 8])
+                .style(primary_button_style(
+                    palette,
+                    6.0,
+                    Some(palette.focus_accent),
+                ))
+                .on_press(Message::SelectConfigTab(ConfigTab::About))
+            };
+
+            Some(
+                container(
+                    column![
+                        text(format!("Versión {}", info.tag))
+                            .size(12)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_primary),
+                        text("Actualización disponible")
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_muted),
+                        action_btn,
+                    ]
+                    .spacing(6),
+                )
+                .width(Length::Fill)
+                .padding([9, 10])
+                .style(move |_| container::Style {
+                    text_color: Some(palette.text_primary),
+                    background: Some(Background::Color(palette.card_bg)),
+                    border: Border {
+                        color: Color {
+                            a: 0.55,
+                            ..palette.focus_accent
+                        },
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                })
+                .into(),
+            )
+        }
+        UpdateStatus::Downloading(info) => Some(
+            container(
+                column![
+                    text(format!("Descargando {}", info.tag))
+                        .size(12)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.focus_accent),
+                    text("Preparando instalador...")
+                        .size(11)
+                        .font(FONT_UI)
+                        .color(palette.text_muted),
+                ]
+                .spacing(3),
+            )
+            .width(Length::Fill)
+            .padding([9, 10])
+            .style(shadcn_card_style(palette, 8.0))
+            .into(),
+        ),
+        UpdateStatus::Downloaded { release, .. } => {
+            let btn_fg = contrast_fg(palette.break_accent);
+            Some(
+                container(
+                    column![
+                        text(format!("{} lista", release.tag))
+                            .size(12)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_primary),
+                        button(
+                            row![
+                                icons::lucide(IconKind::Download, btn_fg, 11.0),
+                                text("Instalar ahora")
+                                    .size(11)
+                                    .font(FONT_UI_SEMIBOLD)
+                                    .color(btn_fg),
+                            ]
+                            .spacing(5)
+                            .align_y(Alignment::Center),
+                        )
+                        .width(Length::Fill)
+                        .padding([5, 8])
+                        .style(primary_button_style(
+                            palette,
+                            6.0,
+                            Some(palette.break_accent),
+                        ))
+                        .on_press(Message::InstallDownloadedUpdate),
+                    ]
+                    .spacing(6),
+                )
+                .width(Length::Fill)
+                .padding([9, 10])
+                .style(shadcn_card_style(palette, 8.0))
+                .into(),
+            )
+        }
+        _ => None,
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -250,10 +400,7 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         TimelineSegment::LongBreak => (
             "Descanso largo",
             app.config.long_break_mins,
-            Color {
-                a: 0.55,
-                ..palette.break_accent
-            },
+            palette.long_break_accent,
         ),
         TimelineSegment::MaxFlow => (
             "Flow máx.",
@@ -949,7 +1096,18 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                     palette,
                 ),
                 theme_swatch("Claro", ThemePreference::Light, app.config.theme, palette),
+                theme_swatch("Papel", ThemePreference::Paper, app.config.theme, palette),
+            ]
+            .spacing(8),
+            row![
                 theme_swatch("Oscuro", ThemePreference::Dark, app.config.theme, palette),
+                theme_swatch(
+                    "Medianoche",
+                    ThemePreference::Midnight,
+                    app.config.theme,
+                    palette,
+                ),
+                theme_swatch("Nord", ThemePreference::Nord, app.config.theme, palette),
             ]
             .spacing(8),
         ]
@@ -1106,6 +1264,14 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             "Estándar",
             "Enfoque Teal · Flow Violeta · Descanso Esmeralda",
             StatePalette::Standard,
+            app,
+            palette,
+        ),
+        hairline(palette),
+        state_palette_row(
+            "Heatmap",
+            "Rojo Focus · Naranja Flow · Amarillo Corto · Verde Largo",
+            StatePalette::Heatmap,
             app,
             palette,
         ),
@@ -1516,18 +1682,26 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         }
         UpdateStatus::Available(info) => {
             if info.asset_download_url.is_some() {
+                let btn_fg = contrast_fg(palette.focus_accent);
                 update_actions = update_actions.push(
                     button(
                         row![
-                            icons::lucide(IconKind::Download, palette.accent_fg, 12.0),
-                            text("Descargar instalador").size(12).font(FONT_UI_SEMIBOLD),
+                            icons::lucide(IconKind::Download, btn_fg, 12.0),
+                            text("Descargar e instalar")
+                                .size(12)
+                                .font(FONT_UI_SEMIBOLD)
+                                .color(btn_fg),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
                     )
                     .padding([6, 11])
-                    .style(primary_button_style(palette, 6.0, None))
-                    .on_press(Message::DownloadUpdate),
+                    .style(primary_button_style(
+                        palette,
+                        6.0,
+                        Some(palette.focus_accent),
+                    ))
+                    .on_press(Message::DownloadAndInstallUpdate),
                 );
             }
             update_actions = update_actions.push(
@@ -1537,21 +1711,46 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                     .on_press(Message::OpenReleasesPage),
             );
         }
-        UpdateStatus::Downloaded { saved_path, .. } => {
+        UpdateStatus::Downloaded {
+            release,
+            saved_path,
+        } => {
             let p = saved_path.clone();
-            update_actions = update_actions.push(
-                button(
-                    row![
-                        icons::lucide(IconKind::FolderOpen, palette.accent_fg, 12.0),
-                        text("Abrir archivo").size(12).font(FONT_UI_SEMIBOLD),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
+            let btn_fg = contrast_fg(palette.break_accent);
+            update_actions = update_actions
+                .push(
+                    button(
+                        row![
+                            icons::lucide(IconKind::Download, btn_fg, 12.0),
+                            text(format!("Instalar {}", release.tag))
+                                .size(12)
+                                .font(FONT_UI_SEMIBOLD)
+                                .color(btn_fg),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 11])
+                    .style(primary_button_style(
+                        palette,
+                        6.0,
+                        Some(palette.break_accent),
+                    ))
+                    .on_press(Message::InstallDownloadedUpdate),
                 )
-                .padding([6, 11])
-                .style(primary_button_style(palette, 6.0, None))
-                .on_press(Message::OpenPathInOs(p)),
-            );
+                .push(
+                    button(
+                        row![
+                            icons::lucide(IconKind::FolderOpen, palette.text_muted, 12.0),
+                            text("Abrir archivo").size(12).font(FONT_UI_MEDIUM),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 10])
+                    .style(outline_button_style(palette, false))
+                    .on_press(Message::OpenPathInOs(p)),
+                );
         }
         UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Unavailable => {
             update_actions = update_actions.push(
@@ -1577,9 +1776,13 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 .font(FONT_UI_SEMIBOLD)
                 .color(palette.text_primary),
             text(status_text).size(12).font(FONT_UI).color(status_color),
+            text("Comprobación automática en GitHub Releases al iniciar y cada 4 h.")
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
             update_actions,
         ]
-        .spacing(8),
+        .spacing(7),
     )
     .width(Length::Fill)
     .padding([12, 12])
@@ -1705,10 +1908,7 @@ impl TimelineBar {
                 TimelineSegment::LongBreak,
                 x2,
                 w2,
-                Color {
-                    a: 0.55,
-                    ..self.palette.break_accent
-                },
+                self.palette.long_break_accent,
                 self.long_break_mins,
             ),
             (
@@ -2013,58 +2213,23 @@ fn theme_swatch<'a>(
     let selected = pref == active;
 
     let preview: Element<'a, Message> = match pref {
-        ThemePreference::Light => container(
-            container(Space::new(Length::Fill, Length::Fixed(10.0))).style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb8(24, 24, 27))),
-                border: Border {
-                    radius: 3.0.into(),
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                },
-                ..Default::default()
-            }),
-        )
-        .width(Length::Fill)
-        .height(Length::Fixed(42.0))
-        .padding(6)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb8(250, 250, 250))),
-            border: Border {
-                color: Color::from_rgb8(228, 228, 231),
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        })
-        .into(),
-        ThemePreference::Dark => container(
-            container(Space::new(Length::Fill, Length::Fixed(10.0))).style(|_| container::Style {
-                background: Some(Background::Color(Color::from_rgb8(250, 250, 250))),
-                border: Border {
-                    radius: 3.0.into(),
-                    color: Color::TRANSPARENT,
-                    width: 0.0,
-                },
-                ..Default::default()
-            }),
-        )
-        .width(Length::Fill)
-        .height(Length::Fixed(42.0))
-        .padding(6)
-        .style(|_| container::Style {
-            background: Some(Background::Color(Color::from_rgb8(9, 9, 11))),
-            border: Border {
-                color: Color::from_rgb8(39, 39, 42),
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..Default::default()
-        })
-        .into(),
+        ThemePreference::Light => {
+            swatch_single_preview((250, 250, 250), (228, 228, 231), (24, 24, 27))
+        }
+        ThemePreference::Paper => {
+            swatch_single_preview((249, 245, 235), (221, 211, 192), (41, 37, 36))
+        }
+        ThemePreference::Dark => swatch_single_preview((9, 9, 11), (39, 39, 42), (250, 250, 250)),
+        ThemePreference::Midnight => {
+            swatch_single_preview((11, 17, 32), (51, 65, 85), (248, 250, 252))
+        }
+        ThemePreference::Nord => {
+            swatch_single_preview((46, 52, 64), (76, 86, 106), (236, 239, 244))
+        }
         ThemePreference::System => row![
             container(Space::with_width(Length::Fill))
                 .width(Length::Fill)
-                .height(Length::Fixed(42.0))
+                .height(Length::Fixed(38.0))
                 .style(|_| container::Style {
                     background: Some(Background::Color(Color::from_rgb8(250, 250, 250))),
                     border: Border {
@@ -2081,7 +2246,7 @@ fn theme_swatch<'a>(
                 }),
             container(Space::with_width(Length::Fill))
                 .width(Length::Fill)
-                .height(Length::Fixed(42.0))
+                .height(Length::Fixed(38.0))
                 .style(|_| container::Style {
                     background: Some(Background::Color(Color::from_rgb8(9, 9, 11))),
                     border: Border {
@@ -2140,6 +2305,37 @@ fn theme_swatch<'a>(
     .padding(0)
     .style(ghost_button_style(palette))
     .on_press(Message::ConfigThemeChanged(pref))
+    .into()
+}
+
+fn swatch_single_preview<'a>(
+    bg: (u8, u8, u8),
+    border: (u8, u8, u8),
+    bar: (u8, u8, u8),
+) -> Element<'a, Message> {
+    container(
+        container(Space::new(Length::Fill, Length::Fixed(9.0))).style(move |_| container::Style {
+            background: Some(Background::Color(Color::from_rgb8(bar.0, bar.1, bar.2))),
+            border: Border {
+                radius: 3.0.into(),
+                color: Color::TRANSPARENT,
+                width: 0.0,
+            },
+            ..Default::default()
+        }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(38.0))
+    .padding(6)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(Color::from_rgb8(bg.0, bg.1, bg.2))),
+        border: Border {
+            color: Color::from_rgb8(border.0, border.1, border.2),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..Default::default()
+    })
     .into()
 }
 

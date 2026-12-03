@@ -82,6 +82,12 @@ pub fn resolve_palette_preview_colors(
             rgb8(16, 185, 129), // Emerald #10B981
             rgb8(217, 119, 6),  // Amber #D97706
         ),
+        StatePalette::Heatmap => (
+            rgb8(239, 68, 68),  // Rojo Focus #EF4444
+            rgb8(249, 115, 22), // Naranja Flow #F97316
+            rgb8(234, 179, 8),  // Amarillo Pausa corta #EAB308
+            rgb8(34, 197, 94),  // Verde Pausa larga #22C55E
+        ),
         StatePalette::TrafficLight => (
             rgb8(239, 68, 68),  // Red #EF4444
             rgb8(245, 158, 11), // Amber #F59E0B
@@ -145,8 +151,10 @@ pub struct ThemePalette {
     pub focus_accent: Color,
     pub flow_accent: Color,
     pub break_accent: Color,
+    pub long_break_accent: Color,
     pub paused_accent: Color,
     pub friction_accent: Color,
+    pub vibrancy_tint_rgba: (u8, u8, u8, u8),
 }
 
 impl ThemePalette {
@@ -155,18 +163,107 @@ impl ThemePalette {
         state_palette: StatePalette,
         custom: &CustomStateColors,
     ) -> Self {
-        let is_dark = match pref {
-            ThemePreference::Dark => true,
-            ThemePreference::Light => false,
-            ThemePreference::System => !matches!(dark_light::detect(), dark_light::Mode::Light),
+        let effective_pref = match pref {
+            ThemePreference::System => {
+                if matches!(dark_light::detect(), dark_light::Mode::Light) {
+                    ThemePreference::Light
+                } else {
+                    ThemePreference::Dark
+                }
+            }
+            other => other,
         };
+        let is_dark = matches!(
+            effective_pref,
+            ThemePreference::Dark | ThemePreference::Midnight | ThemePreference::Nord
+        );
 
-        let (focus_accent, flow_accent, break_accent, paused_accent) =
+        let (focus_accent, flow_accent, break_accent, fourth_color) =
             resolve_palette_preview_colors(state_palette, is_dark, custom);
+        let (long_break_accent, paused_accent) = match state_palette {
+            StatePalette::Heatmap => (
+                fourth_color,       // Verde #22C55E para pausa larga
+                rgb8(245, 158, 11), // Ámbar #F59E0B para pausado / circuit breaker
+            ),
+            StatePalette::Monochrome => (fourth_color, fourth_color),
+            _ => (
+                Color {
+                    a: 0.60,
+                    ..break_accent
+                },
+                fourth_color,
+            ),
+        };
         let friction_accent = rgb8(220, 38, 38); // #DC2626 Red
 
-        if is_dark {
-            Self {
+        match effective_pref {
+            ThemePreference::Midnight => Self {
+                is_dark: true,
+                state_palette,
+                accent: rgb8(248, 250, 252),
+                accent_fg: rgb8(11, 17, 32),
+                canvas_glass: rgba8(11, 17, 32, 0.82),
+                card_bg: rgba8(15, 23, 42, 0.84),
+                muted_bg: rgba8(30, 41, 59, 0.86),
+                border: rgba8(51, 65, 85, 0.85),
+                tonal_hover: rgba8(51, 65, 85, 0.72),
+                tonal_pressed: rgba8(71, 85, 105, 0.84),
+                tooltip_bg: rgba8(15, 23, 42, 0.96),
+                text_primary: rgb8(248, 250, 252),
+                text_muted: rgb8(148, 163, 184),
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+                vibrancy_tint_rgba: (11, 17, 32, 195),
+            },
+            ThemePreference::Nord => Self {
+                is_dark: true,
+                state_palette,
+                accent: rgb8(236, 239, 244),
+                accent_fg: rgb8(46, 52, 64),
+                canvas_glass: rgba8(46, 52, 64, 0.84),
+                card_bg: rgba8(59, 66, 82, 0.84),
+                muted_bg: rgba8(67, 76, 94, 0.88),
+                border: rgba8(76, 86, 106, 0.90),
+                tonal_hover: rgba8(76, 86, 106, 0.78),
+                tonal_pressed: rgba8(94, 105, 128, 0.86),
+                tooltip_bg: rgba8(46, 52, 64, 0.96),
+                text_primary: rgb8(236, 239, 244),
+                text_muted: rgb8(178, 187, 204),
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+                vibrancy_tint_rgba: (46, 52, 64, 195),
+            },
+            ThemePreference::Paper => Self {
+                is_dark: false,
+                state_palette,
+                accent: rgb8(41, 37, 36),
+                accent_fg: rgb8(249, 245, 235),
+                canvas_glass: rgba8(249, 245, 235, 0.84),
+                card_bg: rgba8(255, 252, 245, 0.82),
+                muted_bg: rgba8(240, 233, 218, 0.88),
+                border: rgba8(221, 211, 192, 0.90),
+                tonal_hover: rgba8(228, 219, 202, 0.82),
+                tonal_pressed: rgba8(214, 203, 184, 0.90),
+                tooltip_bg: rgba8(255, 252, 245, 0.96),
+                text_primary: rgb8(41, 37, 36),
+                text_muted: rgb8(120, 113, 108),
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+                vibrancy_tint_rgba: (249, 245, 235, 185),
+            },
+            ThemePreference::Dark | ThemePreference::System => Self {
                 is_dark: true,
                 state_palette,
                 accent: rgb8(250, 250, 250),         // Zinc-50 #FAFAFA
@@ -183,11 +280,12 @@ impl ThemePalette {
                 focus_accent,
                 flow_accent,
                 break_accent,
+                long_break_accent,
                 paused_accent,
                 friction_accent,
-            }
-        } else {
-            Self {
+                vibrancy_tint_rgba: (9, 9, 11, 185),
+            },
+            ThemePreference::Light => Self {
                 is_dark: false,
                 state_palette,
                 accent: rgb8(24, 24, 27),                 // Zinc-900 #18181B
@@ -204,18 +302,16 @@ impl ThemePalette {
                 focus_accent,
                 flow_accent,
                 break_accent,
+                long_break_accent,
                 paused_accent,
                 friction_accent,
-            }
+                vibrancy_tint_rgba: (250, 250, 250, 175),
+            },
         }
     }
 
     pub fn vibrancy_tint(&self) -> (u8, u8, u8, u8) {
-        if self.is_dark {
-            (9, 9, 11, 185)
-        } else {
-            (250, 250, 250, 175)
-        }
+        self.vibrancy_tint_rgba
     }
 }
 
