@@ -1,5 +1,5 @@
 use iced::font::{self, Font};
-use iced::widget::{button, container, scrollable, slider, text_input};
+use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
 
 use hyperlock_config::ThemePreference;
@@ -463,41 +463,6 @@ pub fn primary_button_style(
     }
 }
 
-/// Input inline sin borde ni fondo en reposo; fondo sutil solo en hover/focus.
-pub fn inline_input_style(
-    palette: ThemePalette,
-) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
-    move |_theme, status| {
-        let bg = match status {
-            text_input::Status::Active | text_input::Status::Disabled => Color::TRANSPARENT,
-            text_input::Status::Hovered | text_input::Status::Focused => palette.muted_bg,
-        };
-        text_input::Style {
-            background: Background::Color(bg),
-            border: Border {
-                color: if matches!(status, text_input::Status::Focused) {
-                    palette.border
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: if matches!(status, text_input::Status::Focused) {
-                    1.0
-                } else {
-                    0.0
-                },
-                radius: 6.0.into(),
-            },
-            icon: palette.text_muted,
-            placeholder: palette.text_muted,
-            value: palette.text_primary,
-            selection: Color {
-                a: 0.22,
-                ..palette.focus_accent
-            },
-        }
-    }
-}
-
 /// Input shadcn con borde 1px Zinc.
 pub fn shadcn_input_style(
     palette: ThemePalette,
@@ -530,33 +495,38 @@ pub fn shadcn_input_style(
     }
 }
 
-/// Slider limpio shadcn.
-pub fn shadcn_slider_style(
+/// Botón de navegación lateral shadcn para el Configurador.
+pub fn sidebar_nav_button_style(
     palette: ThemePalette,
-) -> impl Fn(&Theme, slider::Status) -> slider::Style {
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let handle_bg = match status {
-            slider::Status::Active => palette.accent,
-            slider::Status::Hovered | slider::Status::Dragged => palette.focus_accent,
+        let bg = if selected {
+            Some(Background::Color(palette.card_bg))
+        } else {
+            match status {
+                button::Status::Hovered => Some(Background::Color(palette.muted_bg)),
+                button::Status::Pressed => Some(Background::Color(palette.tonal_pressed)),
+                _ => None,
+            }
         };
-        slider::Style {
-            rail: slider::Rail {
-                backgrounds: (
-                    Background::Color(palette.accent),
-                    Background::Color(palette.border),
-                ),
-                width: 4.0,
-                border: Border {
-                    radius: 2.0.into(),
-                    ..NO_BORDER
+        button::Style {
+            background: bg,
+            text_color: if selected {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            },
+            border: Border {
+                color: if selected {
+                    palette.border
+                } else {
+                    Color::TRANSPARENT
                 },
+                width: if selected { 1.0 } else { 0.0 },
+                radius: 8.0.into(),
             },
-            handle: slider::Handle {
-                shape: slider::HandleShape::Circle { radius: 6.0 },
-                background: Background::Color(handle_bg),
-                border_width: 0.0,
-                border_color: Color::TRANSPARENT,
-            },
+            shadow: Shadow::default(),
         }
     }
 }

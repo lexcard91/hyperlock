@@ -1,16 +1,22 @@
+use std::collections::HashSet;
 use std::process::Command;
+use std::sync::Mutex;
 
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSScreen};
 use objc2_foundation::MainThreadMarker;
 use raw_window_handle::HasWindowHandle;
 
-use crate::{lookup_process_name, ActiveWindowInfo, PlatformProvider, WorkArea};
+use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
 
-pub struct MacOsPlatform;
+pub struct MacOsPlatform {
+    alert_volume_prev: Mutex<Option<u8>>,
+}
 
 impl MacOsPlatform {
     pub fn new() -> Self {
-        Self
+        Self {
+            alert_volume_prev: Mutex::new(None),
+        }
     }
 }
 
@@ -36,6 +42,46 @@ impl PlatformProvider for MacOsPlatform {
         })
     }
 
+    fn list_open_windows(&self) -> Vec<OpenAppInfo> {
+        let script = r#"var se = Application("System Events"); se.processes.whose({backgroundOnly: false})().map(function(p){ var t=""; try{ if(p.windows.length>0) t=p.windows[0].name(); }catch(e){} return p.name()+"||"+t; }).join("\n")"#;
+        let Ok(out) = Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", script])
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+
+        let mut seen = HashSet::new();
+        let mut apps = Vec::new();
+        let raw = String::from_utf8_lossy(&out.stdout);
+        for line in raw.lines() {
+            let Some((raw_app, raw_title)) = line.split_once("||") else {
+                continue;
+            };
+            let app_name = raw_app.trim().to_string();
+            let window_title = raw_title.trim().to_string();
+            let app_lower = app_name.to_lowercase();
+            if app_name.is_empty() || app_lower.contains("hyperlock") {
+                continue;
+            }
+            if seen.insert(app_lower) {
+                apps.push(OpenAppInfo {
+                    app_name,
+                    window_title: if window_title.is_empty() {
+                        app_name.clone()
+                    } else {
+                        window_title
+                    },
+                });
+            }
+        }
+        apps.sort_by(|a, b| a.app_name.to_lowercase().cmp(&b.app_name.to_lowercase()));
+        apps
+    }
+
     fn minimize_active_window(&self) -> Result<(), String> {
         let status = Command::new("osascript")
             .args([
@@ -53,38 +99,55 @@ impl PlatformProvider for MacOsPlatform {
     }
 
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String> {
-        let shortcut_name = if enabled {
-            "Turn On Focus"
-        } else {
-            "Turn Off Focus"
-        };
-        if let Ok(status) = Command::new("shortcuts")
-            .args(["run", shortcut_name])
-            .status()
-        {
-            if status.success() {
-                return Ok(());
+        let mut guard = self
+            .alert_volume_prev
+            .lock()
+            .map_err(|_| "macOS alert volume mutex poisoned".to_string())?;
+
+        if enabled {
+            if guard.is_none() {
+                let output = Command::new("osascript")
+                    .args(["-e", "alert volume of (get volume settings)"])
+                    .output()
+                    .map_err(|e| format!("failed to query macOS alert volume: {e}"))?;
+                if !output.status.success() {
+                    return Err(format!(
+                        "osascript query alert volume exited with {}",
+                        output.status
+                    ));
+                }
+                let prev = String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .parse::<u8>()
+                    .unwrap_or(100)
+                    .min(100);
+                *guard = Some(prev);
             }
-        }
 
-        let val = if enabled { "true" } else { "false" };
-        let status = Command::new("defaults")
-            .args([
-                "-currentHost",
-                "write",
-                "com.apple.notificationcenterui",
-                "doNotDisturb",
-                "-boolean",
-                val,
-            ])
-            .status()
-            .map_err(|e| format!("failed to toggle macOS Focus Mode: {e}"))?;
-
-        if status.success() {
-            let _ = Command::new("killall").arg("NotificationCenter").status();
-            Ok(())
+            let status = Command::new("osascript")
+                .args(["-e", "set volume alert volume 0"])
+                .status()
+                .map_err(|e| format!("failed to mute macOS alert volume: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("osascript mute alert volume exited with {status}"))
+            }
         } else {
-            Err(format!("defaults write doNotDisturb exited with {status}"))
+            let target = guard.take().unwrap_or(100).min(100);
+            let cmd = format!("set volume alert volume {target}");
+            let status = Command::new("osascript")
+                .args(["-e", &cmd])
+                .status()
+                .map_err(|e| format!("failed to restore macOS alert volume: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                *guard = Some(target);
+                Err(format!(
+                    "osascript restore alert volume exited with {status}"
+                ))
+            }
         }
     }
 

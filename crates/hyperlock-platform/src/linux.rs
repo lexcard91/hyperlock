@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -9,7 +9,7 @@ use x11rb::protocol::xproto::{
 };
 use zbus::zvariant::Value;
 
-use crate::{lookup_process_name, ActiveWindowInfo, PlatformProvider, WorkArea};
+use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
 
 pub struct LinuxPlatform {
     dnd_cookie: Mutex<Option<u32>>,
@@ -61,6 +61,115 @@ impl LinuxPlatform {
             process_id: pid,
         })
     }
+
+    fn list_open_windows_x11() -> Option<Vec<OpenAppInfo>> {
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots.get(screen_num)?.root;
+        let client_list_atom = conn
+            .intern_atom(false, b"_NET_CLIENT_LIST")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let wm_name_atom = conn
+            .intern_atom(false, b"_NET_WM_NAME")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let utf8_atom = conn
+            .intern_atom(false, b"UTF8_STRING")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let wm_pid_atom = conn
+            .intern_atom(false, b"_NET_WM_PID")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+
+        let list_reply = conn
+            .get_property(false, root, client_list_atom, AtomEnum::WINDOW, 0, 1024)
+            .ok()?
+            .reply()
+            .ok()?;
+        let win_ids = list_reply.value32()?;
+
+        let current_pid = std::process::id();
+        let mut seen = HashSet::new();
+        let mut apps = Vec::new();
+
+        for xwin in win_ids {
+            let title = read_x11_string(&conn, xwin, wm_name_atom, utf8_atom)
+                .or_else(|| {
+                    read_x11_string(
+                        &conn,
+                        xwin,
+                        u32::from(AtomEnum::WM_NAME),
+                        u32::from(AtomEnum::STRING),
+                    )
+                })
+                .unwrap_or_default();
+            if title.trim().is_empty() {
+                continue;
+            }
+
+            let pid = conn
+                .get_property(false, xwin, wm_pid_atom, AtomEnum::CARDINAL, 0, 1)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().and_then(|mut v| v.next()))
+                .unwrap_or(0);
+            if pid == current_pid {
+                continue;
+            }
+
+            let wm_class = read_x11_string(
+                &conn,
+                xwin,
+                u32::from(AtomEnum::WM_CLASS),
+                u32::from(AtomEnum::STRING),
+            )
+            .and_then(|raw| {
+                raw.split('\0')
+                    .filter(|s| !s.trim().is_empty())
+                    .next_back()
+                    .map(|s| s.trim().to_string())
+            });
+
+            let proc_name = if pid > 0 {
+                lookup_process_name(pid)
+            } else {
+                None
+            };
+            let app_name = proc_name.or(wm_class).unwrap_or_default();
+            let app_lower = app_name.to_lowercase();
+            if app_name.is_empty() || app_lower.contains("hyperlock") {
+                continue;
+            }
+            if seen.insert(app_lower) {
+                apps.push(OpenAppInfo {
+                    app_name,
+                    window_title: title.trim().to_string(),
+                });
+            }
+        }
+        Some(apps)
+    }
+}
+
+fn read_x11_string<C: Connection>(conn: &C, win: u32, prop: u32, prop_type: u32) -> Option<String> {
+    let reply = conn
+        .get_property(false, win, prop, prop_type, 0, 1024)
+        .ok()?
+        .reply()
+        .ok()?;
+    if reply.value.is_empty() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&reply.value).into_owned())
 }
 
 impl Default for LinuxPlatform {
@@ -86,6 +195,24 @@ impl PlatformProvider for LinuxPlatform {
         }
 
         Self::get_active_window_wayland_dbus()
+    }
+
+    fn list_open_windows(&self) -> Vec<OpenAppInfo> {
+        let mut apps = Self::list_open_windows_x11().unwrap_or_default();
+        if apps.is_empty() {
+            if let Some(active) = self.get_active_window() {
+                if !active.app_name.trim().is_empty()
+                    && !active.app_name.to_lowercase().contains("hyperlock")
+                {
+                    apps.push(OpenAppInfo {
+                        app_name: active.app_name,
+                        window_title: active.window_title,
+                    });
+                }
+            }
+        }
+        apps.sort_by(|a, b| a.app_name.to_lowercase().cmp(&b.app_name.to_lowercase()));
+        apps
     }
 
     fn minimize_active_window(&self) -> Result<(), String> {

@@ -1,3 +1,5 @@
+use std::fs::{self, OpenOptions};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,27 +12,33 @@ use iced::{window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
 
 use hyperlock_config::{
-    AppConfig, BlockRuleRecord, BubbleAnchor, Database, ListMode, NewBlockRule, NewFrictionLog,
-    RuleType, SessionRecord, ThemePreference,
+    default_config_path, default_db_path, AppConfig, BlockRuleRecord, BubbleAnchor, Database,
+    ListMode, NewBlockRule, NewFrictionLog, RuleType, SessionRecord, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
-    append_note, BlockDecision, BlockRule, BlockerEngine, LockLevel, RuleKind, RuleMode,
-    TimerConfig, TimerEngine, TimerEvent, TimerState, TimerTransition,
+    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, LockLevel,
+    RuleKind, RuleMode, TimerConfig, TimerEngine, TimerEvent, TimerTransition,
 };
-use hyperlock_platform::{default_platform_provider, ActiveLockGuard, PlatformProvider};
+use hyperlock_platform::{
+    default_platform_provider, open_path_in_os, open_url_in_os, ActiveLockGuard, OpenAppInfo,
+    PlatformProvider,
+};
 
-use crate::audio::AudioController;
+use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
+use crate::updater::{
+    check_latest_release, download_release_asset, UpdateStatus, REPO_RELEASES_URL,
+};
 use crate::views;
 
-const BUBBLE_IDLE_WIDTH: f32 = 348.0;
-const BUBBLE_IDLE_HEIGHT: f32 = 172.0;
-const BUBBLE_ACTIVE_WIDTH: f32 = 316.0;
-const BUBBLE_ACTIVE_HEIGHT: f32 = 52.0;
+const BUBBLE_WIDTH: f32 = 320.0;
+const BUBBLE_HEIGHT: f32 = 52.0;
+const CONFIGURATOR_WIDTH: f32 = 640.0;
+const CONFIGURATOR_HEIGHT: f32 = 500.0;
 const BUBBLE_MARGIN: f32 = 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +95,15 @@ pub enum TimelineSegment {
     MaxFlow,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConfigTab {
+    #[default]
+    Focus,
+    Blocks,
+    Appearance,
+    About,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Subscription(SubscriptionEvent),
@@ -96,9 +113,8 @@ pub enum Message {
     TogglePin,
     OpenConfigurator,
     CloseConfigurator,
-    ToggleBrownNoise,
+    SelectConfigTab(ConfigTab),
     ToggleShowSeconds,
-    TaskIntentChanged(String),
     SelectLockLevel(LockLevel),
     StartSession,
     ExtendFiveMinutes,
@@ -117,7 +133,6 @@ pub enum Message {
     ConfigToggleAutoFlow,
     ConfigThemeChanged(ThemePreference),
     ConfigBubbleAnchorChanged(BubbleAnchor),
-    ConfigBrownNoiseVolumeChanged(f32),
     ToggleHotkeyCapture,
     ToggleManualHotkeyEdit,
     ConfigHotkeyChanged(String),
@@ -127,7 +142,24 @@ pub enum Message {
     NewRuleModeChanged(RuleMode),
     NewRulePatternChanged(String),
     AddRule,
+    AddQuickRule(RuleKind, String),
+    ApplyQuickPack(QuickPack),
     DeleteRule(String),
+    RefreshOpenWindows,
+    OpenWindowsRefreshed(Vec<OpenAppInfo>),
+    ImportRules,
+    RulesImported(Result<Option<String>, String>),
+    ExportRules,
+    RulesExported(Result<Option<PathBuf>, String>),
+    CheckForUpdates,
+    UpdatesChecked(UpdateStatus),
+    DownloadUpdate,
+    UpdateDownloaded(Result<PathBuf, String>),
+    OpenConfigFolder,
+    OpenDataFolder,
+    OpenBrainDumpFile,
+    OpenReleasesPage,
+    OpenPathInOs(PathBuf),
     LocksActivated(Result<(), String>),
     LocksDeactivated(Result<(), String>),
     WindowPrepared,
@@ -141,6 +173,7 @@ pub struct FrictionState {
     pub challenge: String,
     pub challenge_input: String,
     pub paste_blocked_notice: bool,
+    pub pending_stop: bool,
 }
 
 pub struct HyperlockApp {
@@ -151,7 +184,6 @@ pub struct HyperlockApp {
     pub rules: Vec<BlockRule>,
     pub platform: Arc<dyn PlatformProvider>,
     pub lock_guard: Arc<ActiveLockGuard>,
-    pub audio: AudioController,
     pub hotkey_manager: Option<GlobalHotKeyManager>,
     pub registered_hotkey: Option<HotKey>,
 
@@ -165,6 +197,7 @@ pub struct HyperlockApp {
     pub is_pinned: bool,
 
     pub configurator_window: Option<window::Id>,
+    pub config_tab: ConfigTab,
     pub friction_window: Option<window::Id>,
     pub braindump_window: Option<window::Id>,
 
@@ -187,6 +220,10 @@ pub struct HyperlockApp {
     pub new_rule_kind: RuleKind,
     pub new_rule_mode: RuleMode,
     pub new_rule_pattern: String,
+
+    pub open_windows: Vec<OpenAppInfo>,
+    pub refreshing_open_windows: bool,
+    pub update_status: UpdateStatus,
 }
 
 impl HyperlockApp {
@@ -226,7 +263,7 @@ impl HyperlockApp {
         let _ = platform.configure_resident_app();
         if let Err(err) = platform.recover_pending_dnd() {
             eprintln!("[hyperlock] recover_pending_dnd failed: {err}");
-            status_banner = Some(format!("Recuperación de No molestar: {err}"));
+            status_banner = Some(format!("Recuperación de silencio: {err}"));
         }
         let palette = ThemePalette::resolve(config.theme);
 
@@ -235,9 +272,8 @@ impl HyperlockApp {
             status_banner = Some(err);
         }
 
-        let audio = AudioController::new(config.brown_noise_volume);
         let quick_preset = QuickPreset::from_mins(config.focus_duration_mins);
-        let selected_focus_mins = quick_preset.mins().unwrap_or(config.focus_duration_mins);
+        let selected_focus_mins = config.focus_duration_mins;
         let banner_expires_at = status_banner
             .as_ref()
             .map(|_| Instant::now() + Duration::from_secs(4));
@@ -250,7 +286,6 @@ impl HyperlockApp {
             rules,
             platform,
             lock_guard,
-            audio,
             hotkey_manager,
             registered_hotkey,
             palette,
@@ -261,6 +296,7 @@ impl HyperlockApp {
             bubble_hidden_by_blur_at: None,
             is_pinned: false,
             configurator_window: None,
+            config_tab: ConfigTab::Focus,
             friction_window: None,
             braindump_window: None,
             quick_preset,
@@ -279,10 +315,24 @@ impl HyperlockApp {
             new_rule_kind: RuleKind::Domain,
             new_rule_mode: RuleMode::Blacklist,
             new_rule_pattern: String::new(),
+            open_windows: Vec::new(),
+            refreshing_open_windows: false,
+            update_status: UpdateStatus::Checking,
         };
 
         let open_task = app.open_bubble_window();
-        (app, open_task)
+        let update_task = spawn_update_check();
+        (app, Task::batch([open_task, update_task]))
+    }
+
+    pub fn idle_clock_label(&self) -> String {
+        if self.quick_preset == QuickPreset::Flow {
+            "∞ Flow".to_string()
+        } else if self.config.show_seconds {
+            format!("{:02}:00", self.selected_focus_mins)
+        } else {
+            format!("{}m", self.selected_focus_mins)
+        }
     }
 
     pub fn title(&self, window_id: window::Id) -> String {
@@ -349,21 +399,19 @@ impl HyperlockApp {
                     Task::none()
                 }
             }
-            Message::ToggleBrownNoise => {
-                if !self.audio.is_audio_available() {
-                    self.set_status_banner("Dispositivo de audio no disponible");
-                } else {
-                    self.audio.toggle();
+            Message::SelectConfigTab(tab) => {
+                self.config_tab = tab;
+                if tab != ConfigTab::Appearance {
+                    self.capturing_hotkey = false;
+                }
+                if tab == ConfigTab::Blocks && self.open_windows.is_empty() {
+                    return self.spawn_refresh_open_windows();
                 }
                 Task::none()
             }
             Message::ToggleShowSeconds => {
                 self.config.show_seconds = !self.config.show_seconds;
                 let _ = self.config.save();
-                Task::none()
-            }
-            Message::TaskIntentChanged(val) => {
-                self.task_intent = val;
                 Task::none()
             }
             Message::SelectLockLevel(level) => {
@@ -387,6 +435,23 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::StopSession => {
+                if self.timer.is_lock_active() {
+                    let challenge = if self.timer.lock_level() == LockLevel::Level2 {
+                        generate_challenge()
+                    } else {
+                        String::new()
+                    };
+                    self.friction = FrictionState {
+                        target: "Detener sesión".to_string(),
+                        elapsed_secs: 0,
+                        reason_input: String::new(),
+                        challenge,
+                        challenge_input: String::new(),
+                        paste_blocked_notice: false,
+                        pending_stop: true,
+                    };
+                    return self.open_friction_window();
+                }
                 self.timer.handle(TimerEvent::Stop);
                 self.finish_active_session()
             }
@@ -486,12 +551,6 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
-            Message::ConfigBrownNoiseVolumeChanged(vol) => {
-                self.config.brown_noise_volume = vol.clamp(0.0, 1.0);
-                self.audio.set_volume(self.config.brown_noise_volume);
-                let _ = self.config.save();
-                Task::none()
-            }
             Message::ToggleHotkeyCapture => {
                 self.capturing_hotkey = !self.capturing_hotkey;
                 if self.capturing_hotkey {
@@ -531,19 +590,8 @@ impl HyperlockApp {
             Message::AddRule => {
                 let raw = self.new_rule_pattern.trim().to_string();
                 if !raw.is_empty() {
-                    let rule_type = match self.new_rule_kind {
-                        RuleKind::Domain => RuleType::Domain,
-                        RuleKind::App => RuleType::App,
-                    };
-                    let list_mode = match self.new_rule_mode {
-                        RuleMode::Blacklist => ListMode::Blacklist,
-                        RuleMode::Allowlist => ListMode::Allowlist,
-                    };
-                    if let Err(err) = self.db.add_block_rule(&NewBlockRule {
-                        rule_type,
-                        pattern: raw,
-                        list_mode,
-                    }) {
+                    if let Err(err) = self.insert_rule(self.new_rule_kind, &raw, self.new_rule_mode)
+                    {
                         self.set_status_banner(format!("Regla inválida: {err}"));
                     } else {
                         self.new_rule_pattern.clear();
@@ -552,9 +600,241 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
+            Message::AddQuickRule(kind, pattern) => {
+                if let Err(err) = self.insert_rule(kind, &pattern, self.new_rule_mode) {
+                    self.set_status_banner(format!("No se pudo agregar: {err}"));
+                } else {
+                    self.reload_rules();
+                    self.set_status_banner(format!("Agregado: {pattern}"));
+                }
+                Task::none()
+            }
+            Message::ApplyQuickPack(pack) => {
+                let mut added = 0usize;
+                for (kind, pattern) in pack.entries() {
+                    let already_present = self.rules.iter().any(|r| {
+                        r.kind == *kind
+                            && r.mode == self.new_rule_mode
+                            && r.pattern.eq_ignore_ascii_case(pattern)
+                    });
+                    if !already_present
+                        && self.insert_rule(*kind, pattern, self.new_rule_mode).is_ok()
+                    {
+                        added += 1;
+                    }
+                }
+                self.reload_rules();
+                self.set_status_banner(format!("{}: +{} reglas", pack.label(), added));
+                Task::none()
+            }
             Message::DeleteRule(pattern) => {
                 let _ = self.db.delete_block_rule_by_pattern(&pattern);
                 self.reload_rules();
+                Task::none()
+            }
+            Message::RefreshOpenWindows => self.spawn_refresh_open_windows(),
+            Message::OpenWindowsRefreshed(apps) => {
+                self.refreshing_open_windows = false;
+                self.open_windows = apps;
+                Task::none()
+            }
+            Message::ImportRules => Task::perform(
+                async {
+                    match tokio::task::spawn_blocking(move || {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("Listas de reglas", &["txt", "csv"])
+                            .pick_file();
+                        let Some(path) = picked else {
+                            return Ok(None);
+                        };
+                        fs::read_to_string(&path)
+                            .map(Some)
+                            .map_err(|e| format!("Error leyendo archivo: {e}"))
+                    })
+                    .await
+                    {
+                        Ok(res) => res,
+                        Err(e) => Err(format!("Error abriendo selector: {e}")),
+                    }
+                },
+                Message::RulesImported,
+            ),
+            Message::RulesImported(res) => {
+                match res {
+                    Ok(Some(raw)) => {
+                        let entries =
+                            parse_rules_text(&raw, self.new_rule_kind, self.new_rule_mode);
+                        let mut imported = 0usize;
+                        for (kind, pat, mode) in entries {
+                            let exists = self.rules.iter().any(|r| {
+                                r.kind == kind
+                                    && r.mode == mode
+                                    && r.pattern.eq_ignore_ascii_case(&pat)
+                            });
+                            if !exists && self.insert_rule(kind, &pat, mode).is_ok() {
+                                imported += 1;
+                            }
+                        }
+                        self.reload_rules();
+                        self.set_status_banner(format!("Importadas {imported} reglas"));
+                    }
+                    Ok(None) => {}
+                    Err(err) => self.set_status_banner(err),
+                }
+                Task::none()
+            }
+            Message::ExportRules => {
+                let csv = format_rules_csv(&self.rules);
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || {
+                            let picked = rfd::FileDialog::new()
+                                .add_filter("CSV", &["csv"])
+                                .add_filter("Texto", &["txt"])
+                                .set_file_name("hyperlock-rules.csv")
+                                .save_file();
+                            let Some(path) = picked else {
+                                return Ok(None);
+                            };
+                            fs::write(&path, csv)
+                                .map(|()| Some(path))
+                                .map_err(|e| format!("Error exportando lista: {e}"))
+                        })
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(e) => Err(format!("Error guardando exportación: {e}")),
+                        }
+                    },
+                    Message::RulesExported,
+                )
+            }
+            Message::RulesExported(res) => {
+                match res {
+                    Ok(Some(_)) => self.set_status_banner("Lista exportada"),
+                    Ok(None) => {}
+                    Err(err) => self.set_status_banner(err),
+                }
+                Task::none()
+            }
+            Message::CheckForUpdates => {
+                self.update_status = UpdateStatus::Checking;
+                spawn_update_check()
+            }
+            Message::UpdatesChecked(status) => {
+                self.update_status = status;
+                Task::none()
+            }
+            Message::DownloadUpdate => {
+                let UpdateStatus::Available(info) = self.update_status.clone() else {
+                    return Task::none();
+                };
+                let (Some(url), Some(name)) =
+                    (info.asset_download_url.clone(), info.asset_name.clone())
+                else {
+                    let _ = open_url_in_os(&info.html_url);
+                    return Task::none();
+                };
+                self.update_status = UpdateStatus::Downloading(info);
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || {
+                            download_release_asset(&url, &name, env!("CARGO_PKG_VERSION"))
+                        })
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(e) => Err(format!("Error de descarga: {e}")),
+                        }
+                    },
+                    Message::UpdateDownloaded,
+                )
+            }
+            Message::UpdateDownloaded(res) => {
+                match res {
+                    Ok(saved_path) => {
+                        let release = match &self.update_status {
+                            UpdateStatus::Downloading(info) => info.clone(),
+                            _ => crate::updater::ReleaseInfo {
+                                tag: String::new(),
+                                version: String::new(),
+                                html_url: REPO_RELEASES_URL.to_string(),
+                                asset_name: None,
+                                asset_download_url: None,
+                            },
+                        };
+                        self.update_status = UpdateStatus::Downloaded {
+                            release,
+                            saved_path,
+                        };
+                        self.set_status_banner("Actualización descargada");
+                    }
+                    Err(err) => {
+                        eprintln!("[hyperlock] update download failed: {err}");
+                        self.update_status = UpdateStatus::Unavailable;
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenConfigFolder => {
+                match default_config_path() {
+                    Ok(path) => {
+                        let dir = path.parent().unwrap_or(&path);
+                        let _ = fs::create_dir_all(dir);
+                        if let Err(err) = open_path_in_os(dir) {
+                            self.set_status_banner(err);
+                        }
+                    }
+                    Err(err) => self.set_status_banner(err.to_string()),
+                }
+                Task::none()
+            }
+            Message::OpenDataFolder => {
+                match default_db_path() {
+                    Ok(path) => {
+                        let dir = path.parent().unwrap_or(&path);
+                        let _ = fs::create_dir_all(dir);
+                        if let Err(err) = open_path_in_os(dir) {
+                            self.set_status_banner(err);
+                        }
+                    }
+                    Err(err) => self.set_status_banner(err.to_string()),
+                }
+                Task::none()
+            }
+            Message::OpenBrainDumpFile => {
+                match default_brain_dump_path() {
+                    Ok(path) => {
+                        if let Some(parent) = path.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        if !path.exists() {
+                            let _ = OpenOptions::new().create(true).append(true).open(&path);
+                        }
+                        if let Err(err) = open_path_in_os(&path) {
+                            self.set_status_banner(err);
+                        }
+                    }
+                    Err(err) => self.set_status_banner(err.to_string()),
+                }
+                Task::none()
+            }
+            Message::OpenReleasesPage => {
+                let url = match &self.update_status {
+                    UpdateStatus::Available(info)
+                    | UpdateStatus::Downloading(info)
+                    | UpdateStatus::Downloaded { release: info, .. } => info.html_url.as_str(),
+                    _ => REPO_RELEASES_URL,
+                };
+                if let Err(err) = open_url_in_os(url) {
+                    self.set_status_banner(err);
+                }
+                Task::none()
+            }
+            Message::OpenPathInOs(path) => {
+                if let Err(err) = open_path_in_os(&path) {
+                    self.set_status_banner(err);
+                }
                 Task::none()
             }
             Message::LocksActivated(res) => {
@@ -590,6 +870,42 @@ impl HyperlockApp {
         } else {
             views::bubble::view(self, window_id)
         }
+    }
+
+    fn insert_rule(
+        &self,
+        kind: RuleKind,
+        pattern: &str,
+        mode: RuleMode,
+    ) -> Result<(), hyperlock_config::ConfigError> {
+        let rule_type = match kind {
+            RuleKind::Domain => RuleType::Domain,
+            RuleKind::App => RuleType::App,
+        };
+        let list_mode = match mode {
+            RuleMode::Blacklist => ListMode::Blacklist,
+            RuleMode::Allowlist => ListMode::Allowlist,
+        };
+        self.db
+            .add_block_rule(&NewBlockRule {
+                rule_type,
+                pattern: pattern.trim().to_string(),
+                list_mode,
+            })
+            .map(|_| ())
+    }
+
+    fn spawn_refresh_open_windows(&mut self) -> Task<Message> {
+        self.refreshing_open_windows = true;
+        let platform = Arc::clone(&self.platform);
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || platform.list_open_windows())
+                    .await
+                    .unwrap_or_default()
+            },
+            Message::OpenWindowsRefreshed,
+        )
     }
 
     fn set_status_banner(&mut self, msg: impl Into<String>) {
@@ -687,6 +1003,7 @@ impl HyperlockApp {
                     self.capturing_hotkey = false;
                     self.configurator_window = None;
                 } else if Some(win_id) == self.friction_window {
+                    self.friction.pending_stop = false;
                     self.friction_window = None;
                 } else if Some(win_id) == self.braindump_window {
                     self.braindump_window = None;
@@ -747,7 +1064,6 @@ impl HyperlockApp {
             LockLevel::try_from(self.config.default_lock_level).unwrap_or(LockLevel::Level1);
         self.timer.set_lock_level(default_lock);
         self.sync_config_to_timer();
-        self.audio.set_volume(self.config.brown_noise_volume);
 
         let hotkey = self.config.brain_dump_hotkey.clone();
         self.apply_and_save_hotkey(&hotkey);
@@ -786,11 +1102,7 @@ impl HyperlockApp {
     }
 
     fn start_session(&mut self) -> Task<Message> {
-        let intent = if self.task_intent.trim().is_empty() {
-            "Sesión de enfoque".to_string()
-        } else {
-            self.task_intent.trim().to_string()
-        };
+        let intent = "Sesión de enfoque".to_string();
         self.task_intent = intent.clone();
 
         let level = self.timer.lock_level();
@@ -817,6 +1129,7 @@ impl HyperlockApp {
             self.active_session_id = Some(session_id);
         }
 
+        // Optimistic immediate timer & UI update (<16ms) before spawning OS/hosts tasks.
         self.bubble_hovered = false;
         self.last_valid_activity_at = Some(Instant::now());
         self.bypassed_grace = None;
@@ -832,7 +1145,7 @@ impl HyperlockApp {
 
         let domains = self.blocker.blacklisted_domains();
         let guard = Arc::clone(&self.lock_guard);
-        let activate_task = Task::perform(
+        Task::perform(
             async move {
                 match tokio::task::spawn_blocking(move || guard.activate(&domains)).await {
                     Ok(res) => res,
@@ -840,9 +1153,7 @@ impl HyperlockApp {
                 }
             },
             Message::LocksActivated,
-        );
-
-        Task::batch([self.sync_bubble_geometry(), activate_task])
+        )
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
@@ -934,6 +1245,7 @@ impl HyperlockApp {
                     challenge,
                     challenge_input: String::new(),
                     paste_blocked_notice: false,
+                    pending_stop: false,
                 };
 
                 self.open_friction_window()
@@ -958,6 +1270,12 @@ impl HyperlockApp {
         }
 
         self.log_friction_event(true);
+        if self.friction.pending_stop {
+            self.friction.pending_stop = false;
+            self.timer.handle(TimerEvent::Stop);
+            return self.finish_active_session();
+        }
+
         self.bypassed_grace = Some((
             self.friction.target.clone(),
             Instant::now() + Duration::from_secs(60),
@@ -971,6 +1289,7 @@ impl HyperlockApp {
     }
 
     fn return_to_focus_from_friction(&mut self) -> Task<Message> {
+        self.friction.pending_stop = false;
         self.log_friction_event(false);
         if let Some(id) = self.friction_window.take() {
             window::close(id)
@@ -998,6 +1317,7 @@ impl HyperlockApp {
 
     fn finish_active_session(&mut self) -> Task<Message> {
         self.bubble_hovered = false;
+        self.friction.pending_stop = false;
         if let Some(session_id) = self.active_session_id.take() {
             let focus_mins = i64::try_from(self.timer.session_focus_secs() / 60).unwrap_or(0);
             let flow_mins = i64::try_from(self.timer.session_flow_secs() / 60).unwrap_or(0);
@@ -1005,10 +1325,7 @@ impl HyperlockApp {
                 self.db
                     .end_session(&session_id, focus_mins, flow_mins, &Utc::now().to_rfc3339());
         }
-        Task::batch([
-            self.release_locks_and_close_friction(),
-            self.sync_bubble_geometry(),
-        ])
+        self.release_locks_and_close_friction()
     }
 
     fn release_locks_and_close_friction(&mut self) -> Task<Message> {
@@ -1044,11 +1361,7 @@ impl HyperlockApp {
     }
 
     fn current_bubble_size(&self) -> Size {
-        if matches!(self.timer.state(), TimerState::Idle) {
-            Size::new(BUBBLE_IDLE_WIDTH, BUBBLE_IDLE_HEIGHT)
-        } else {
-            Size::new(BUBBLE_ACTIVE_WIDTH, BUBBLE_ACTIVE_HEIGHT)
-        }
+        Size::new(BUBBLE_WIDTH, BUBBLE_HEIGHT)
     }
 
     fn sync_bubble_geometry(&self) -> Task<Message> {
@@ -1189,10 +1502,14 @@ impl HyperlockApp {
 
     fn open_configurator_window(&mut self) -> Task<Message> {
         if let Some(id) = self.configurator_window {
-            return window::gain_focus(id);
+            let focus = window::gain_focus(id);
+            if self.config_tab == ConfigTab::Blocks {
+                return Task::batch([focus, self.spawn_refresh_open_windows()]);
+            }
+            return focus;
         }
         let settings = resident_window_settings(
-            Size::new(460.0, 540.0),
+            Size::new(CONFIGURATOR_WIDTH, CONFIGURATOR_HEIGHT),
             window::Position::Centered,
             window::Level::Normal,
         );
@@ -1200,12 +1517,16 @@ impl HyperlockApp {
         self.configurator_window = Some(id);
         let platform = self.platform.clone();
         let tint = self.palette.vibrancy_tint();
-        Task::batch([
+        let mut tasks = vec![
             task.then(move |opened_id| {
                 apply_resident_window_effects(opened_id, platform.clone(), tint)
             }),
             window::gain_focus(id),
-        ])
+        ];
+        if self.config_tab == ConfigTab::Blocks {
+            tasks.push(self.spawn_refresh_open_windows());
+        }
+        Task::batch(tasks)
     }
 
     fn open_friction_window(&mut self) -> Task<Message> {
@@ -1253,6 +1574,22 @@ impl HyperlockApp {
             text_input::focus(views::braindump::input_id()),
         ])
     }
+}
+
+fn spawn_update_check() -> Task<Message> {
+    Task::perform(
+        async {
+            match tokio::task::spawn_blocking(move || {
+                check_latest_release(env!("CARGO_PKG_VERSION"))
+            })
+            .await
+            {
+                Ok(status) => status,
+                Err(_) => UpdateStatus::Unavailable,
+            }
+        },
+        Message::UpdatesChecked,
+    )
 }
 
 fn is_modifier_only_key(key: &keyboard::Key) -> bool {

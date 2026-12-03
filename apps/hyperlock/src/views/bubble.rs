@@ -1,77 +1,100 @@
-use iced::widget::{button, column, container, mouse_area, row, text, text_input, tooltip, Space};
-use iced::{window, Alignment, Background, Border, Color, Element, Length, Shadow};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{button, canvas, column, container, mouse_area, row, text, tooltip, Space};
+use iced::{
+    event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
+    Renderer, Shadow, Theme,
+};
 
 use hyperlock_core::{LockLevel, TimerState};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
     bubble_shell_style, capsule_style, ghost_button_style, header_icon_button_style,
-    inline_input_style, primary_button_style, segmented_pill_style, tooltip_box_style,
-    ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    primary_button_style, segmented_pill_style, tooltip_box_style, ThemePalette,
+    FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
-use crate::views::dial::FocusDial;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let palette = app.palette;
     let level = app.timer.lock_level();
 
-    let (body, radius) = if matches!(app.timer.state(), TimerState::Idle) {
-        (idle_view(app, window_id, palette), 16.0)
+    let body = if matches!(app.timer.state(), TimerState::Idle) {
+        idle_pill_view(app, window_id, palette)
     } else {
-        (active_pill_view(app, window_id, palette), 26.0)
+        active_pill_view(app, window_id, palette)
     };
 
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(bubble_shell_style(palette, radius, level))
+        .style(bubble_shell_style(palette, 26.0, level))
         .into()
 }
 
-fn idle_view<'a>(
+fn idle_pill_view<'a>(
     app: &'a HyperlockApp,
     window_id: window::Id,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    // Fila 1 (28px): Input inline sin borde + 3 botones ghost icon (Audio, Pin, Settings)
-    let intent_input = text_input("¿En qué vas a trabajar?", &app.task_intent)
-        .on_input(Message::TaskIntentChanged)
-        .on_submit(Message::StartSession)
-        .font(FONT_UI)
-        .padding([4, 6])
-        .size(13)
-        .width(Length::Fill)
-        .style(inline_input_style(palette));
+    let current_level = app.timer.lock_level();
+    let lock_selector = container(
+        row![
+            lock_icon_segment(
+                "Suave · 10s + motivo",
+                IconKind::ShieldAlert,
+                LockLevel::Level1,
+                current_level,
+                palette,
+            ),
+            lock_icon_segment(
+                "Firme · Reto manual",
+                IconKind::Lock,
+                LockLevel::Level2,
+                current_level,
+                palette,
+            ),
+            lock_icon_segment(
+                "Bóveda · Solo permitidos",
+                IconKind::ShieldCheck,
+                LockLevel::Level3,
+                current_level,
+                palette,
+            ),
+        ]
+        .spacing(2)
+        .align_y(Alignment::Center),
+    )
+    .height(Length::Fixed(28.0))
+    .padding(2)
+    .style(capsule_style(palette, 8.0));
 
-    let audio_active = app.audio.is_playing();
-    let audio_btn = icon_tooltip(
-        button(icons::lucide(
-            if audio_active {
-                IconKind::Volume2
-            } else {
-                IconKind::VolumeX
-            },
-            if audio_active {
-                palette.focus_accent
-            } else {
-                palette.text_muted
-            },
-            15.0,
-        ))
-        .width(Length::Fixed(26.0))
-        .height(Length::Fixed(26.0))
-        .padding(5)
-        .style(header_icon_button_style(palette, audio_active))
-        .on_press(Message::ToggleBrownNoise),
-        if audio_active {
-            "Silenciar ruido marrón"
-        } else {
-            "Ruido marrón"
-        },
+    let left_drag =
+        mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(Message::DragWindow(window_id));
+
+    let center_clock = canvas(IdleClockCanvas {
+        label: app.idle_clock_label(),
         palette,
-    );
+    })
+    .width(Length::Fixed(74.0))
+    .height(Length::Fixed(30.0));
+
+    let right_drag =
+        mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(Message::DragWindow(window_id));
+
+    let play_btn = button(
+        container(icons::lucide(IconKind::Play, palette.accent_fg, 13.0))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(30.0))
+    .height(Length::Fixed(30.0))
+    .padding(0)
+    .style(primary_button_style(palette, 15.0, None))
+    .on_press(Message::StartSession);
 
     let pin_btn = icon_tooltip(
         button(icons::lucide(
@@ -85,118 +108,48 @@ fn idle_view<'a>(
             } else {
                 palette.text_muted
             },
-            15.0,
+            14.0,
         ))
         .width(Length::Fixed(26.0))
         .height(Length::Fixed(26.0))
-        .padding(5)
+        .padding(6)
         .style(header_icon_button_style(palette, app.is_pinned))
         .on_press(Message::TogglePin),
-        if app.is_pinned {
-            "Desfijar burbuja"
-        } else {
-            "Fijar siempre visible"
-        },
+        if app.is_pinned { "Desfijar" } else { "Fijar" },
+        tooltip::Position::Left,
         palette,
     );
 
     let settings_btn = icon_tooltip(
-        button(icons::lucide(IconKind::Settings, palette.text_muted, 15.0))
+        button(icons::lucide(IconKind::Settings, palette.text_muted, 14.0))
             .width(Length::Fixed(26.0))
             .height(Length::Fixed(26.0))
-            .padding(5)
+            .padding(6)
             .style(header_icon_button_style(palette, false))
             .on_press(Message::OpenConfigurator),
-        "Configuración",
+        "Ajustes",
+        tooltip::Position::Left,
         palette,
     );
 
-    let header = container(
-        row![intent_input, audio_btn, pin_btn, settings_btn]
-            .spacing(4)
-            .align_y(Alignment::Center),
-    )
-    .height(Length::Fixed(28.0))
-    .align_y(Alignment::Center);
-
-    let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fixed(16.0)))
-        .on_press(Message::DragWindow(window_id));
-
-    // Fila 2 (96px): Dial graduado 96x96 a la izquierda + Selector de bloqueo y CTA Iniciar a la derecha
-    let dial = FocusDial::view(app.quick_preset, app.config.show_seconds, palette);
-
-    let current_level = app.timer.lock_level();
-    let lock_selector = container(
+    container(
         row![
-            lock_segment(
-                "Suave",
-                IconKind::ShieldAlert,
-                LockLevel::Level1,
-                current_level,
-                palette
-            ),
-            lock_segment(
-                "Firme",
-                IconKind::Lock,
-                LockLevel::Level2,
-                current_level,
-                palette
-            ),
-            lock_segment(
-                "Bóveda",
-                IconKind::ShieldCheck,
-                LockLevel::Level3,
-                current_level,
-                palette
-            ),
+            lock_selector,
+            left_drag,
+            center_clock,
+            right_drag,
+            play_btn,
+            pin_btn,
+            settings_btn,
         ]
-        .spacing(2)
+        .spacing(4)
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(34.0))
-    .padding(2)
-    .style(capsule_style(palette, 8.0));
-
-    let start_btn = button(
-        container(
-            row![
-                icons::lucide(IconKind::Play, palette.accent_fg, 14.0),
-                text("Iniciar").size(13).font(FONT_UI_SEMIBOLD),
-            ]
-            .spacing(7)
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .height(Length::Fixed(40.0))
-    .padding(0)
-    .style(primary_button_style(palette, 10.0, None))
-    .on_press(Message::StartSession);
-
-    let right_col = container(
-        column![lock_selector, start_btn]
-            .spacing(12)
-            .width(Length::Fill),
-    )
-    .width(Length::Fill)
-    .height(Length::Fixed(96.0))
-    .align_y(Alignment::Center);
-
-    let hero_row = row![dial, right_col]
-        .spacing(16)
-        .height(Length::Fixed(96.0))
-        .align_y(Alignment::Center);
-
-    container(column![header, drag_gap, hero_row])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(16)
-        .into()
+    .height(Length::Fill)
+    .padding([0, 12])
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn active_pill_view<'a>(
@@ -241,49 +194,37 @@ fn active_pill_view<'a>(
         }
     });
 
-    let title_raw: &str = if is_break {
-        "Descanso"
-    } else if is_circuit_breaker {
-        "Límite"
-    } else if app.task_intent.trim().is_empty() {
-        "Enfoque"
-    } else {
-        app.task_intent.trim()
+    let level_icon = match app.timer.lock_level() {
+        LockLevel::Level1 => IconKind::ShieldAlert,
+        LockLevel::Level2 => IconKind::Lock,
+        LockLevel::Level3 => IconKind::ShieldCheck,
     };
+    let active_lock = icons::lucide(level_icon, palette.text_muted, 14.0);
 
-    let title_widget = mouse_area(
-        container(
-            text(truncate_chars(
-                title_raw,
-                if app.bubble_hovered { 11 } else { 20 },
-            ))
-            .size(12)
-            .font(FONT_UI_MEDIUM)
-            .color(palette.text_primary),
-        )
-        .width(Length::Fill)
-        .align_y(Alignment::Center),
-    )
-    .on_press(Message::DragWindow(window_id));
+    let clock_color = if is_circuit_breaker || paused {
+        palette.paused_accent
+    } else {
+        palette.text_primary
+    };
+    let clock_text = app.timer.format_clock(app.config.show_seconds);
 
-    let clock = text(app.timer.format_clock(app.config.show_seconds))
-        .size(16)
-        .font(FONT_MONO_SEMIBOLD)
-        .color(if is_circuit_breaker || paused {
-            palette.paused_accent
-        } else {
-            palette.text_primary
-        });
+    let top_row: Element<'a, Message> = if app.bubble_hovered {
+        let compact_clock = text(clock_text)
+            .size(15)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(clock_color);
 
-    let mut top_row = row![dot, title_widget, clock]
-        .spacing(6)
-        .align_y(Alignment::Center);
+        let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
+            .on_press(Message::DragWindow(window_id));
 
-    if app.bubble_hovered {
+        let mut controls = row![dot, active_lock, compact_clock, drag_gap]
+            .spacing(5)
+            .align_y(Alignment::Center);
+
         if is_circuit_breaker {
-            top_row = top_row.push(
+            controls = controls.push(
                 button(text("Descanso").size(11).font(FONT_UI_SEMIBOLD))
-                    .padding([3, 7])
+                    .padding([3, 8])
                     .style(primary_button_style(
                         palette,
                         6.0,
@@ -292,7 +233,7 @@ fn active_pill_view<'a>(
                     .on_press(Message::AcknowledgeCircuitBreaker),
             );
         } else if is_break {
-            top_row = top_row.push(
+            controls = controls.push(
                 button(icons::lucide(
                     IconKind::SkipForward,
                     palette.text_muted,
@@ -304,17 +245,8 @@ fn active_pill_view<'a>(
                 .style(header_icon_button_style(palette, false))
                 .on_press(Message::StopSession),
             );
-        } else if paused {
-            top_row = top_row.push(
-                button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
-                    .width(Length::Fixed(24.0))
-                    .height(Length::Fixed(24.0))
-                    .padding(5)
-                    .style(header_icon_button_style(palette, false))
-                    .on_press(Message::StopSession),
-            );
         } else {
-            top_row = top_row.push(
+            controls = controls.push(
                 button(text("+5m").size(11).font(FONT_MONO_SEMIBOLD))
                     .padding([3, 6])
                     .style(ghost_button_style(palette))
@@ -323,7 +255,7 @@ fn active_pill_view<'a>(
         }
 
         if !is_circuit_breaker {
-            top_row = top_row.push(
+            controls = controls.push(
                 button(icons::lucide(
                     if paused {
                         IconKind::Play
@@ -345,7 +277,18 @@ fn active_pill_view<'a>(
             );
         }
 
-        top_row = top_row.push(
+        if !is_break {
+            controls = controls.push(
+                button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+                    .width(Length::Fixed(24.0))
+                    .height(Length::Fixed(24.0))
+                    .padding(5)
+                    .style(header_icon_button_style(palette, false))
+                    .on_press(Message::StopSession),
+            );
+        }
+
+        controls = controls.push(
             button(icons::lucide(
                 if app.is_pinned {
                     IconKind::Pin
@@ -365,12 +308,36 @@ fn active_pill_view<'a>(
             .style(header_icon_button_style(palette, app.is_pinned))
             .on_press(Message::TogglePin),
         );
-    }
+
+        controls = controls.push(
+            button(icons::lucide(IconKind::Settings, palette.text_muted, 13.0))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .padding(5)
+                .style(header_icon_button_style(palette, false))
+                .on_press(Message::OpenConfigurator),
+        );
+
+        controls.into()
+    } else {
+        let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
+            .on_press(Message::DragWindow(window_id));
+
+        let large_clock = text(clock_text)
+            .size(18)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(clock_color);
+
+        row![dot, active_lock, drag_gap, large_clock]
+            .spacing(7)
+            .align_y(Alignment::Center)
+            .into()
+    };
 
     let content_row = container(top_row)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding([0, 14])
+        .padding([0, 12])
         .align_y(Alignment::Center);
 
     let horizon = HorizonBar::view(app.timer.progress_ratio(), phase, palette);
@@ -385,8 +352,109 @@ fn active_pill_view<'a>(
     .into()
 }
 
-fn lock_segment<'a>(
-    label: &'static str,
+struct IdleClockCanvas {
+    label: String,
+    palette: ThemePalette,
+}
+
+#[derive(Default)]
+struct IdleClockState {
+    hovered: bool,
+}
+
+impl canvas::Program<Message> for IdleClockCanvas {
+    type State = IdleClockState;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        ev: canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (event::Status, Option<Message>) {
+        let over = cursor.is_over(bounds);
+        if state.hovered != over {
+            state.hovered = over;
+        }
+        if !over {
+            return (event::Status::Ignored, None);
+        }
+
+        match ev {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                (event::Status::Captured, Some(Message::ToggleShowSeconds))
+            }
+            canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let dy = match delta {
+                    mouse::ScrollDelta::Lines { y, x } => {
+                        if y.abs() >= x.abs() {
+                            y
+                        } else {
+                            x
+                        }
+                    }
+                    mouse::ScrollDelta::Pixels { y, x } => {
+                        if y.abs() >= x.abs() {
+                            y
+                        } else {
+                            x
+                        }
+                    }
+                };
+                if dy > 0.0 {
+                    (event::Status::Captured, Some(Message::DialStep(1)))
+                } else if dy < 0.0 {
+                    (event::Status::Captured, Some(Message::DialStep(-1)))
+                } else {
+                    (event::Status::Ignored, None)
+                }
+            }
+            _ => (event::Status::Ignored, None),
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if cursor.is_over(bounds) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        if state.hovered {
+            let pill = canvas::Path::rounded_rectangle(Point::ORIGIN, bounds.size(), 6.0.into());
+            frame.fill(&pill, self.palette.muted_bg);
+        }
+        frame.fill_text(canvas::Text {
+            content: self.label.clone(),
+            position: Point::new(bounds.width / 2.0, bounds.height / 2.0 + 0.5),
+            color: self.palette.text_primary,
+            size: 17.0.into(),
+            font: FONT_MONO_SEMIBOLD,
+            horizontal_alignment: Horizontal::Center,
+            vertical_alignment: Vertical::Center,
+            ..canvas::Text::default()
+        });
+        vec![frame.into_geometry()]
+    }
+}
+
+fn lock_icon_segment<'a>(
+    tip: &'static str,
     icon: IconKind,
     level: LockLevel,
     active: LockLevel,
@@ -398,56 +466,41 @@ fn lock_segment<'a>(
     } else {
         palette.text_muted
     };
-    button(
-        container(
-            row![
-                icons::lucide(icon, icon_color, 12.0),
-                text(label).size(11).font(FONT_UI_MEDIUM),
-            ]
-            .spacing(4)
+
+    let btn = button(
+        container(icons::lucide(icon, icon_color, 13.0))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
             .align_y(Alignment::Center),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center),
     )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .padding([2, 4])
+    .width(Length::Fixed(24.0))
+    .height(Length::Fixed(24.0))
+    .padding(0)
     .style(segmented_pill_style(palette, selected))
-    .on_press(Message::SelectLockLevel(level))
-    .into()
+    .on_press(Message::SelectLockLevel(level));
+
+    icon_tooltip(btn, tip, tooltip::Position::Right, palette)
 }
 
 fn icon_tooltip<'a>(
     content: impl Into<Element<'a, Message>>,
     tip: &'static str,
+    position: tooltip::Position,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     tooltip(
         content,
         container(
             text(tip)
-                .size(11)
+                .size(10)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary),
         )
-        .padding([4, 8])
+        .padding([3, 7])
         .style(tooltip_box_style(palette)),
-        tooltip::Position::Bottom,
+        position,
     )
     .gap(4)
     .into()
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let count = s.chars().count();
-    if count <= max_chars {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    }
 }

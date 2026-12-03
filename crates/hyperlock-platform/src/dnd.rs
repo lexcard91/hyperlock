@@ -1,102 +1,25 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DndLayer {
-    Wnf,
-    ToastEnabled,
-}
-
-impl DndLayer {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Wnf => "wnf",
-            Self::ToastEnabled => "toast_enabled",
-        }
-    }
-
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "wnf" => Ok(Self::Wnf),
-            "toast_enabled" => Ok(Self::ToastEnabled),
-            other => Err(format!("unknown DND layer in recovery snapshot: {other}")),
-        }
-    }
-}
-
+/// Persisted snapshot of Windows Core Audio `SystemSoundsSession` mute state prior to focus.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DndSnapshot {
-    pub layer: DndLayer,
-    pub wnf_prev_profile: Option<u32>,
-    /// `Some(Some(val))` = previous DWORD value existed;
-    /// `Some(None)` = `ToastEnabled` did not exist prior to Hyperlock;
-    /// `None` = ToastEnabled layer was not modified.
-    pub toast_prev_value: Option<Option<u32>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToastRestoreAction {
-    Write(u32),
-    Delete,
-}
-
-pub fn wnf_restore_target(snapshot: Option<&DndSnapshot>) -> u32 {
-    snapshot.and_then(|s| s.wnf_prev_profile).unwrap_or(0)
-}
-
-pub fn toast_restore_action(prev_value: Option<u32>) -> ToastRestoreAction {
-    match prev_value {
-        Some(v) => ToastRestoreAction::Write(v),
-        None => ToastRestoreAction::Delete,
-    }
-}
-
-pub fn toast_fallback_default() -> u32 {
-    1
+    pub prev_muted: bool,
 }
 
 impl DndSnapshot {
     pub fn to_json(&self) -> String {
-        let wnf = match self.wnf_prev_profile {
-            Some(v) => v.to_string(),
-            None => "null".to_string(),
-        };
-        let toast_captured = match self.toast_prev_value {
-            Some(_) => "true",
-            None => "false",
-        };
-        let toast_val = match self.toast_prev_value {
-            Some(Some(v)) => v.to_string(),
-            _ => "null".to_string(),
-        };
         format!(
-            "{{\n  \"layer\": \"{}\",\n  \"wnf_prev_profile\": {},\n  \"toast_captured\": {},\n  \"toast_prev_value\": {}\n}}\n",
-            self.layer.as_str(),
-            wnf,
-            toast_captured,
-            toast_val
+            "{{\n  \"system_sounds_prev_muted\": {}\n}}\n",
+            self.prev_muted
         )
     }
 
     pub fn from_json(raw: &str) -> Result<Self, String> {
-        let layer_str = extract_json_string(raw, "layer")
-            .ok_or_else(|| "missing `layer` in dnd-state.json".to_string())?;
-        let layer = DndLayer::parse(&layer_str)?;
-        let wnf_prev_profile = extract_json_opt_u32(raw, "wnf_prev_profile")?;
-        let toast_captured = extract_json_bool(raw, "toast_captured").unwrap_or(false);
-        let toast_raw = extract_json_opt_u32(raw, "toast_prev_value")?;
-
-        let toast_prev_value = if toast_captured || layer == DndLayer::ToastEnabled {
-            Some(toast_raw)
-        } else {
-            None
-        };
-
-        Ok(Self {
-            layer,
-            wnf_prev_profile,
-            toast_prev_value,
-        })
+        let prev_muted = extract_json_bool(raw, "system_sounds_prev_muted").ok_or_else(|| {
+            "missing or invalid `system_sounds_prev_muted` in dnd-state.json".to_string()
+        })?;
+        Ok(Self { prev_muted })
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
@@ -118,6 +41,10 @@ impl DndSnapshot {
         let parsed = Self::from_json(&raw)?;
         Ok(Some(parsed))
     }
+}
+
+pub fn core_audio_restore_target(snapshot: Option<&DndSnapshot>) -> bool {
+    snapshot.map(|s| s.prev_muted).unwrap_or(false)
 }
 
 pub fn default_dnd_state_path() -> Option<PathBuf> {
@@ -151,29 +78,6 @@ fn extract_json_field<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
     Some(val_start)
 }
 
-fn extract_json_string(raw: &str, key: &str) -> Option<String> {
-    let val = extract_json_field(raw, key)?;
-    let rest = val.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
-}
-
-fn extract_json_opt_u32(raw: &str, key: &str) -> Result<Option<u32>, String> {
-    let Some(val) = extract_json_field(raw, key) else {
-        return Ok(None);
-    };
-    let token_end = val.find([',', '}', '\n', '\r']).unwrap_or(val.len());
-    let token = val[..token_end].trim();
-    if token == "null" {
-        Ok(None)
-    } else {
-        token
-            .parse::<u32>()
-            .map(Some)
-            .map_err(|e| format!("invalid integer `{token}` for `{key}`: {e}"))
-    }
-}
-
 fn extract_json_bool(raw: &str, key: &str) -> Option<bool> {
     let val = extract_json_field(raw, key)?;
     let token_end = val.find([',', '}', '\n', '\r']).unwrap_or(val.len());
@@ -204,49 +108,15 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_json_roundtrip_wnf_and_toast() {
-        let wnf_snap = DndSnapshot {
-            layer: DndLayer::Wnf,
-            wnf_prev_profile: Some(1),
-            toast_prev_value: None,
-        };
-        let encoded = wnf_snap.to_json();
-        let decoded = DndSnapshot::from_json(&encoded).expect("decode wnf snapshot");
-        assert_eq!(decoded, wnf_snap);
-
-        let toast_absent_snap = DndSnapshot {
-            layer: DndLayer::ToastEnabled,
-            wnf_prev_profile: None,
-            toast_prev_value: Some(None),
-        };
-        let encoded2 = toast_absent_snap.to_json();
-        let decoded2 = DndSnapshot::from_json(&encoded2).expect("decode toast absent snapshot");
-        assert_eq!(decoded2, toast_absent_snap);
-
-        let toast_present_snap = DndSnapshot {
-            layer: DndLayer::ToastEnabled,
-            wnf_prev_profile: None,
-            toast_prev_value: Some(Some(1)),
-        };
-        let encoded3 = toast_present_snap.to_json();
-        let decoded3 = DndSnapshot::from_json(&encoded3).expect("decode toast present snapshot");
-        assert_eq!(decoded3, toast_present_snap);
-    }
-
-    #[test]
-    fn restore_selection_logic_respects_previous_values_and_defaults() {
-        let snap_priority = DndSnapshot {
-            layer: DndLayer::Wnf,
-            wnf_prev_profile: Some(1),
-            toast_prev_value: None,
-        };
-        assert_eq!(wnf_restore_target(Some(&snap_priority)), 1);
-        assert_eq!(wnf_restore_target(None), 0);
-
-        assert_eq!(toast_restore_action(Some(0)), ToastRestoreAction::Write(0));
-        assert_eq!(toast_restore_action(Some(1)), ToastRestoreAction::Write(1));
-        assert_eq!(toast_restore_action(None), ToastRestoreAction::Delete);
-        assert_eq!(toast_fallback_default(), 1);
+    fn snapshot_json_roundtrip_and_restore_target() {
+        for prev in [false, true] {
+            let snap = DndSnapshot { prev_muted: prev };
+            let encoded = snap.to_json();
+            let decoded = DndSnapshot::from_json(&encoded).expect("decode Core Audio snapshot");
+            assert_eq!(decoded, snap);
+            assert_eq!(core_audio_restore_target(Some(&decoded)), prev);
+        }
+        assert!(!core_audio_restore_target(None));
     }
 
     #[test]
@@ -257,11 +127,7 @@ mod tests {
             false
         );
 
-        let snap = DndSnapshot {
-            layer: DndLayer::ToastEnabled,
-            wnf_prev_profile: None,
-            toast_prev_value: Some(Some(1)),
-        };
+        let snap = DndSnapshot { prev_muted: false };
         snap.save_to_path(&path).expect("save recovery snapshot");
         assert!(path.exists());
 
@@ -289,7 +155,6 @@ mod tests {
     #[test]
     fn malformed_snapshot_returns_diagnostic_error() {
         assert!(DndSnapshot::from_json("{}").is_err());
-        assert!(DndSnapshot::from_json(r#"{"layer":"unknown"}"#).is_err());
-        assert!(DndSnapshot::from_json(r#"{"layer":"wnf","wnf_prev_profile":"bad"}"#).is_err());
+        assert!(DndSnapshot::from_json(r#"{"system_sounds_prev_muted":"yes"}"#).is_err());
     }
 }

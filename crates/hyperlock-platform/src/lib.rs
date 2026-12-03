@@ -22,6 +22,12 @@ pub struct ActiveWindowInfo {
     pub process_id: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenAppInfo {
+    pub app_name: String,
+    pub window_title: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorkArea {
     pub x: f32,
@@ -32,6 +38,7 @@ pub struct WorkArea {
 
 pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
+    fn list_open_windows(&self) -> Vec<OpenAppInfo>;
     fn minimize_active_window(&self) -> Result<(), String>;
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;
     fn recover_pending_dnd(&self) -> Result<(), String> {
@@ -42,6 +49,78 @@ pub trait PlatformProvider: Send + Sync {
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
     fn system_accent_color(&self) -> Option<(u8, u8, u8)>;
+}
+
+pub fn open_path_in_os(path: &std::path::Path) -> Result<(), String> {
+    let target = path.to_string_lossy().into_owned();
+    #[cfg(target_os = "windows")]
+    {
+        if path.is_dir() {
+            Command::new("explorer.exe")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| format!("failed to launch explorer: {e}"))?;
+        } else {
+            Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", &target])
+                .spawn()
+                .map_err(|e| format!("failed to open file in Windows shell: {e}"))?;
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("failed to launch open: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("failed to launch xdg-open: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = target;
+        Err("platform not supported".to_string())
+    }
+}
+
+pub fn open_url_in_os(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn()
+            .map_err(|e| format!("failed to open URL: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("failed to open URL: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("failed to open URL: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = url;
+        Err("platform not supported".to_string())
+    }
 }
 
 pub fn default_platform_provider() -> Box<dyn PlatformProvider> {
@@ -70,6 +149,10 @@ struct UnsupportedPlatform;
 impl PlatformProvider for UnsupportedPlatform {
     fn get_active_window(&self) -> Option<ActiveWindowInfo> {
         None
+    }
+
+    fn list_open_windows(&self) -> Vec<OpenAppInfo> {
+        Vec::new()
     }
 
     fn minimize_active_window(&self) -> Result<(), String> {

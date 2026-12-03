@@ -1,61 +1,37 @@
-use std::ffi::c_void;
-use std::mem::{size_of, transmute};
+use std::collections::HashSet;
+use std::mem::size_of;
+use std::path::Path;
 use std::sync::Mutex;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows::core::Interface;
+use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+use windows::Win32::Media::Audio::{
+    eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+    ISimpleAudioVolume, MMDeviceEnumerator,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+};
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, RRF_RT_REG_DWORD,
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, SendMessageTimeoutW, ShowWindow, SystemParametersInfoW, HWND_BROADCAST,
-    SMTO_ABORTIFHUNG, SPI_GETWORKAREA, SW_MINIMIZE, WM_SETTINGCHANGE,
+    EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE,
+    SPI_GETWORKAREA, SW_MINIMIZE, WS_EX_TOOLWINDOW,
 };
 
 use crate::dnd::{
-    default_dnd_state_path, recover_pending_with, remove_recovery_file, toast_fallback_default,
-    toast_restore_action, wnf_restore_target, DndLayer, DndSnapshot, ToastRestoreAction,
+    core_audio_restore_target, default_dnd_state_path, recover_pending_with, remove_recovery_file,
+    DndSnapshot,
 };
-use crate::{lookup_process_name, ActiveWindowInfo, PlatformProvider, WorkArea};
-
-const PUSH_NOTIFICATIONS_SUBKEY: &str =
-    r"SOFTWARE\Microsoft\Windows\CurrentVersion\PushNotifications";
-const TOAST_ENABLED_VALUE: &str = "ToastEnabled";
-
-/// `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED` state name (`0 = Off`, `1 = Priority`, `2 = Alarms`).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct WnfStateName {
-    data: [u32; 2],
-}
-
-static WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: WnfStateName = WnfStateName {
-    data: [0xA3BF_1C75, 0x0D83_063E],
-};
-
-type NtQueryWnfStateDataFn = unsafe extern "system" fn(
-    state_name: *const WnfStateName,
-    type_id: *const c_void,
-    explicit_scope: *const c_void,
-    change_stamp: *mut u32,
-    buffer: *mut c_void,
-    buffer_size: *mut u32,
-) -> i32;
-
-type NtUpdateWnfStateDataFn = unsafe extern "system" fn(
-    state_name: *const WnfStateName,
-    buffer: *const c_void,
-    length: u32,
-    type_id: *const c_void,
-    explicit_scope: *const c_void,
-    matching_change_stamp: u32,
-    check_stamp: u32,
-) -> i32;
+use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
 
 pub struct WindowsPlatform {
     dnd_snapshot: Mutex<Option<DndSnapshot>>,
@@ -79,37 +55,36 @@ impl WindowsPlatform {
             .and_then(|p| DndSnapshot::load_from_path(p).ok().flatten());
         let prior = guard.clone().or(existing_disk);
 
-        // Capa 1: Toggle nativo Windows 10/11 vía WNF (`ntdll.dll`).
-        let wnf_err = match try_enable_wnf(prior.as_ref()) {
-            Ok(snap) => {
-                *guard = Some(snap);
-                return Ok(());
-            }
-            Err(err) => {
-                eprintln!("hyperlock: Windows DND WNF layer unavailable ({err}), trying ToastEnabled fallback");
-                err
-            }
-        };
+        let snap = with_system_sounds_volume(|vol| {
+            let prev_muted = match &prior {
+                Some(s) => s.prev_muted,
+                None => {
+                    // SAFETY: `vol` is a valid Core Audio `ISimpleAudioVolume` COM pointer.
+                    unsafe { vol.GetMute() }
+                        .map_err(|e| format!("ISimpleAudioVolume::GetMute failed: {e}"))?
+                        .as_bool()
+                }
+            };
 
-        // Capa 2: Respaldo determinista vía PushNotifications\ToastEnabled + WM_SETTINGCHANGE.
-        match try_enable_toast_fallback(prior.as_ref()) {
-            Ok(snap) => {
-                *guard = Some(snap);
-                Ok(())
+            let snap = DndSnapshot { prev_muted };
+            if prior.is_none() {
+                persist_snapshot(&snap)?;
             }
-            Err(reg_err) => {
+
+            // SAFETY: `vol` is a valid Core Audio `ISimpleAudioVolume` COM pointer.
+            if let Err(err) = unsafe { vol.SetMute(true, std::ptr::null()) } {
                 if prior.is_none() {
                     if let Some(path) = default_dnd_state_path() {
                         remove_recovery_file(&path);
                     }
                 }
-                let combined = format!(
-                    "Windows DND activation failed: WNF=[{wnf_err}]; PushNotifications\\ToastEnabled=[{reg_err}]"
-                );
-                eprintln!("hyperlock: {combined}");
-                Err(combined)
+                return Err(format!("ISimpleAudioVolume::SetMute(true) failed: {err}"));
             }
-        }
+            Ok(snap)
+        })?;
+
+        *guard = Some(snap);
+        Ok(())
     }
 
     fn disable_dnd(&self) -> Result<(), String> {
@@ -130,10 +105,10 @@ impl WindowsPlatform {
         };
 
         let snapshot = guard.take().or(disk_snap);
-        let res = restore_from_snapshot_opt(snapshot.as_ref());
+        let target_muted = core_audio_restore_target(snapshot.as_ref());
+        let res = restore_system_sounds_mute(target_muted);
         if let Err(ref err) = res {
-            eprintln!("hyperlock: Windows DND restore error: {err}");
-            // Keep snapshot in memory if restore failed so a retry still knows the prior value.
+            eprintln!("hyperlock: Windows Core Audio restore error: {err}");
             *guard = snapshot;
         } else if let Some(path) = default_dnd_state_path() {
             remove_recovery_file(&path);
@@ -162,6 +137,24 @@ impl PlatformProvider for WindowsPlatform {
             window_title: win.title,
             process_id: pid,
         })
+    }
+
+    fn list_open_windows(&self) -> Vec<OpenAppInfo> {
+        let mut state = EnumWindowsState {
+            current_pid: std::process::id(),
+            seen_apps: HashSet::new(),
+            apps: Vec::new(),
+        };
+
+        // SAFETY: `enum_windows_proc` expects a valid pointer to `EnumWindowsState` as `LPARAM`.
+        unsafe {
+            let _ = EnumWindows(Some(enum_windows_proc), (&raw mut state) as isize);
+        }
+
+        state
+            .apps
+            .sort_by(|a, b| a.app_name.to_lowercase().cmp(&b.app_name.to_lowercase()));
+        state.apps
     }
 
     fn minimize_active_window(&self) -> Result<(), String> {
@@ -193,14 +186,24 @@ impl PlatformProvider for WindowsPlatform {
             .dnd_snapshot
             .lock()
             .map_err(|_| "Windows DND mutex poisoned".to_string())?;
-        let res = recover_pending_with(&path, |snap| restore_from_snapshot_opt(Some(snap)));
+        let res = match DndSnapshot::load_from_path(&path) {
+            Ok(_) => {
+                recover_pending_with(&path, |snap| restore_system_sounds_mute(snap.prev_muted))
+            }
+            Err(err) => {
+                // Clean up incompatible legacy recovery files (e.g. old WNF/Registry format) safely.
+                eprintln!("hyperlock: clearing unrecognized dnd-state.json ({err})");
+                remove_recovery_file(&path);
+                Ok(false)
+            }
+        };
         match res {
             Ok(_) => {
                 *guard = None;
                 Ok(())
             }
             Err(err) => {
-                eprintln!("hyperlock: failed to recover previous DND state: {err}");
+                eprintln!("hyperlock: failed to recover previous Core Audio mute state: {err}");
                 Err(err)
             }
         }
@@ -294,6 +297,183 @@ impl PlatformProvider for WindowsPlatform {
     }
 }
 
+struct EnumWindowsState {
+    current_pid: u32,
+    seen_apps: HashSet<String>,
+    apps: Vec<OpenAppInfo>,
+}
+
+unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if lparam == 0 || unsafe { IsWindowVisible(hwnd) } == 0 {
+        return 1;
+    }
+
+    let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    if (ex_style & WS_EX_TOOLWINDOW) != 0 {
+        return 1;
+    }
+
+    let title_len = unsafe { GetWindowTextLengthW(hwnd) };
+    if title_len <= 0 {
+        return 1;
+    }
+    let cap = usize::try_from(title_len).unwrap_or(0).saturating_add(1);
+    let mut title_buf = vec![0u16; cap];
+    let copied = unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), cap as i32) };
+    if copied <= 0 {
+        return 1;
+    }
+    let window_title = String::from_utf16_lossy(&title_buf[..copied as usize])
+        .trim()
+        .to_string();
+    if window_title.is_empty() {
+        return 1;
+    }
+
+    let mut pid: u32 = 0;
+    unsafe {
+        let _ = GetWindowThreadProcessId(hwnd, &raw mut pid);
+    }
+    // SAFETY: `lparam` was passed from `&raw mut EnumWindowsState` inside `list_open_windows`.
+    let state = unsafe { &mut *(lparam as *mut EnumWindowsState) };
+    if pid == 0 || pid == state.current_pid {
+        return 1;
+    }
+
+    let Some(app_name) = resolve_process_stem(pid) else {
+        return 1;
+    };
+    let app_lower = app_name.to_lowercase();
+    if app_lower.contains("hyperlock")
+        || app_lower == "textinputhost"
+        || app_lower == "applicationframehost"
+    {
+        return 1;
+    }
+
+    if state.seen_apps.insert(app_lower) {
+        state.apps.push(OpenAppInfo {
+            app_name,
+            window_title,
+        });
+    }
+    1
+}
+
+fn resolve_process_stem(pid: u32) -> Option<String> {
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` only reads image path and handle is closed cleanly.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if !handle.is_null() {
+        let mut buf = vec![0u16; 512];
+        let mut len = u32::try_from(buf.len()).unwrap_or(512);
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &raw mut len) };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        if ok != 0 && len > 0 {
+            let path_str = String::from_utf16_lossy(&buf[..len as usize]);
+            if let Some(stem) = Path::new(&path_str).file_stem().and_then(|s| s.to_str()) {
+                let clean = stem.trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_string());
+                }
+            }
+        }
+    }
+
+    lookup_process_name(pid).map(|raw| {
+        Path::new(&raw)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&raw)
+            .to_string()
+    })
+}
+
+struct ComGuard {
+    should_uninit: bool,
+}
+
+impl ComGuard {
+    fn init_mta() -> Result<Self, String> {
+        // SAFETY: `CoInitializeEx` initializes COM for this thread cleanly.
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        if hr == S_OK || hr == S_FALSE {
+            Ok(Self {
+                should_uninit: true,
+            })
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(Self {
+                should_uninit: false,
+            })
+        } else {
+            Err(format!(
+                "CoInitializeEx(COINIT_MULTITHREADED) failed with HRESULT {:#010x}",
+                hr.0 as u32
+            ))
+        }
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            // SAFETY: Paired with `CoInitializeEx` returning `S_OK` or `S_FALSE` on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn with_system_sounds_volume<T, F>(op: F) -> Result<T, String>
+where
+    F: FnOnce(&ISimpleAudioVolume) -> Result<T, String>,
+{
+    let _com = ComGuard::init_mta()?;
+
+    // SAFETY: Standard Windows Core Audio COM activation on the default multimedia render endpoint.
+    let enumerator: IMMDeviceEnumerator =
+        unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+            .map_err(|e| format!("CoCreateInstance(MMDeviceEnumerator) failed: {e}"))?;
+
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }
+        .map_err(|e| format!("GetDefaultAudioEndpoint(eRender, eMultimedia) failed: {e}"))?;
+
+    let manager: IAudioSessionManager2 = unsafe { device.Activate(CLSCTX_ALL, None) }
+        .map_err(|e| format!("IMMDevice::Activate(IAudioSessionManager2) failed: {e}"))?;
+
+    let session_enum = unsafe { manager.GetSessionEnumerator() }
+        .map_err(|e| format!("IAudioSessionManager2::GetSessionEnumerator failed: {e}"))?;
+
+    let count = unsafe { session_enum.GetCount() }
+        .map_err(|e| format!("IAudioSessionEnumerator::GetCount failed: {e}"))?;
+
+    for idx in 0..count {
+        let ctrl = match unsafe { session_enum.GetSession(idx) } {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+            continue;
+        };
+        if unsafe { ctrl2.IsSystemSoundsSession() } == S_OK {
+            let vol: ISimpleAudioVolume = ctrl.cast().map_err(|e| {
+                format!("cast SystemSoundsSession to ISimpleAudioVolume failed: {e}")
+            })?;
+            return op(&vol);
+        }
+    }
+
+    Err("Core Audio SystemSoundsSession not found on default render endpoint".to_string())
+}
+
+fn restore_system_sounds_mute(muted: bool) -> Result<(), String> {
+    with_system_sounds_volume(|vol| {
+        // SAFETY: `vol` is a valid Core Audio `ISimpleAudioVolume` COM pointer.
+        unsafe { vol.SetMute(muted, std::ptr::null()) }
+            .map_err(|e| format!("ISimpleAudioVolume::SetMute({muted}) failed: {e}"))
+    })
+}
+
 fn to_utf16_nul(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -303,293 +483,4 @@ fn persist_snapshot(snap: &DndSnapshot) -> Result<(), String> {
         snap.save_to_path(&path)?;
     }
     Ok(())
-}
-
-fn load_wnf_apis() -> Result<(NtQueryWnfStateDataFn, NtUpdateWnfStateDataFn), String> {
-    let ntdll_w = to_utf16_nul("ntdll.dll");
-    // SAFETY: `ntdll_w` is NUL-terminated UTF-16; `ntdll.dll` is loaded in all user processes.
-    let module = unsafe { GetModuleHandleW(ntdll_w.as_ptr()) };
-    if module.is_null() {
-        return Err("GetModuleHandleW(ntdll.dll) returned null".to_string());
-    }
-
-    // SAFETY: `module` is valid and symbol names are ASCII NUL-terminated strings.
-    let query_proc = unsafe { GetProcAddress(module, b"NtQueryWnfStateData\0".as_ptr()) };
-    let update_proc = unsafe { GetProcAddress(module, b"NtUpdateWnfStateData\0".as_ptr()) };
-
-    let (Some(q_raw), Some(u_raw)) = (query_proc, update_proc) else {
-        return Err(
-            "NtQueryWnfStateData / NtUpdateWnfStateData not exported by ntdll.dll".to_string(),
-        );
-    };
-
-    // SAFETY: Both pointers were resolved directly from `ntdll.dll` and match the Windows NT ABI.
-    let query_fn: NtQueryWnfStateDataFn = unsafe { transmute(q_raw) };
-    let update_fn: NtUpdateWnfStateDataFn = unsafe { transmute(u_raw) };
-    Ok((query_fn, update_fn))
-}
-
-fn query_wnf_profile(query_fn: NtQueryWnfStateDataFn) -> Result<u32, String> {
-    let mut change_stamp: u32 = 0;
-    let mut profile: u32 = 0;
-    let mut buffer_size: u32 = size_of::<u32>() as u32;
-
-    // SAFETY: `StateName`, `change_stamp`, `profile`, and `buffer_size` point to stack locals of valid size.
-    let status = unsafe {
-        query_fn(
-            &raw const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED,
-            std::ptr::null(),
-            std::ptr::null(),
-            &raw mut change_stamp,
-            (&raw mut profile).cast(),
-            &raw mut buffer_size,
-        )
-    };
-
-    if status < 0 {
-        return Err(format!(
-            "NtQueryWnfStateData failed with NTSTATUS {:#010x}",
-            status as u32
-        ));
-    }
-    if buffer_size >= size_of::<u32>() as u32 {
-        Ok(profile)
-    } else {
-        Ok(0)
-    }
-}
-
-fn set_wnf_profile_verified(
-    query_fn: NtQueryWnfStateDataFn,
-    update_fn: NtUpdateWnfStateDataFn,
-    target_profile: u32,
-) -> Result<(), String> {
-    // SAFETY: `StateName` and `target_profile` point to valid initialized stack data of length 4.
-    let status = unsafe {
-        update_fn(
-            &raw const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED,
-            (&raw const target_profile).cast(),
-            size_of::<u32>() as u32,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            0,
-        )
-    };
-
-    if status < 0 {
-        return Err(format!(
-            "NtUpdateWnfStateData({target_profile}) failed with NTSTATUS {:#010x}",
-            status as u32
-        ));
-    }
-
-    let observed = query_wnf_profile(query_fn)?;
-    if observed != target_profile {
-        return Err(format!(
-            "WNF profile verification failed: requested {target_profile}, observed {observed}"
-        ));
-    }
-    Ok(())
-}
-
-fn try_enable_wnf(prior: Option<&DndSnapshot>) -> Result<DndSnapshot, String> {
-    let (query_fn, update_fn) = load_wnf_apis()?;
-    let prev_profile = match prior.and_then(|s| s.wnf_prev_profile) {
-        Some(p) => p,
-        None => query_wnf_profile(query_fn)?,
-    };
-
-    let snap = DndSnapshot {
-        layer: DndLayer::Wnf,
-        wnf_prev_profile: Some(prev_profile),
-        toast_prev_value: None,
-    };
-    persist_snapshot(&snap)?;
-
-    // Try 2 (Alarms Only), then fallback to 1 (Priority Only / DND).
-    match set_wnf_profile_verified(query_fn, update_fn, 2) {
-        Ok(()) => Ok(snap),
-        Err(err_alarms) => match set_wnf_profile_verified(query_fn, update_fn, 1) {
-            Ok(()) => Ok(snap),
-            Err(err_priority) => {
-                if prior.is_none() {
-                    if let Some(path) = default_dnd_state_path() {
-                        remove_recovery_file(&path);
-                    }
-                }
-                Err(format!(
-                    "alarms(2): {err_alarms}; priority(1): {err_priority}"
-                ))
-            }
-        },
-    }
-}
-
-fn read_toast_enabled_reg() -> Result<Option<u32>, String> {
-    let subkey = to_utf16_nul(PUSH_NOTIFICATIONS_SUBKEY);
-    let value_name = to_utf16_nul(TOAST_ENABLED_VALUE);
-    let mut dword: u32 = 0;
-    let mut data_size: u32 = size_of::<u32>() as u32;
-
-    // SAFETY: `subkey` and `value_name` are NUL-terminated UTF-16 slices.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value_name.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&raw mut dword).cast(),
-            &raw mut data_size,
-        )
-    };
-
-    if status == 0 && data_size == size_of::<u32>() as u32 {
-        Ok(Some(dword))
-    } else if status == 2 {
-        // ERROR_FILE_NOT_FOUND: key or value did not exist prior to Hyperlock (default = 1).
-        Ok(None)
-    } else {
-        Err(format!(
-            "RegGetValueW(ToastEnabled) returned Win32 error {status}"
-        ))
-    }
-}
-
-fn write_toast_enabled_reg(value: u32) -> Result<(), String> {
-    let subkey = to_utf16_nul(PUSH_NOTIFICATIONS_SUBKEY);
-    let value_name = to_utf16_nul(TOAST_ENABLED_VALUE);
-    let mut hkey: HKEY = std::ptr::null_mut();
-
-    // SAFETY: `subkey` and `hkey` are valid stack pointers for registry key creation/open.
-    let open_rc = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &raw mut hkey) };
-    if open_rc != 0 {
-        return Err(format!(
-            "RegCreateKeyW(PushNotifications) failed with Win32 error {open_rc}"
-        ));
-    }
-
-    // SAFETY: `hkey` was just opened successfully; `value` is a 4-byte initialized `u32`.
-    let set_rc = unsafe {
-        RegSetValueExW(
-            hkey,
-            value_name.as_ptr(),
-            0,
-            REG_DWORD,
-            (&raw const value).cast(),
-            size_of::<u32>() as u32,
-        )
-    };
-    // SAFETY: `hkey` is non-null and owned locally.
-    unsafe {
-        let _ = RegCloseKey(hkey);
-    }
-
-    if set_rc != 0 {
-        return Err(format!(
-            "RegSetValueExW(ToastEnabled={value}) failed with Win32 error {set_rc}"
-        ));
-    }
-
-    broadcast_push_notifications_change(&subkey);
-    Ok(())
-}
-
-fn delete_toast_enabled_reg() -> Result<(), String> {
-    let subkey = to_utf16_nul(PUSH_NOTIFICATIONS_SUBKEY);
-    let value_name = to_utf16_nul(TOAST_ENABLED_VALUE);
-    let mut hkey: HKEY = std::ptr::null_mut();
-
-    // SAFETY: `subkey` and `hkey` are valid stack pointers for opening HKCU subkey.
-    let open_rc = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            0,
-            KEY_SET_VALUE,
-            &raw mut hkey,
-        )
-    };
-    if open_rc == 2 {
-        broadcast_push_notifications_change(&subkey);
-        return Ok(());
-    }
-    if open_rc != 0 {
-        return Err(format!(
-            "RegOpenKeyExW(PushNotifications) failed with Win32 error {open_rc}"
-        ));
-    }
-
-    // SAFETY: `hkey` is open with `KEY_SET_VALUE` and `value_name` is NUL-terminated UTF-16.
-    let del_rc = unsafe { RegDeleteValueW(hkey, value_name.as_ptr()) };
-    unsafe {
-        let _ = RegCloseKey(hkey);
-    }
-
-    if del_rc != 0 && del_rc != 2 {
-        // Fallback to writing default enabled (`1`) if deleting returned an unexpected Win32 error.
-        write_toast_enabled_reg(toast_fallback_default()).map_err(|write_err| {
-            format!("RegDeleteValueW failed ({del_rc}) and fallback write failed ({write_err})")
-        })?;
-        return Ok(());
-    }
-
-    broadcast_push_notifications_change(&subkey);
-    Ok(())
-}
-
-fn broadcast_push_notifications_change(subkey_utf16: &[u16]) {
-    let mut result: usize = 0;
-    // SAFETY: `subkey_utf16` is NUL-terminated UTF-16 valid for the duration of `SendMessageTimeoutW`.
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            0,
-            subkey_utf16.as_ptr() as isize,
-            SMTO_ABORTIFHUNG,
-            500,
-            &raw mut result,
-        );
-    }
-}
-
-fn try_enable_toast_fallback(prior: Option<&DndSnapshot>) -> Result<DndSnapshot, String> {
-    let prev_toast = match prior.and_then(|s| s.toast_prev_value) {
-        Some(prev) => prev,
-        None => read_toast_enabled_reg()?,
-    };
-
-    let snap = DndSnapshot {
-        layer: DndLayer::ToastEnabled,
-        wnf_prev_profile: None,
-        toast_prev_value: Some(prev_toast),
-    };
-    persist_snapshot(&snap)?;
-
-    write_toast_enabled_reg(0)?;
-    Ok(snap)
-}
-
-fn restore_from_snapshot_opt(snapshot: Option<&DndSnapshot>) -> Result<(), String> {
-    match snapshot {
-        Some(s) if s.layer == DndLayer::ToastEnabled => {
-            let prev = s.toast_prev_value.flatten();
-            match toast_restore_action(prev) {
-                ToastRestoreAction::Write(v) => write_toast_enabled_reg(v),
-                ToastRestoreAction::Delete => delete_toast_enabled_reg(),
-            }
-        }
-        Some(s) => {
-            let target = wnf_restore_target(Some(s));
-            let (query_fn, update_fn) = load_wnf_apis()?;
-            set_wnf_profile_verified(query_fn, update_fn, target)
-        }
-        None => {
-            let target = wnf_restore_target(None);
-            let (query_fn, update_fn) = load_wnf_apis()?;
-            set_wnf_profile_verified(query_fn, update_fn, target)
-        }
-    }
 }

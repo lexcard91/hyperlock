@@ -36,7 +36,6 @@ pub struct AppConfig {
     pub auto_flow_extension: bool,
     pub show_seconds: bool,
     pub default_lock_level: u8,
-    pub brown_noise_volume: f32,
     pub brain_dump_hotkey: String,
     pub bubble_anchor: BubbleAnchor,
     pub theme: ThemePreference,
@@ -52,7 +51,6 @@ impl Default for AppConfig {
             auto_flow_extension: true,
             show_seconds: false,
             default_lock_level: 1,
-            brown_noise_volume: 0.25,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
             bubble_anchor: BubbleAnchor::Auto,
             theme: ThemePreference::System,
@@ -73,11 +71,6 @@ impl AppConfig {
             self.long_break_mins = 1;
         }
         self.default_lock_level = self.default_lock_level.clamp(1, 3);
-        self.brown_noise_volume = if self.brown_noise_volume.is_nan() {
-            0.25
-        } else {
-            self.brown_noise_volume.clamp(0.0, 1.0)
-        };
         if self.brain_dump_hotkey.trim().is_empty() {
             self.brain_dump_hotkey = "Control+Shift+Space".to_string();
         }
@@ -158,7 +151,6 @@ mod tests {
         assert!(cfg.auto_flow_extension);
         assert!(!cfg.show_seconds);
         assert_eq!(cfg.default_lock_level, 1);
-        assert!((cfg.brown_noise_volume - 0.25).abs() < f32::EPSILON);
         assert_eq!(cfg.brain_dump_hotkey, "Control+Shift+Space");
     }
 
@@ -179,7 +171,6 @@ mod tests {
             auto_flow_extension: false,
             show_seconds: true,
             default_lock_level: 3,
-            brown_noise_volume: 0.6,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
             bubble_anchor: BubbleAnchor::TopRight,
             theme: ThemePreference::Dark,
@@ -193,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_toml_uses_defaults_and_clamps_bounds() {
+    fn partial_and_legacy_toml_ignores_unknown_brown_noise_and_clamps_bounds() {
         let dir = temp_test_dir("partial");
         let cfg_path = dir.join("config.toml");
         fs::write(
@@ -201,15 +192,14 @@ mod tests {
             r#"
 focus_duration_mins = 0
 default_lock_level = 99
-brown_noise_volume = 2.5
+brown_noise_volume = 0.6
 "#,
         )
         .expect("write partial toml");
 
-        let loaded = AppConfig::load_from_path(&cfg_path).expect("parse partial toml");
+        let loaded = AppConfig::load_from_path(&cfg_path).expect("parse partial legacy toml");
         assert_eq!(loaded.focus_duration_mins, 1);
         assert_eq!(loaded.default_lock_level, 3);
-        assert!((loaded.brown_noise_volume - 1.0).abs() < f32::EPSILON);
         assert_eq!(loaded.short_break_mins, 10);
         assert_eq!(loaded.brain_dump_hotkey, "Control+Shift+Space");
 

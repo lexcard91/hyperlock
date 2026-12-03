@@ -1,10 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
-mod audio;
+mod rules_io;
 mod subscriptions;
 mod theme;
 mod ui;
+mod updater;
 mod views;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};

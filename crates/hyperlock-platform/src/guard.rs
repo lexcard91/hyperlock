@@ -145,6 +145,10 @@ mod tests {
             None
         }
 
+        fn list_open_windows(&self) -> Vec<crate::OpenAppInfo> {
+            Vec::new()
+        }
+
         fn minimize_active_window(&self) -> Result<(), String> {
             Ok(())
         }
@@ -256,6 +260,9 @@ mod tests {
         fn get_active_window(&self) -> Option<ActiveWindowInfo> {
             None
         }
+        fn list_open_windows(&self) -> Vec<crate::OpenAppInfo> {
+            Vec::new()
+        }
         fn minimize_active_window(&self) -> Result<(), String> {
             Ok(())
         }
@@ -264,7 +271,7 @@ mod tests {
                 calls.push(enabled);
             }
             if enabled {
-                Err("simulated WNF + ToastEnabled failure".to_string())
+                Err("simulated Core Audio failure".to_string())
             } else {
                 Ok(())
             }

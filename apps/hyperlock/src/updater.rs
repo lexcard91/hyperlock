@@ -1,0 +1,294 @@
+use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+pub const REPO_SLUG: &str = "lexcard91/hyperlock";
+pub const REPO_RELEASES_URL: &str = "https://github.com/lexcard91/hyperlock/releases";
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/lexcard91/hyperlock/releases/latest";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub version: String,
+    pub html_url: String,
+    pub asset_name: Option<String>,
+    pub asset_download_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(ReleaseInfo),
+    Unavailable,
+    Downloading(ReleaseInfo),
+    Downloaded {
+        release: ReleaseInfo,
+        saved_path: PathBuf,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubReleasePayload {
+    tag_name: String,
+    html_url: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<GitHubAssetPayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitHubAssetPayload {
+    pub name: String,
+    pub browser_download_url: String,
+}
+
+pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split(['-', '+']).next().unwrap_or(trimmed);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(current: &str, candidate: &str) -> bool {
+    match (parse_semver(current), parse_semver(candidate)) {
+        (Some(cur), Some(cand)) => cand > cur,
+        _ => false,
+    }
+}
+
+pub fn select_asset_for_os<'a>(
+    assets: &'a [GitHubAssetPayload],
+    target_os: &str,
+) -> Option<&'a GitHubAssetPayload> {
+    let score = |name: &str| -> u8 {
+        let lower = name.to_lowercase();
+        match target_os {
+            "windows" => {
+                if lower.ends_with("-setup.exe")
+                    || lower.contains("setup") && lower.ends_with(".exe")
+                {
+                    4
+                } else if lower.ends_with(".exe") {
+                    3
+                } else if lower.ends_with(".msi") {
+                    2
+                } else if lower.ends_with(".zip") && lower.contains("win") {
+                    1
+                } else {
+                    0
+                }
+            }
+            "macos" => {
+                if lower.ends_with(".dmg") {
+                    4
+                } else if lower.ends_with(".pkg") {
+                    3
+                } else if lower.ends_with(".tar.gz")
+                    && (lower.contains("mac") || lower.contains("darwin"))
+                {
+                    2
+                } else if lower.ends_with(".zip")
+                    && (lower.contains("mac") || lower.contains("darwin"))
+                {
+                    1
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if lower.ends_with(".appimage") {
+                    4
+                } else if lower.ends_with(".deb") {
+                    3
+                } else if lower.ends_with(".tar.gz") && lower.contains("linux") {
+                    2
+                } else {
+                    0
+                }
+            }
+        }
+    };
+
+    assets
+        .iter()
+        .filter_map(|a| {
+            let s = score(&a.name);
+            if s > 0 {
+                Some((s, a))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, a)| a)
+}
+
+pub fn parse_release_payload(
+    json_body: &str,
+    current_version: &str,
+    target_os: &str,
+) -> UpdateStatus {
+    let Ok(payload) = serde_json::from_str::<GitHubReleasePayload>(json_body) else {
+        return UpdateStatus::Unavailable;
+    };
+    if payload.draft || payload.prerelease {
+        return UpdateStatus::UpToDate;
+    }
+
+    if !is_newer_version(current_version, &payload.tag_name) {
+        return UpdateStatus::UpToDate;
+    }
+
+    let chosen = select_asset_for_os(&payload.assets, target_os);
+    let version = payload
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+
+    UpdateStatus::Available(ReleaseInfo {
+        tag: payload.tag_name,
+        version,
+        html_url: payload.html_url,
+        asset_name: chosen.map(|a| a.name.clone()),
+        asset_download_url: chosen.map(|a| a.browser_download_url.clone()),
+    })
+}
+
+pub fn check_latest_release(current_version: &str) -> UpdateStatus {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(4))
+        .timeout_read(Duration::from_secs(6))
+        .build();
+
+    let ua = format!("hyperlock/{current_version}");
+    let resp = agent
+        .get(LATEST_RELEASE_API)
+        .set("User-Agent", &ua)
+        .set("Accept", "application/vnd.github+json")
+        .call();
+
+    let Ok(response) = resp else {
+        return UpdateStatus::Unavailable;
+    };
+    if response.status() != 200 {
+        return UpdateStatus::Unavailable;
+    }
+    let Ok(body) = response.into_string() else {
+        return UpdateStatus::Unavailable;
+    };
+
+    parse_release_payload(&body, current_version, std::env::consts::OS)
+}
+
+pub fn download_release_asset(
+    url: &str,
+    filename: &str,
+    current_version: &str,
+) -> Result<PathBuf, String> {
+    let target_dir = dirs::download_dir()
+        .or_else(|| dirs::data_local_dir().map(|d| d.join("hyperlock").join("updates")))
+        .ok_or_else(|| "No se encontró carpeta de descargas".to_string())?;
+    fs::create_dir_all(&target_dir)
+        .map_err(|e| format!("No se pudo preparar carpeta de descargas: {e}"))?;
+
+    let safe_name = std::path::Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("hyperlock-update.bin");
+    let dest = target_dir.join(safe_name);
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(6))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+
+    let ua = format!("hyperlock/{current_version}");
+    let response = agent
+        .get(url)
+        .set("User-Agent", &ua)
+        .call()
+        .map_err(|e| format!("Error descargando actualización: {e}"))?;
+
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .take(256 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Error leyendo archivo descargado: {e}"))?;
+
+    fs::write(&dest, &bytes).map_err(|e| format!("No se pudo guardar actualización: {e}"))?;
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_v_prefix_and_prerelease() {
+        assert!(is_newer_version("0.1.0", "v0.1.1"));
+        assert!(is_newer_version("0.1.2", "0.2.0"));
+        assert!(!is_newer_version("0.1.2", "v0.1.2"));
+        assert!(!is_newer_version("0.2.0", "v0.1.9"));
+        assert!(!is_newer_version("0.1.0", "invalid"));
+    }
+
+    #[test]
+    fn parses_release_and_picks_os_installer_asset() {
+        let json = r#"{
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/lexcard91/hyperlock/releases/tag/v0.2.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "Hyperlock-0.2.0-windows-x64-portable.zip",
+                    "browser_download_url": "https://example.com/portable.zip"
+                },
+                {
+                    "name": "Hyperlock-0.2.0-windows-x64-setup.exe",
+                    "browser_download_url": "https://example.com/setup.exe"
+                },
+                {
+                    "name": "Hyperlock-0.2.0.dmg",
+                    "browser_download_url": "https://example.com/hyperlock.dmg"
+                }
+            ]
+        }"#;
+
+        match parse_release_payload(json, "0.1.0", "windows") {
+            UpdateStatus::Available(info) => {
+                assert_eq!(info.tag, "v0.2.0");
+                assert_eq!(
+                    info.asset_name.as_deref(),
+                    Some("Hyperlock-0.2.0-windows-x64-setup.exe")
+                );
+            }
+            other => panic!("expected Available, got {other:?}"),
+        }
+
+        match parse_release_payload(json, "0.2.0", "windows") {
+            UpdateStatus::UpToDate => {}
+            other => panic!("expected UpToDate, got {other:?}"),
+        }
+
+        match parse_release_payload("not-json", "0.1.0", "windows") {
+            UpdateStatus::Unavailable => {}
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+    }
+}

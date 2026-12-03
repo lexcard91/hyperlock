@@ -1,6 +1,6 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
-    button, canvas, column, container, mouse_area, row, scrollable, slider, text, text_input, Space,
+    button, canvas, column, container, mouse_area, row, scrollable, text, text_input, Space,
 };
 use iced::{
     event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
@@ -10,20 +10,22 @@ use iced::{
 use hyperlock_config::{BubbleAnchor, ThemePreference};
 use hyperlock_core::{RuleKind, RuleMode};
 
-use crate::app::{HyperlockApp, Message, TimelineSegment};
+use crate::app::{ConfigTab, HyperlockApp, Message, TimelineSegment};
+use crate::rules_io::QuickPack;
 use crate::theme::{
     badge_button_style, capsule_style, ghost_button_style, glass_shell_style,
     hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
     minimal_switch_knob_style, outline_button_style, primary_button_style, segmented_pill_style,
-    shadcn_card_style, shadcn_input_style, shadcn_slider_style, thin_scrollable_style,
+    shadcn_card_style, shadcn_input_style, sidebar_nav_button_style, thin_scrollable_style,
     ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
+use crate::updater::{UpdateStatus, REPO_SLUG};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let palette = app.palette;
 
-    // Header fijo (52px)
+    // Header fijo (48px)
     let header = container(
         row![
             mouse_area(
@@ -49,31 +51,79 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .spacing(8)
         .align_y(Alignment::Center),
     )
-    .height(Length::Fixed(52.0))
+    .height(Length::Fixed(48.0))
     .padding([0, 16])
     .align_y(Alignment::Center);
 
-    let top_divider = hairline(palette);
-
-    let body = scrollable(
+    let has_update_badge = matches!(app.update_status, UpdateStatus::Available(_));
+    let sidebar = container(
         column![
-            timeline_section(app, palette),
-            anchor_and_appearance_section(app, palette),
-            behavior_audio_section(app, palette),
-            rules_section(app, palette),
+            sidebar_item(
+                ConfigTab::Focus,
+                "Enfoque",
+                IconKind::Clock,
+                false,
+                app.config_tab,
+                palette,
+            ),
+            sidebar_item(
+                ConfigTab::Blocks,
+                "Bloqueos",
+                IconKind::Shield,
+                false,
+                app.config_tab,
+                palette,
+            ),
+            sidebar_item(
+                ConfigTab::Appearance,
+                "Apariencia",
+                IconKind::Palette,
+                false,
+                app.config_tab,
+                palette,
+            ),
+            sidebar_item(
+                ConfigTab::About,
+                "Acerca de",
+                IconKind::Info,
+                has_update_badge,
+                app.config_tab,
+                palette,
+            ),
         ]
-        .spacing(16)
-        .padding([14, 16]),
+        .spacing(4),
     )
+    .width(Length::Fixed(164.0))
+    .height(Length::Fill)
+    .padding([12, 10]);
+
+    let vertical_sep = container(Space::new(Length::Fixed(1.0), Length::Fill))
+        .style(hairline_divider_style(palette));
+
+    let panel_content: Element<'a, Message> = match app.config_tab {
+        ConfigTab::Focus => focus_tab(app, palette),
+        ConfigTab::Blocks => blocks_tab(app, palette),
+        ConfigTab::Appearance => appearance_tab(app, palette),
+        ConfigTab::About => about_tab(app, palette),
+    };
+
+    let right_panel = scrollable(
+        container(panel_content)
+            .width(Length::Fill)
+            .padding([14, 18]),
+    )
+    .width(Length::Fill)
     .height(Length::Fill)
     .direction(scrollable::Direction::Vertical(
         scrollable::Scrollbar::new().width(4).scroller_width(4),
     ))
     .style(thin_scrollable_style(palette));
 
-    let bottom_divider = hairline(palette);
+    let main_split = row![sidebar, vertical_sep, right_panel]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
-    // Footer fijo (44px): Reset a la izquierda + Guardado a la derecha (sin botón "Listo")
+    // Footer fijo (44px)
     let footer = container(
         row![
             button(
@@ -88,14 +138,18 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             .style(ghost_button_style(palette))
             .on_press(Message::ResetDefaults),
             Space::with_width(Length::Fill),
-            text(app.status_banner.as_deref().unwrap_or("Guardado"),)
-                .size(11)
-                .font(FONT_UI)
-                .color(if app.status_banner.is_some() {
-                    palette.focus_accent
-                } else {
-                    palette.text_muted
-                }),
+            text(
+                app.status_banner
+                    .as_deref()
+                    .unwrap_or("Guardado automático")
+            )
+            .size(11)
+            .font(FONT_UI)
+            .color(if app.status_banner.is_some() {
+                palette.focus_accent
+            } else {
+                palette.text_muted
+            }),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -104,18 +158,78 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     .padding([0, 16])
     .align_y(Alignment::Center);
 
-    container(column![header, top_divider, body, bottom_divider, footer])
+    container(column![
+        header,
+        hairline(palette),
+        main_split,
+        hairline(palette),
+        footer,
+    ])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(glass_shell_style(palette, 14.0))
+    .into()
+}
+
+fn sidebar_item<'a>(
+    tab: ConfigTab,
+    label: &'static str,
+    icon: IconKind,
+    show_badge_dot: bool,
+    active: ConfigTab,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = tab == active;
+    let icon_color = if selected {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
+
+    let mut content = row![
+        icons::lucide(icon, icon_color, 14.0),
+        text(label)
+            .size(12)
+            .font(if selected {
+                FONT_UI_SEMIBOLD
+            } else {
+                FONT_UI_MEDIUM
+            })
+            .color(icon_color)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if show_badge_dot {
+        content = content.push(
+            container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0))).style(move |_| {
+                container::Style {
+                    background: Some(Background::Color(palette.focus_accent)),
+                    border: Border {
+                        radius: 4.0.into(),
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                    },
+                    ..Default::default()
+                }
+            }),
+        );
+    }
+
+    button(content)
         .width(Length::Fill)
-        .height(Length::Fill)
-        .style(glass_shell_style(palette, 14.0))
+        .padding([8, 10])
+        .style(sidebar_nav_button_style(palette, selected))
+        .on_press(Message::SelectConfigTab(tab))
         .into()
 }
 
 // -----------------------------------------------------------------------------
-// Sección 1: Línea de Tiempo Proporcional (Canvas interactivo + mini-barra)
+// Tab 1: Enfoque (Línea de Tiempo Proporcional + Switches minimalistas)
 // -----------------------------------------------------------------------------
 
-fn timeline_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
     let selected = app.selected_timeline_segment;
     let (seg_label, seg_mins, seg_color) = match selected {
         TimelineSegment::Focus => (
@@ -193,7 +307,7 @@ fn timeline_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                 .font(FONT_MONO_SEMIBOLD)
                 .color(palette.text_primary),
         )
-        .width(Length::Fixed(44.0))
+        .width(Length::Fixed(46.0))
         .align_x(Alignment::Center),
         button(
             container(text("+").size(13).font(FONT_MONO_SEMIBOLD))
@@ -211,17 +325,765 @@ fn timeline_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let card = container(column![
+    let timeline_card = container(column![
         container(timeline_canvas).padding([12, 12]),
         hairline(palette),
         container(mini_bar).padding([9, 12]),
     ])
     .style(shadcn_card_style(palette, 10.0));
 
-    column![section_heading("Línea de tiempo", palette), card]
-        .spacing(8)
+    let switches_card = container(column![
+        switch_row(
+            "Flow automático",
+            app.config.auto_flow_extension,
+            Message::ConfigToggleAutoFlow,
+            palette,
+        ),
+        hairline(palette),
+        switch_row(
+            "Mostrar segundos",
+            app.config.show_seconds,
+            Message::ToggleShowSeconds,
+            palette,
+        ),
+    ])
+    .style(shadcn_card_style(palette, 10.0));
+
+    column![
+        column![section_heading("Línea de tiempo", palette), timeline_card].spacing(8),
+        column![
+            section_heading("Comportamiento del reloj", palette),
+            switches_card
+        ]
+        .spacing(8),
+    ]
+    .spacing(16)
+    .into()
+}
+
+// -----------------------------------------------------------------------------
+// Tab 2: Bloqueos (Radar de Apps + Packs Rápidos + Import/Export + Badges)
+// -----------------------------------------------------------------------------
+
+fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let mode_toggle = container(
+        row![
+            button(
+                container(text("Bloqueados (L1/L2)").size(11).font(FONT_UI_MEDIUM))
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([5, 8])
+            .style(segmented_pill_style(
+                palette,
+                app.new_rule_mode == RuleMode::Blacklist,
+            ))
+            .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
+            button(
+                container(text("Permitidos (L3)").size(11).font(FONT_UI_MEDIUM))
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([5, 8])
+            .style(segmented_pill_style(
+                palette,
+                app.new_rule_mode == RuleMode::Allowlist,
+            ))
+            .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
+        ]
+        .spacing(2),
+    )
+    .width(Length::Fill)
+    .padding(2)
+    .style(capsule_style(palette, 8.0));
+
+    // Tarjeta 1: Radar de Apps abiertas ahora
+    let action_verb = match app.new_rule_mode {
+        RuleMode::Blacklist => "+ Bloquear",
+        RuleMode::Allowlist => "+ Permitir",
+    };
+    let refresh_btn = button(
+        row![
+            icons::lucide(IconKind::RefreshCw, palette.text_muted, 12.0),
+            text(if app.refreshing_open_windows {
+                "Buscando..."
+            } else {
+                "Actualizar"
+            })
+            .size(11)
+            .font(FONT_UI_MEDIUM),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(outline_button_style(palette, false))
+    .on_press(Message::RefreshOpenWindows);
+
+    let radar_header = row![
+        text("Apps abiertas ahora")
+            .size(12)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_primary)
+            .width(Length::Fill),
+        refresh_btn,
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let radar_list: Element<'a, Message> = if app.open_windows.is_empty() {
+        container(
+            text("No se detectaron otras ventanas visibles. Pulsa Actualizar.")
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        )
+        .padding([4, 2])
+        .into()
+    } else {
+        let mut items = column![].spacing(6);
+        for open_app in app.open_windows.iter().take(12) {
+            let pat_lower = open_app.app_name.trim().to_lowercase();
+            let already_added = app.rules.iter().any(|r| {
+                r.kind == RuleKind::App
+                    && r.mode == app.new_rule_mode
+                    && r.pattern.eq_ignore_ascii_case(&pat_lower)
+            });
+
+            let action_el: Element<'a, Message> = if already_added {
+                container(
+                    text("En lista")
+                        .size(10)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_muted),
+                )
+                .padding([3, 8])
+                .style(capsule_style(palette, 6.0))
+                .into()
+            } else {
+                button(text(action_verb).size(10).font(FONT_UI_SEMIBOLD))
+                    .padding([4, 8])
+                    .style(outline_button_style(palette, false))
+                    .on_press(Message::AddQuickRule(
+                        RuleKind::App,
+                        open_app.app_name.clone(),
+                    ))
+                    .into()
+            };
+
+            items = items.push(
+                row![
+                    column![
+                        text(open_app.app_name.as_str())
+                            .size(11)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                        text(truncate_chars(&open_app.window_title, 42))
+                            .size(10)
+                            .font(FONT_UI)
+                            .color(palette.text_muted),
+                    ]
+                    .spacing(1)
+                    .width(Length::Fill),
+                    action_el,
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        items.into()
+    };
+
+    let radar_card = container(column![
+        container(radar_header).padding([9, 12]),
+        hairline(palette),
+        container(radar_list).padding([9, 12]),
+    ])
+    .style(shadcn_card_style(palette, 10.0));
+
+    // Tarjeta 2: Packs rápidos + Importar/Exportar
+    let mut packs_row = row![].spacing(6);
+    for pack in QuickPack::ALL {
+        packs_row = packs_row.push(
+            button(
+                row![
+                    icons::lucide(IconKind::Plus, palette.text_muted, 11.0),
+                    text(pack.label()).size(11).font(FONT_UI_MEDIUM),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 9])
+            .style(outline_button_style(palette, false))
+            .on_press(Message::ApplyQuickPack(pack)),
+        );
+    }
+
+    let io_row = row![
+        button(
+            row![
+                icons::lucide(IconKind::Upload, palette.text_muted, 12.0),
+                text("Importar (.txt/.csv)").size(11).font(FONT_UI_MEDIUM),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 10])
+        .style(outline_button_style(palette, false))
+        .on_press(Message::ImportRules),
+        button(
+            row![
+                icons::lucide(IconKind::Download, palette.text_muted, 12.0),
+                text("Exportar (.csv)").size(11).font(FONT_UI_MEDIUM),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 10])
+        .style(outline_button_style(palette, false))
+        .on_press(Message::ExportRules),
+    ]
+    .spacing(8);
+
+    let packs_io_card = container(column![
+        container(
+            column![
+                text("Packs rápidos")
+                    .size(11)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary),
+                packs_row.wrap(),
+            ]
+            .spacing(8),
+        )
+        .padding([10, 12]),
+        hairline(palette),
+        container(io_row).padding([9, 12]),
+    ])
+    .style(shadcn_card_style(palette, 10.0));
+
+    // Tarjeta 3: Alta manual + Badges removibles
+    let kind_toggle = container(
+        row![
+            button(text("Web").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 9])
+                .style(segmented_pill_style(
+                    palette,
+                    app.new_rule_kind == RuleKind::Domain,
+                ))
+                .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
+            button(text("App").size(11).font(FONT_UI_MEDIUM))
+                .padding([5, 9])
+                .style(segmented_pill_style(
+                    palette,
+                    app.new_rule_kind == RuleKind::App,
+                ))
+                .on_press(Message::NewRuleKindChanged(RuleKind::App)),
+        ]
+        .spacing(2),
+    )
+    .padding(2)
+    .style(capsule_style(palette, 8.0));
+
+    let add_bar = row![
+        kind_toggle,
+        text_input(
+            if app.new_rule_kind == RuleKind::Domain {
+                "youtube.com, x.com..."
+            } else {
+                "discord, steam..."
+            },
+            &app.new_rule_pattern,
+        )
+        .on_input(Message::NewRulePatternChanged)
+        .on_submit(Message::AddRule)
+        .font(FONT_UI)
+        .padding([6, 10])
+        .size(12)
+        .style(shadcn_input_style(palette)),
+        button(
+            container(icons::lucide(IconKind::Plus, palette.accent_fg, 14.0))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .width(Length::Fixed(30.0))
+        .height(Length::Fixed(30.0))
+        .padding(0)
+        .style(primary_button_style(palette, 8.0, None))
+        .on_press(Message::AddRule),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let filtered: Vec<_> = app
+        .rules
+        .iter()
+        .filter(|r| r.mode == app.new_rule_mode)
+        .collect();
+
+    let badge_accent = match app.new_rule_mode {
+        RuleMode::Blacklist => palette.friction_accent,
+        RuleMode::Allowlist => palette.break_accent,
+    };
+
+    let badges_area: Element<'a, Message> = if filtered.is_empty() {
+        container(
+            text("Sin entradas en esta lista.")
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        )
+        .padding([4, 2])
+        .into()
+    } else {
+        let mut badges = row![].spacing(6).align_y(Alignment::Center);
+        for rule in filtered {
+            let kind_prefix = match rule.kind {
+                RuleKind::Domain => "web",
+                RuleKind::App => "app",
+            };
+            let pat = rule.pattern.clone();
+            badges = badges.push(
+                button(
+                    row![
+                        text(kind_prefix)
+                            .size(10)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_muted),
+                        text(rule.pattern.as_str())
+                            .size(11)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                        icons::lucide(IconKind::X, palette.text_muted, 11.0),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([4, 9])
+                .style(badge_button_style(palette, badge_accent))
+                .on_press(Message::DeleteRule(pat)),
+            );
+        }
+        badges.wrap().into()
+    };
+
+    let rules_card = container(column![
+        container(add_bar).padding([10, 12]),
+        hairline(palette),
+        container(badges_area).padding([10, 12]),
+    ])
+    .style(shadcn_card_style(palette, 10.0));
+
+    column![mode_toggle, radar_card, packs_io_card, rules_card]
+        .spacing(12)
         .into()
 }
+
+// -----------------------------------------------------------------------------
+// Tab 3: Apariencia (Swatches + Mapa Monitor + Atajo Brain Dump)
+// -----------------------------------------------------------------------------
+
+fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let swatches_card = container(
+        column![
+            text("Tema")
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+            row![
+                theme_swatch(
+                    "Sistema",
+                    ThemePreference::System,
+                    app.config.theme,
+                    palette,
+                ),
+                theme_swatch("Claro", ThemePreference::Light, app.config.theme, palette),
+                theme_swatch("Oscuro", ThemePreference::Dark, app.config.theme, palette),
+            ]
+            .spacing(8),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
+    let anchor_card = container(
+        column![
+            row![
+                text("Anclaje en pantalla")
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                Space::with_width(Length::Fill),
+                button(text("Auto").size(10).font(FONT_UI_SEMIBOLD))
+                    .padding([3, 8])
+                    .style(segmented_pill_style(
+                        palette,
+                        app.config.bubble_anchor == BubbleAnchor::Auto,
+                    ))
+                    .on_press(Message::ConfigBubbleAnchorChanged(BubbleAnchor::Auto)),
+            ]
+            .align_y(Alignment::Center),
+            canvas(MonitorAnchorCanvas {
+                anchor: app.config.bubble_anchor,
+                palette,
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(88.0)),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
+    let capture_btn_label = if app.capturing_hotkey {
+        "Presiona teclas..."
+    } else {
+        "Capturar atajo"
+    };
+
+    let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
+        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
+            .padding([5, 10])
+            .style(primary_button_style(
+                palette,
+                6.0,
+                Some(palette.focus_accent),
+            ))
+            .on_press(Message::ToggleHotkeyCapture)
+            .into()
+    } else {
+        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
+            .padding([5, 10])
+            .style(outline_button_style(palette, false))
+            .on_press(Message::ToggleHotkeyCapture)
+            .into()
+    };
+
+    let mut hotkey_block = column![row![
+        column![
+            text("Atajo Brain Dump")
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+            text(app.config.brain_dump_hotkey.as_str())
+                .size(11)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.text_muted),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        capture_btn,
+        button(
+            text(if app.manual_hotkey_edit {
+                "Ocultar"
+            } else {
+                "Editar"
+            })
+            .size(11)
+            .font(FONT_UI_MEDIUM),
+        )
+        .padding([5, 8])
+        .style(ghost_button_style(palette))
+        .on_press(Message::ToggleManualHotkeyEdit),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center),]
+    .spacing(8);
+
+    if app.manual_hotkey_edit {
+        hotkey_block = hotkey_block.push(
+            row![
+                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
+                    .on_input(Message::ConfigHotkeyChanged)
+                    .on_submit(Message::SaveHotkeyConfig)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .padding([6, 10])
+                    .size(11)
+                    .style(shadcn_input_style(palette)),
+                button(text("Aplicar").size(11).font(FONT_UI_SEMIBOLD))
+                    .padding([6, 12])
+                    .style(primary_button_style(palette, 6.0, None))
+                    .on_press(Message::SaveHotkeyConfig),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    let hotkey_card = container(hotkey_block)
+        .width(Length::Fill)
+        .padding([12, 12])
+        .style(shadcn_card_style(palette, 10.0));
+
+    column![
+        section_heading("Visual y posición", palette),
+        swatches_card,
+        anchor_card,
+        hotkey_card,
+    ]
+    .spacing(10)
+    .into()
+}
+
+// -----------------------------------------------------------------------------
+// Tab 4: Acerca de y Actualizaciones
+// -----------------------------------------------------------------------------
+
+fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let version = env!("CARGO_PKG_VERSION");
+    let build_target = format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH);
+
+    let identity_card = container(column![
+        container(
+            row![
+                column![
+                    row![
+                        text("Hyperlock")
+                            .size(15)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_primary),
+                        container(
+                            text(format!("v{version}"))
+                                .size(11)
+                                .font(FONT_MONO_SEMIBOLD)
+                                .color(palette.text_primary),
+                        )
+                        .padding([2, 7])
+                        .style(capsule_style(palette, 6.0)),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text(format!("MIT · {REPO_SLUG} · {build_target}"))
+                        .size(11)
+                        .font(FONT_UI)
+                        .color(palette.text_muted),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                button(
+                    row![
+                        icons::lucide(IconKind::ExternalLink, palette.text_muted, 12.0),
+                        text("GitHub").size(11).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([5, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenReleasesPage),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([12, 12]),
+        hairline(palette),
+        container(
+            text("Rust nativo (Iced + wgpu) · Configurator & Tray residentes.")
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        )
+        .padding([9, 12]),
+    ])
+    .style(shadcn_card_style(palette, 10.0));
+
+    let (status_text, status_color) = match &app.update_status {
+        UpdateStatus::Idle => (
+            "Comprueba nuevos lanzamientos en GitHub Releases.".to_string(),
+            palette.text_muted,
+        ),
+        UpdateStatus::Checking => (
+            "Consultando GitHub Releases...".to_string(),
+            palette.text_muted,
+        ),
+        UpdateStatus::UpToDate => (
+            format!("Estás al día con la versión v{version}."),
+            palette.break_accent,
+        ),
+        UpdateStatus::Available(info) => (
+            format!("Nueva versión disponible: {}", info.tag),
+            palette.focus_accent,
+        ),
+        UpdateStatus::Unavailable => (
+            "Sin lanzamientos públicos accesibles en este momento.".to_string(),
+            palette.text_muted,
+        ),
+        UpdateStatus::Downloading(info) => {
+            (format!("Descargando {}...", info.tag), palette.focus_accent)
+        }
+        UpdateStatus::Downloaded { saved_path, .. } => (
+            format!(
+                "Descargado en {}",
+                saved_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Descargas")
+            ),
+            palette.break_accent,
+        ),
+    };
+
+    let mut update_actions = row![].spacing(8).align_y(Alignment::Center);
+    match &app.update_status {
+        UpdateStatus::Checking => {
+            update_actions = update_actions.push(
+                text("Verificando...")
+                    .size(11)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_muted),
+            );
+        }
+        UpdateStatus::Downloading(_) => {
+            update_actions = update_actions.push(
+                text("Descargando...")
+                    .size(11)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.focus_accent),
+            );
+        }
+        UpdateStatus::Available(info) => {
+            if info.asset_download_url.is_some() {
+                update_actions = update_actions.push(
+                    button(
+                        row![
+                            icons::lucide(IconKind::Download, palette.accent_fg, 12.0),
+                            text("Descargar instalador").size(11).font(FONT_UI_SEMIBOLD),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([6, 11])
+                    .style(primary_button_style(palette, 6.0, None))
+                    .on_press(Message::DownloadUpdate),
+                );
+            }
+            update_actions = update_actions.push(
+                button(text("Ver release").size(11).font(FONT_UI_MEDIUM))
+                    .padding([6, 10])
+                    .style(outline_button_style(palette, false))
+                    .on_press(Message::OpenReleasesPage),
+            );
+        }
+        UpdateStatus::Downloaded { saved_path, .. } => {
+            let p = saved_path.clone();
+            update_actions = update_actions.push(
+                button(
+                    row![
+                        icons::lucide(IconKind::FolderOpen, palette.accent_fg, 12.0),
+                        text("Abrir archivo").size(11).font(FONT_UI_SEMIBOLD),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 11])
+                .style(primary_button_style(palette, 6.0, None))
+                .on_press(Message::OpenPathInOs(p)),
+            );
+        }
+        UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Unavailable => {
+            update_actions = update_actions.push(
+                button(
+                    row![
+                        icons::lucide(IconKind::RefreshCw, palette.text_muted, 12.0),
+                        text("Buscar actualizaciones").size(11).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::CheckForUpdates),
+            );
+        }
+    }
+
+    let updates_card = container(
+        column![
+            text("Actualizaciones")
+                .size(12)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(status_text).size(11).font(FONT_UI).color(status_color),
+            update_actions,
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
+    let paths_card = container(
+        column![
+            text("Archivos locales")
+                .size(12)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            row![
+                button(
+                    row![
+                        icons::lucide(IconKind::FolderOpen, palette.text_muted, 12.0),
+                        text("Configuración (config.toml)")
+                            .size(11)
+                            .font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenConfigFolder),
+                button(
+                    row![
+                        icons::lucide(IconKind::FolderOpen, palette.text_muted, 12.0),
+                        text("Datos (hyperlock.db)").size(11).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenDataFolder),
+                button(
+                    row![
+                        icons::lucide(IconKind::ExternalLink, palette.text_muted, 12.0),
+                        text("brain-dump.md").size(11).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenBrainDumpFile),
+            ]
+            .spacing(8)
+            .wrap(),
+        ]
+        .spacing(8),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
+    column![
+        section_heading("Aplicación y lanzamientos", palette),
+        identity_card,
+        updates_card,
+        paths_card,
+    ]
+    .spacing(10)
+    .into()
+}
+
+// -----------------------------------------------------------------------------
+// Canvas helpers (Timeline & Monitor Anchor) + Shared widgets
+// -----------------------------------------------------------------------------
 
 struct TimelineBar {
     focus_mins: u64,
@@ -417,82 +1279,6 @@ impl canvas::Program<Message> for TimelineBar {
     }
 }
 
-// -----------------------------------------------------------------------------
-// Sección 2: Anclaje (Silueta de Monitor) y Apariencia (Swatches)
-// -----------------------------------------------------------------------------
-
-fn anchor_and_appearance_section<'a>(
-    app: &'a HyperlockApp,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    let monitor_card = container(
-        column![
-            row![
-                text("Anclaje")
-                    .size(12)
-                    .font(FONT_UI_MEDIUM)
-                    .color(palette.text_primary),
-                Space::with_width(Length::Fill),
-                button(text("Auto").size(10).font(FONT_UI_SEMIBOLD))
-                    .padding([3, 8])
-                    .style(segmented_pill_style(
-                        palette,
-                        app.config.bubble_anchor == BubbleAnchor::Auto,
-                    ))
-                    .on_press(Message::ConfigBubbleAnchorChanged(BubbleAnchor::Auto)),
-            ]
-            .align_y(Alignment::Center),
-            canvas(MonitorAnchorCanvas {
-                anchor: app.config.bubble_anchor,
-                palette,
-            })
-            .width(Length::Fill)
-            .height(Length::Fixed(80.0)),
-        ]
-        .spacing(8),
-    )
-    .width(Length::FillPortion(1))
-    .padding([10, 12])
-    .style(shadcn_card_style(palette, 10.0));
-
-    let swatches_row = row![
-        theme_swatch(
-            "Sistema",
-            ThemePreference::System,
-            app.config.theme,
-            palette
-        ),
-        theme_swatch("Claro", ThemePreference::Light, app.config.theme, palette),
-        theme_swatch("Oscuro", ThemePreference::Dark, app.config.theme, palette),
-    ]
-    .spacing(6);
-
-    let appearance_card = container(
-        column![
-            text("Apariencia")
-                .size(12)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_primary),
-            Space::with_height(Length::Fixed(4.0)),
-            swatches_row,
-        ]
-        .spacing(6),
-    )
-    .width(Length::FillPortion(1))
-    .height(Length::Fill)
-    .padding([10, 12])
-    .style(shadcn_card_style(palette, 10.0));
-
-    column![
-        section_heading("Anclaje y apariencia", palette),
-        row![monitor_card, appearance_card]
-            .spacing(12)
-            .height(Length::Fixed(130.0)),
-    ]
-    .spacing(8)
-    .into()
-}
-
 struct MonitorAnchorCanvas {
     anchor: BubbleAnchor,
     palette: ThemePalette,
@@ -526,8 +1312,8 @@ impl MonitorAnchorCanvas {
     }
 
     fn screen_rect(bounds: Rectangle) -> Rectangle {
-        let w = (bounds.width - 20.0).min(132.0).max(80.0);
-        let h = (bounds.height - 16.0).max(48.0);
+        let w = (bounds.width - 40.0).min(170.0).max(96.0);
+        let h = (bounds.height - 16.0).max(52.0);
         Rectangle {
             x: (bounds.width - w) / 2.0,
             y: 4.0,
@@ -593,7 +1379,6 @@ impl canvas::Program<Message> for MonitorAnchorCanvas {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         let screen = Self::screen_rect(bounds);
 
-        // Pantalla del monitor
         let bezel = canvas::Path::rounded_rectangle(
             Point::new(screen.x, screen.y),
             Size::new(screen.width, screen.height),
@@ -607,8 +1392,7 @@ impl canvas::Program<Message> for MonitorAnchorCanvas {
                 .with_color(self.palette.border),
         );
 
-        // Pequeña base del monitor
-        let stand_w = 28.0_f32;
+        let stand_w = 34.0_f32;
         let stand = canvas::Path::rounded_rectangle(
             Point::new(
                 screen.x + (screen.width - stand_w) / 2.0,
@@ -793,303 +1577,6 @@ fn theme_swatch<'a>(
     .into()
 }
 
-// -----------------------------------------------------------------------------
-// Sección 3: Comportamiento y Audio (1 sola shadcn Card con divisores 1px)
-// -----------------------------------------------------------------------------
-
-fn behavior_audio_section<'a>(
-    app: &'a HyperlockApp,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    let capture_btn_label = if app.capturing_hotkey {
-        "Presiona teclas..."
-    } else {
-        "Capturar atajo"
-    };
-
-    let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
-        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
-            .padding([5, 10])
-            .style(primary_button_style(
-                palette,
-                6.0,
-                Some(palette.focus_accent),
-            ))
-            .on_press(Message::ToggleHotkeyCapture)
-            .into()
-    } else {
-        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
-            .padding([5, 10])
-            .style(outline_button_style(palette, false))
-            .on_press(Message::ToggleHotkeyCapture)
-            .into()
-    };
-
-    let mut hotkey_block = column![row![
-        column![
-            text("Atajo Brain Dump")
-                .size(12)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_primary),
-            text(app.config.brain_dump_hotkey.as_str())
-                .size(11)
-                .font(FONT_MONO_SEMIBOLD)
-                .color(palette.text_muted),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        capture_btn,
-        button(
-            text(if app.manual_hotkey_edit {
-                "Ocultar"
-            } else {
-                "Editar"
-            })
-            .size(11)
-            .font(FONT_UI_MEDIUM),
-        )
-        .padding([5, 8])
-        .style(ghost_button_style(palette))
-        .on_press(Message::ToggleManualHotkeyEdit),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center),]
-    .spacing(8);
-
-    if app.manual_hotkey_edit {
-        hotkey_block = hotkey_block.push(
-            row![
-                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
-                    .on_input(Message::ConfigHotkeyChanged)
-                    .on_submit(Message::SaveHotkeyConfig)
-                    .font(FONT_MONO_SEMIBOLD)
-                    .padding([6, 10])
-                    .size(11)
-                    .style(shadcn_input_style(palette)),
-                button(text("Aplicar").size(11).font(FONT_UI_SEMIBOLD))
-                    .padding([6, 12])
-                    .style(primary_button_style(palette, 6.0, None))
-                    .on_press(Message::SaveHotkeyConfig),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
-    }
-
-    let volume_icon = if app.config.brown_noise_volume > 0.01 {
-        IconKind::Volume2
-    } else {
-        IconKind::VolumeX
-    };
-
-    let card = container(column![
-        switch_row(
-            "Flow automático",
-            app.config.auto_flow_extension,
-            Message::ConfigToggleAutoFlow,
-            palette,
-        ),
-        hairline(palette),
-        switch_row(
-            "Mostrar segundos",
-            app.config.show_seconds,
-            Message::ToggleShowSeconds,
-            palette,
-        ),
-        hairline(palette),
-        container(
-            column![
-                row![
-                    icons::lucide(volume_icon, palette.text_muted, 14.0),
-                    text("Volumen de ruido marrón")
-                        .size(12)
-                        .font(FONT_UI_MEDIUM)
-                        .color(palette.text_primary),
-                    Space::with_width(Length::Fill),
-                    text(format!("{:.0}%", app.config.brown_noise_volume * 100.0))
-                        .size(12)
-                        .font(FONT_MONO_SEMIBOLD)
-                        .color(palette.text_muted),
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center),
-                slider(
-                    0.0..=1.0,
-                    app.config.brown_noise_volume,
-                    Message::ConfigBrownNoiseVolumeChanged,
-                )
-                .step(0.05_f32)
-                .style(shadcn_slider_style(palette)),
-            ]
-            .spacing(8),
-        )
-        .padding([10, 12]),
-        hairline(palette),
-        container(hotkey_block).padding([10, 12]),
-    ])
-    .style(shadcn_card_style(palette, 10.0));
-
-    column![section_heading("Comportamiento y audio", palette), card]
-        .spacing(8)
-        .into()
-}
-
-// -----------------------------------------------------------------------------
-// Sección 4: Reglas de Bloqueo (1 sola shadcn Card con Badges removibles)
-// -----------------------------------------------------------------------------
-
-fn rules_section<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
-    let mode_toggle = container(
-        row![
-            button(
-                container(text("Bloqueados (L1/L2)").size(11).font(FONT_UI_MEDIUM))
-                    .width(Length::Fill)
-                    .align_x(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding([5, 8])
-            .style(segmented_pill_style(
-                palette,
-                app.new_rule_mode == RuleMode::Blacklist,
-            ))
-            .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
-            button(
-                container(text("Permitidos (L3)").size(11).font(FONT_UI_MEDIUM))
-                    .width(Length::Fill)
-                    .align_x(Alignment::Center),
-            )
-            .width(Length::Fill)
-            .padding([5, 8])
-            .style(segmented_pill_style(
-                palette,
-                app.new_rule_mode == RuleMode::Allowlist,
-            ))
-            .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
-        ]
-        .spacing(2),
-    )
-    .width(Length::Fill)
-    .padding(2)
-    .style(capsule_style(palette, 8.0));
-
-    let kind_toggle = container(
-        row![
-            button(text("Web").size(11).font(FONT_UI_MEDIUM))
-                .padding([5, 9])
-                .style(segmented_pill_style(
-                    palette,
-                    app.new_rule_kind == RuleKind::Domain,
-                ))
-                .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
-            button(text("App").size(11).font(FONT_UI_MEDIUM))
-                .padding([5, 9])
-                .style(segmented_pill_style(
-                    palette,
-                    app.new_rule_kind == RuleKind::App,
-                ))
-                .on_press(Message::NewRuleKindChanged(RuleKind::App)),
-        ]
-        .spacing(2),
-    )
-    .padding(2)
-    .style(capsule_style(palette, 8.0));
-
-    let add_bar = row![
-        kind_toggle,
-        text_input(
-            if app.new_rule_kind == RuleKind::Domain {
-                "youtube.com, x.com..."
-            } else {
-                "discord, steam..."
-            },
-            &app.new_rule_pattern,
-        )
-        .on_input(Message::NewRulePatternChanged)
-        .on_submit(Message::AddRule)
-        .font(FONT_UI)
-        .padding([6, 10])
-        .size(12)
-        .style(shadcn_input_style(palette)),
-        button(
-            container(icons::lucide(IconKind::Plus, palette.accent_fg, 14.0))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center),
-        )
-        .width(Length::Fixed(30.0))
-        .height(Length::Fixed(30.0))
-        .padding(0)
-        .style(primary_button_style(palette, 8.0, None))
-        .on_press(Message::AddRule),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-
-    let filtered: Vec<_> = app
-        .rules
-        .iter()
-        .filter(|r| r.mode == app.new_rule_mode)
-        .collect();
-
-    let badge_accent = match app.new_rule_mode {
-        RuleMode::Blacklist => palette.friction_accent,
-        RuleMode::Allowlist => palette.break_accent,
-    };
-
-    let badges_area: Element<'a, Message> = if filtered.is_empty() {
-        container(
-            text("Sin entradas en esta lista.")
-                .size(11)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-        )
-        .padding([6, 2])
-        .into()
-    } else {
-        let mut badges = row![].spacing(6).align_y(Alignment::Center);
-        for rule in filtered {
-            let kind_prefix = match rule.kind {
-                RuleKind::Domain => "web",
-                RuleKind::App => "app",
-            };
-            let pat = rule.pattern.clone();
-            badges = badges.push(
-                button(
-                    row![
-                        text(kind_prefix)
-                            .size(10)
-                            .font(FONT_UI_SEMIBOLD)
-                            .color(palette.text_muted),
-                        text(rule.pattern.as_str())
-                            .size(11)
-                            .font(FONT_UI_MEDIUM)
-                            .color(palette.text_primary),
-                        icons::lucide(IconKind::X, palette.text_muted, 11.0),
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 9])
-                .style(badge_button_style(palette, badge_accent))
-                .on_press(Message::DeleteRule(pat)),
-            );
-        }
-        badges.wrap().into()
-    };
-
-    let card = container(column![
-        container(column![mode_toggle, add_bar].spacing(10)).padding([10, 12]),
-        hairline(palette),
-        container(badges_area).padding([10, 12]),
-    ])
-    .style(shadcn_card_style(palette, 10.0));
-
-    column![section_heading("Reglas de bloqueo", palette), card]
-        .spacing(8)
-        .into()
-}
-
 fn section_heading<'a>(title: &'static str, palette: ThemePalette) -> Element<'a, Message> {
     text(title)
         .size(11)
@@ -1147,4 +1634,15 @@ fn minimal_switch<'a>(
         .style(minimal_switch_button_style(palette, enabled))
         .on_press(on_press)
         .into()
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
 }
