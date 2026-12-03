@@ -21,7 +21,7 @@ This document defines the complete technical and visual specification of **Hyper
 
 - **Exclusive System Tray / Notification Area Residence:** Hyperlock lives exclusively in the System Tray / Notification Area next to the clock and must **never** appear in the Dock or taskbar (`skip_taskbar: true` on Windows/Linux and `ActivationPolicy::Accessory` on macOS).
 - **Unified Focus Bubble (`320 × 52 px`, zero layout jumps):** Left-clicking the tray icon shows or hides the fixed **Focus Bubble** (`320 × 52 px`, `border_radius: 26.0`, `AlwaysOnTop` when pinned, borderless) anchored near the notification area. It maintains the exact same dimensions across `Idle` and active states to avoid screen jumps, with optimistic `<16 ms` start/stop transitions and `Stop` protected by the active lock level's friction curtain.
-- **Standalone Settings Window (`640 × 500 px`, Settings Only):** The larger window serves strictly as the configurator (`Focus`, `Blocking`, `Appearance`, `About`), without active timer playback controls.
+- **Standalone Settings Window (`640 × 500 px`, Settings Only):** The larger window serves strictly as the configurator (`Focus`, `Blocking`, `Appearance`, `Integrations`, `About`), without active timer playback controls.
 - **ADHD Mechanics:**
   - *Zero-Guilt Design:* No cloud accounts and no "broken streaks"; energy invested is recorded locally.
   - *Anti-Time-Blindness:* Continuous GPU-rendered peripheral bar (`HorizonBar`, `3px`) that shifts colors smoothly by phase (`Focus`, `FlowExtension`, `Paused`/`CircuitBreaker`, `Break`), with click-to-toggle `MM:SS` vs `MM`.
@@ -50,9 +50,11 @@ hyperlock/
 │   │       ├── app.rs                  # Global UI state, optimistic/async updates & multi-window lifecycle
 │   │       ├── diagnostics.rs          # Local rotating log (hyperlock.log), panic hook & pre-filled GitHub Issue
 │   │       ├── i18n.rs                 # In-memory ES/EN localization and OS language detection
+│   │       ├── mqtt.rs                 # Bidirectional rumqttc bridge, LWT availability & Home Assistant Auto-Discovery
 │   │       ├── rules_io.rs             # Quick Packs and .txt/.csv import/export
 │   │       ├── updater.rs              # GitHub Releases check and download (ureq + semver)
-│   │       ├── subscriptions.rs        # Async streams: 1s timer, 500ms window watcher, tray events, hotkeys
+│   │       ├── webhooks.rs             # Non-blocking async HTTP POST WebhookSink (ureq + native-tls, 3s timeout)
+│   │       ├── subscriptions.rs        # Async streams: 1s timer, 500ms window watcher, tray events, hotkeys, MQTT bridge
 │   │       ├── theme.rs                # shadcn/ui Zinc tokens, StatePalette profiles, Rainbow & dynamic contrast
 │   │       ├── ui/
 │   │       │   ├── mod.rs
@@ -71,8 +73,8 @@ hyperlock/
 │           ├── pipe.rs                 # JSON Named Pipe protocol & strict domain validation
 │           └── service.rs              # Windows SCM (HyperlockHelper) + Named Pipe SDDL under %ProgramData%\Hyperlock
 ├── crates/
-│   ├── hyperlock-config/               # SQLite & config.toml persistence (`LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
-│   ├── hyperlock-core/                 # State machine (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), strict break, blocker & braindump
+│   ├── hyperlock-config/               # Embedded local SQLite (`hyperlock.db`, WAL) & config.toml persistence (`[integrations.webhook]`, `[integrations.mqtt]`, `LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
+│   ├── hyperlock-core/                 # State machine (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), decoupled `events.rs` (`EventSink`/`MultiEventSink`), strict break, blocker & braindump
 │   └── hyperlock-platform/             # OS native adapters
 │       ├── Cargo.toml
 │       └── src/
@@ -121,10 +123,11 @@ hyperlock/
      - *Hover reveal (`mouse_area`):* In `Focus`: `+5m`, `Pause`/`Play`, `Stop`, `Pin`, `Settings`. In `FlowExtension` / `CircuitBreaker`: primary `Coffee` + `"Break"` button (`FinishToBreak` chained to short/long break) plus `Stop`, `Pin`, `Settings`. In `ShortBreak` / `LongBreak`: `Skip` (`SkipForward` → `Idle`, guaranteed emergency exit even after resets), `Pause`/`Play`, `Pin`, `Settings`.
 2. **Settings Window (`views/configurator.rs` — `640 × 500 px`, `48px` header, `164px` sidebar, `4px` scrollbar, `44px` footer, `resizable: false`, `skip_taskbar: true`):**
    - *Strict Role:* Zero live timer controls. Bottom of sidebar shows a live update callout whenever a release or download is ready (`Update` / `Install now`) plus a `"New"` pill on **About**. Footer: `"Reset"` button on left and `"Auto-saved"` / banner status on right.
-   - *4 Side Panels:*
+   - *5 Side Panels:*
      - **Focus:** Proportional interactive timeline (`Canvas`: `Focus`, `Short break` stepping `1, 5, 10, 15...`, `Long break`, `Max Flow`) with quick **Pomodoro (25/5/15)** reset (`apply_pomodoro_preset`) + behavior card containing **"On focus end"** segmented control (`Ask` | `Break` | `Flow` via `EndOfFocusAction`), **"Strict break"** toggle (*"Resets break if mouse or keyboard activity occurs past 15 s"*), `Completion sound` toggle with live speaker preview (`Volume2`), `Completion notification` toggle, and `Show seconds` toggle.
      - **Blocking:** Top **Web Blocker Service (UAC-free)** status card (`Active` / `Stopped` / `Not installed`) with single-UAC install/uninstall (`ShellExecuteExW`); `Blocked (L1/L2)` | `Allowed (L3)` mode selector; **Open apps now** card (background `list_open_windows()` refresh + one-click `+ Block`/`+ Allow`); **Quick packs** (*Social media*, *Video & streaming*, *News*, *Games*); **Import / Export** `.txt`/`.csv` via native `rfd` dialog; manual add bar (`Web | App`) and removable rule badges.
      - **Appearance:** Live **Language** segmented switcher (`System` | `Español` | `English`) with immediate cross-window + tray menu refresh, 6 theme swatches (`System`, `Light`, `Paper` / `Nord`, `Midnight`, `Dark`), full-width vertical **State colors** card (`Standard`, `Heatmap`, `Monochrome`, `Custom` + 4 hex rows with 6 Tailwind swatches), 3×3 `AnchorPreviewCanvas` screen anchor grid (`Auto`, 4 corners, top/bottom center, left/right middle) with **"Keep always on top at startup"** toggle (`always_on_top_by_default`), and global Brain Dump hotkey capture/editor.
+     - **Integrations:** Independent opt-in cards for **Outgoing Webhooks (HTTP POST)** (URL validation, masked Bearer token, event checkboxes, 3s timeout, inline test button) and **MQTT (Home Assistant / IoT)** (live status pill, broker host sanitization, port, TLS switch, masked credentials, `base_topic`/`discovery_prefix`/`device_id`, HA Auto-Discovery sensors & action buttons, connection test button).
      - **About:** Pre-scaled logo (`OUT_DIR/about_icon_80.rgba` via `FilterQuality::Bicubic`, rendered `40 × 40`), current version (`CARGO_PKG_VERSION`), license/target, **Feedback & diagnostics** card (*Report issue / Feedback* pre-filled GitHub Issue + *Copy diagnostics*), OS explorer shortcuts (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`, `hyperlock.log`), and automatic GitHub Releases updater (checking on startup + every 4 h via `/releases/latest`, `/releases?per_page=5`, and web `expanded_assets` fallback using `ureq`, desktop notifications, and **Download & install** launching the OS installer cleanly).
 3. **Friction Curtain (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centered):**
    - Shown on blocked app/site interception or when pressing `Stop` during active lock (`Focus`, `FlowExtension`, `CircuitBreaker`); enforces `L1` (10s + reason), `L2` (40 chars avoiding `0/O/1/I/l`, paste blocked, live mismatch feedback), or `L3` (180s).
@@ -222,7 +225,7 @@ pub trait PlatformProvider: Send + Sync {
 
 ## 6. Cross-Platform Distribution & CI/CD (`.github/workflows/release.yml`)
 
-Triggered automatically on `v*` tags (e.g., `v0.2.0`) or manually via `workflow_dispatch`, built with `RUSTFLAGS="-D warnings"` and `Swatinem/rust-cache@v2`:
+Triggered automatically on `v*` tags (e.g., `v0.3.0`) or manually via `workflow_dispatch`, built with `RUSTFLAGS="-D warnings"` and `Swatinem/rust-cache@v2`:
 
 1. **Deterministic Asset Export (`apps/hyperlock/build.rs`):**
    - `winresource` remains isolated under `[target.'cfg(windows)'.build-dependencies]` and guarded with `#[cfg(target_os = "windows")]` so Linux and macOS builds compile cleanly.
