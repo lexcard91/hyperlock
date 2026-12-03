@@ -2706,7 +2706,7 @@ fn apply_resident_window_effects(
                 &handle,
                 window_vibrancy::NSVisualEffectMaterial::HudWindow,
                 None,
-                Some(16.0),
+                Some(8.0),
             );
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]

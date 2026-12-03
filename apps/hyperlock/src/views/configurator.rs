@@ -203,7 +203,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(glass_shell_style(palette, 14.0))
+    .style(glass_shell_style(palette, 8.0))
     .into()
 }
 
@@ -3026,7 +3026,7 @@ impl canvas::Program<Message> for AnchorPreviewCanvas {
         let pill_path = canvas::Path::rounded_rectangle(
             Point::new(px, py),
             Size::new(pill_w, pill_h),
-            4.5.into(),
+            2.5.into(),
         );
         let pill_bg = if self.palette.is_dark {
             rgba_opaque_bg(24, 24, 27, 0.94)

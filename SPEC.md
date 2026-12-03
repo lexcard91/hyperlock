@@ -20,7 +20,7 @@ This document defines the complete technical and visual specification of **Hyper
 **Hyperlock** is a cross-platform desktop tool (Windows, macOS, Linux) written in native Rust for **ADHD** minds. It follows a minimalist desktop-instrument interaction model:
 
 - **Exclusive System Tray / Notification Area Residence:** Hyperlock lives exclusively in the System Tray / Notification Area next to the clock and must **never** appear in the Dock or taskbar (`skip_taskbar: true` on Windows/Linux and `ActivationPolicy::Accessory` on macOS).
-- **Unified Focus Bubble (`320 × 52 px`, zero layout jumps):** Left-clicking the tray icon shows or hides the fixed **Focus Bubble** (`320 × 52 px`, `border_radius: 26.0`, `AlwaysOnTop` when pinned, borderless) anchored near the notification area. It maintains the exact same dimensions across `Idle` and active states to avoid screen jumps, with optimistic `<16 ms` start/stop transitions and `Stop` protected by the active lock level's friction curtain.
+- **Unified Focus Bubble (`320 × 52 px`, zero layout jumps):** Left-clicking the tray icon shows or hides the fixed **Focus Bubble** (`320 × 52 px`, `border_radius: 8.0`, `AlwaysOnTop` when pinned, borderless) anchored near the notification area. It maintains the exact same dimensions across `Idle` and active states to avoid screen jumps, with optimistic `<16 ms` start/stop transitions and `Stop` protected by the active lock level's friction curtain.
 - **Standalone Settings Window (`640 × 500 px`, Settings Only):** The larger window serves strictly as the configurator (`Focus`, `Blocking`, `Appearance`, `Integrations`, `About`), without active timer playback controls.
 - **ADHD Mechanics:**
   - *Zero-Guilt Design:* No cloud accounts and no "broken streaks"; energy invested is recorded locally.
@@ -96,7 +96,7 @@ hyperlock/
 - **Borderless Windows Excluded from Taskbar/Dock:** All windows use `decorations: false`, `transparent: true` (`iced::daemon::Appearance { background_color: Color::TRANSPARENT }`), `skip_taskbar: true` (Windows/Linux), and `ActivationPolicy::Accessory` (macOS). Window and tray icons are generated automatically from `apps/hyperlock/assets/icon.svg` (and optional `assets/tray.svg`) in `apps/hyperlock/build.rs` using `resvg`/`usvg`/`tiny-skia`/`png`/`ico`/`icns` + `winresource` on Windows.
 - **Native Glass Materials (`window-vibrancy` + DWM):**
   - **Windows 11:** `DwmSetWindowAttribute` (`DWMWA_WINDOW_CORNER_PREFERENCE = 33`, `DWMWCP_ROUND = 2`) across all 4 windows and theme-calibrated `apply_acrylic` (`Some((250, 250, 250, 175))` in Light and `Some((9, 9, 11, 185))` in Dark, with `apply_mica` fallback).
-  - **macOS:** `window_vibrancy::apply_vibrancy(&window, NSVisualEffectMaterial::HudWindow, None, Some(16.0))`.
+  - **macOS:** `window_vibrancy::apply_vibrancy(&window, NSVisualEffectMaterial::HudWindow, None, Some(8.0))`.
   - **Linux (X11/Wayland):** Translucent Zinc glass surface with a `1.0px` `Zinc-200`/`Zinc-800` border.
 - **Typography & Icons (`apps/hyperlock/src/ui/icons.rs`):** Default system UI font throughout; `JetBrains Mono` reserved strictly for timer digits (`25m`, `25:00`, `+04:12`) and the Level 2 challenge. Vector **Lucide** icons (`viewBox="0 0 24 24"`, `stroke-width="1.6"`) dynamically tinted via `svg::Style`. No brown noise or `rodio`; completion chimes are synthesized in pure Rust in memory.
 
@@ -110,7 +110,7 @@ hyperlock/
   - `Custom`: Reads `CustomStateColors { focus, flow, break_color, paused }` via `parse_hex_rgb`, falling back to `Standard` colors on invalid/empty values. *(Legacy `TrafficLight` and `Rainbow` variants remain supported for backward-compatible `config.toml` parsing).*
 
 ### Specification of the 4 Windows (`iced::daemon`)
-1. **Focus Bubble (`views/bubble.rs` — Unified Pill `320 × 52 px`, `border_radius: 26.0`, `resizable: false`, `skip_taskbar: true`):**
+1. **Focus Bubble (`views/bubble.rs` — Unified Pill `320 × 52 px`, `border_radius: 8.0`, `resizable: false`, `skip_taskbar: true`):**
    - *Positioning:* Supports 8 positions + `Auto` (`TopLeft`, `TopCenter`, `TopRight`, `MiddleLeft`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`, `Auto`) computed from `primary_work_area()`, preserving exact `320 × 52` dimensions across `Idle`, `AwaitingDecision`, and active states. Auto-hides on blur if `is_pinned == false` or remains `AlwaysOnTop` when pinned.
    - *`Idle` View (`320 × 52 px`, padding `0 12px`):* No title input or circular dial.
      - *Left:* Compact 3-segment Lucide icon selector (`ShieldAlert`, `Lock`, `ShieldCheck`) with short hover tooltip and border density change around the Bubble.

@@ -1,6 +1,6 @@
 use iced::mouse;
-use iced::widget::canvas;
-use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
+use iced::widget::{canvas, container};
+use iced::{Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 use hyperlock_config::StatePalette;
 
@@ -30,13 +30,22 @@ impl HorizonBar {
         phase: HorizonPhase,
         palette: ThemePalette,
     ) -> Element<'a, Message> {
-        canvas(Self {
-            progress: progress.clamp(0.0, 1.0),
-            phase,
-            palette,
-        })
+        container(
+            canvas(Self {
+                progress: progress.clamp(0.0, 1.0),
+                phase,
+                palette,
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(3.0)),
+        )
         .width(Length::Fill)
-        .height(Length::Fixed(3.0))
+        .padding(Padding {
+            top: 0.0,
+            right: 10.0,
+            bottom: 4.0,
+            left: 10.0,
+        })
         .into()
     }
 }
@@ -54,15 +63,21 @@ impl canvas::Program<Message> for HorizonBar {
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         let bar_height = 3.0_f32;
-        let track_size = Size::new(bounds.width.max(1.0), bar_height);
+        let bar_radius = 1.5_f32;
+        let track_width = bounds.width.max(1.0);
+        let track_size = Size::new(track_width, bar_height);
 
-        let track = canvas::Path::rectangle(Point::new(0.0, 0.0), track_size);
+        let track = canvas::Path::rounded_rectangle(Point::ORIGIN, track_size, bar_radius.into());
         frame.fill(&track, self.palette.muted_bg);
 
         let fill_width = (bounds.width * self.progress).clamp(0.0, bounds.width);
         if fill_width > 0.5 {
-            let fill_path =
-                canvas::Path::rectangle(Point::new(0.0, 0.0), Size::new(fill_width, bar_height));
+            let rounded_fill_width = fill_width.max(bar_height).min(track_width);
+            let fill_path = canvas::Path::rounded_rectangle(
+                Point::ORIGIN,
+                Size::new(rounded_fill_width, bar_height),
+                bar_radius.into(),
+            );
 
             let use_rainbow = self.palette.state_palette == StatePalette::Rainbow
                 && !matches!(

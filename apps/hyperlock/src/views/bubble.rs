@@ -37,7 +37,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .height(Length::Fill)
         .style(bubble_shell_style(
             palette,
-            26.0,
+            8.0,
             level,
             awaiting_decision,
             strict_reset_active,

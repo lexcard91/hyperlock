@@ -331,24 +331,17 @@ const NO_BORDER: Border = Border {
 /// Carcasa exterior shadcn/Zinc alineada a las esquinas redondeadas nativas.
 pub fn glass_shell_style(
     palette: ThemePalette,
-    radius_non_windows: f32,
+    radius: f32,
 ) -> impl Fn(&Theme) -> container::Style {
-    move |_theme| {
-        let radius = if cfg!(target_os = "windows") {
-            8.0
-        } else {
-            radius_non_windows
-        };
-        container::Style {
-            text_color: Some(palette.text_primary),
-            background: Some(Background::Color(palette.canvas_glass)),
-            border: Border {
-                color: palette.border,
-                width: 1.0,
-                radius: radius.into(),
-            },
-            shadow: Shadow::default(),
-        }
+    move |_theme| container::Style {
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.canvas_glass)),
+        border: Border {
+            color: palette.border,
+            width: 1.0,
+            radius: radius.into(),
+        },
+        shadow: Shadow::default(),
     }
 }
 
@@ -356,17 +349,12 @@ pub fn glass_shell_style(
 /// iluminación suave Esmeralda/Teal en espera de decisión o Ámbar en reinicio estricto.
 pub fn bubble_shell_style(
     palette: ThemePalette,
-    radius_non_windows: f32,
+    radius: f32,
     lock_level: LockLevel,
     awaiting_decision: bool,
     strict_reset_active: bool,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
-        let radius = if cfg!(target_os = "windows") {
-            8.0
-        } else {
-            radius_non_windows
-        };
         let (border_color, border_width) = if strict_reset_active {
             (
                 Color {

@@ -278,6 +278,6 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .padding(22)
-    .style(glass_shell_style(palette, 16.0))
+    .style(glass_shell_style(palette, 8.0))
     .into()
 }
