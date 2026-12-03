@@ -78,9 +78,33 @@ La mayoría de los temporizadores rompen tu concentración cuando entras en **Fl
 
 ## Instalación rápida
 
-1. Ve a [**GitHub Releases**](https://github.com/lexcard91/hyperlock/releases/latest).
-2. Descarga el instalador para Windows (`Hyperlock-<version>-windows-x64-setup.exe`) o la versión portable (`Hyperlock-<version>-windows-x64-portable.zip`).
-3. Ejecuta **Hyperlock** — aparecerá en tu bandeja del sistema junto al reloj.
+Descarga el paquete para tu sistema operativo desde [**GitHub Releases**](https://github.com/lexcard91/hyperlock/releases/latest):
+
+### Windows (`x86_64`)
+1. Descarga `hyperlock-v<version>-windows-x86_64.zip` y extrae su contenido en una carpeta.
+2. Ejecuta `hyperlock.exe` (aparecerá en la bandeja del sistema junto al reloj).
+3. *(Opcional recomendado)* Ve a **Configuración → Bloqueos** y activa el **Servicio de bloqueo web (sin UAC)** para evitar avisos de administrador en cada sesión.
+
+### Linux (`x86_64`)
+- **Debian / Ubuntu (`.deb`):**
+  ```bash
+  sudo apt install ./hyperlock_<version>_amd64.deb
+  ```
+- **Instalación universal (`.tar.gz`):**
+  ```bash
+  tar -xzf hyperlock-v<version>-linux-x86_64.tar.gz
+  cd hyperlock-v<version>-linux-x86_64
+  ./install.sh
+  ```
+  *(Instala los binarios en `~/.local/bin`, el ícono de `512px` y la entrada de escritorio en `~/.local/share/applications`.)*
+
+### macOS (`Apple Silicon` / `Intel`)
+1. Descarga `hyperlock-v<version>-macos-aarch64.dmg` (Apple Silicon) o `hyperlock-v<version>-macos-x86_64.dmg` (Intel).
+2. Abre la imagen y arrastra `Hyperlock.app` hacia **Aplicaciones**.
+3. Al tratarse de binarios con firma ad-hoc sin notarización Apple Developer, ejecuta una única vez en Terminal antes de abrirla:
+   ```bash
+   xattr -cr /Applications/Hyperlock.app
+   ```
 
 ---
 

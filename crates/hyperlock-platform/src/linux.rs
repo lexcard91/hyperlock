@@ -10,7 +10,9 @@ use x11rb::protocol::xproto::{
 use zbus::zvariant::Value;
 
 use crate::chime::{cached_chime_wav_path, ChimeKind};
-use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
+use crate::{
+    lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, ServiceStatus, WorkArea,
+};
 
 pub struct LinuxPlatform {
     dnd_cookie: Mutex<Option<u32>>,
@@ -467,5 +469,17 @@ impl PlatformProvider for LinuxPlatform {
             }
         }
         Some((0, 120, 212))
+    }
+
+    fn web_blocker_service_status(&self) -> ServiceStatus {
+        ServiceStatus::NotInstalled
+    }
+
+    fn install_web_blocker_service(&self) -> Result<(), String> {
+        Err("web blocker service is only supported on Windows".to_string())
+    }
+
+    fn uninstall_web_blocker_service(&self) -> Result<(), String> {
+        Err("web blocker service is only supported on Windows".to_string())
     }
 }

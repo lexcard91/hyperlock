@@ -7,7 +7,9 @@ use objc2_foundation::MainThreadMarker;
 use raw_window_handle::HasWindowHandle;
 
 use crate::chime::{cached_chime_wav_path, ChimeKind};
-use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
+use crate::{
+    lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, ServiceStatus, WorkArea,
+};
 
 pub struct MacOsPlatform {
     alert_volume_prev: Mutex<Option<u8>>,
@@ -258,5 +260,17 @@ impl PlatformProvider for MacOsPlatform {
             }
         }
         Some((0, 122, 255))
+    }
+
+    fn web_blocker_service_status(&self) -> ServiceStatus {
+        ServiceStatus::NotInstalled
+    }
+
+    fn install_web_blocker_service(&self) -> Result<(), String> {
+        Err("web blocker service is only supported on Windows".to_string())
+    }
+
+    fn uninstall_web_blocker_service(&self) -> Result<(), String> {
+        Err("web blocker service is only supported on Windows".to_string())
     }
 }

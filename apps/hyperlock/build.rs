@@ -11,6 +11,7 @@ enum IconSource {
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=assets/icon.svg");
     println!("cargo:rerun-if-changed=assets/tray.svg");
+    println!("cargo:rerun-if-env-changed=HYPERLOCK_EXPORT_ASSETS_DIR");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
     let icon_svg_path = Path::new("assets/icon.svg");
@@ -42,15 +43,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::write(out_dir.join("tray_icon_32.rgba"), tray_rgba)?;
 
     // 4. High-res PNGs (256x256, 512x512) and macOS ICNS (16, 32, 64, 128, 256, 512 px)
+    let png_256_path = out_dir.join("icon_256.png");
     let png_256 = render_square_rgba(&main_src, 256)?;
-    write_rgba_png(&out_dir.join("icon_256.png"), 256, &png_256)?;
+    write_rgba_png(&png_256_path, 256, &png_256)?;
 
+    let png_512_path = out_dir.join("icon_512.png");
     let png_512 = render_square_rgba(&main_src, 512)?;
-    write_rgba_png(&out_dir.join("icon_512.png"), 512, &png_512)?;
+    write_rgba_png(&png_512_path, 512, &png_512)?;
 
-    write_icns(&main_src, &out_dir.join("hyperlock.icns"))?;
+    let icns_path = out_dir.join("hyperlock.icns");
+    write_icns(&main_src, &icns_path)?;
+
+    // Export generated icons when CI requests a deterministic packaging directory.
+    if let Some(export_raw) = std::env::var_os("HYPERLOCK_EXPORT_ASSETS_DIR") {
+        if !export_raw.is_empty() {
+            let export_dir = PathBuf::from(export_raw);
+            fs::create_dir_all(&export_dir)?;
+            fs::copy(&ico_path, export_dir.join("hyperlock.ico"))?;
+            fs::copy(&png_256_path, export_dir.join("icon_256.png"))?;
+            fs::copy(&png_512_path, export_dir.join("icon_512.png"))?;
+            fs::copy(&icns_path, export_dir.join("hyperlock.icns"))?;
+        }
+    }
 
     // Embed Windows executable icon resource when targeting Windows.
+    #[cfg(target_os = "windows")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon(&ico_path.to_string_lossy());

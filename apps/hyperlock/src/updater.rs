@@ -70,38 +70,58 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
     }
 }
 
-pub fn select_asset_for_os<'a>(
+fn arch_matches(lower: &str, target_arch: &str) -> bool {
+    match target_arch {
+        "aarch64" | "arm64" => lower.contains("aarch64") || lower.contains("arm64"),
+        "x86_64" | "amd64" | "x64" => {
+            lower.contains("x86_64") || lower.contains("amd64") || lower.contains("x64")
+        }
+        other => lower.contains(&other.to_lowercase()),
+    }
+}
+
+pub fn select_asset_for_target<'a>(
     assets: &'a [GitHubAssetPayload],
     target_os: &str,
+    target_arch: &str,
 ) -> Option<&'a GitHubAssetPayload> {
     let score = |name: &str| -> u8 {
         let lower = name.to_lowercase();
         match target_os {
             "windows" => {
                 if lower.ends_with("-setup.exe")
-                    || lower.contains("setup") && lower.ends_with(".exe")
+                    || (lower.contains("setup") && lower.ends_with(".exe"))
                 {
-                    4
+                    6
                 } else if lower.ends_with(".exe") {
-                    3
+                    5
                 } else if lower.ends_with(".msi") {
-                    2
+                    4
+                } else if lower.ends_with(".zip")
+                    && lower.contains("windows")
+                    && arch_matches(&lower, target_arch)
+                {
+                    3
                 } else if lower.ends_with(".zip") && lower.contains("win") {
-                    1
+                    2
                 } else {
                     0
                 }
             }
             "macos" => {
-                if lower.ends_with(".dmg") {
-                    4
-                } else if lower.ends_with(".pkg") {
-                    3
-                } else if lower.ends_with(".tar.gz")
-                    && (lower.contains("mac") || lower.contains("darwin"))
+                if lower.ends_with(".dmg") && arch_matches(&lower, target_arch) {
+                    6
+                } else if lower.ends_with(".dmg")
+                    && !lower.contains("aarch64")
+                    && !lower.contains("arm64")
+                    && !lower.contains("x86_64")
                 {
+                    4
+                } else if lower.ends_with(".dmg") {
+                    3
+                } else if lower.ends_with(".pkg") {
                     2
-                } else if lower.ends_with(".zip")
+                } else if (lower.ends_with(".tar.gz") || lower.ends_with(".zip"))
                     && (lower.contains("mac") || lower.contains("darwin"))
                 {
                     1
@@ -110,9 +130,16 @@ pub fn select_asset_for_os<'a>(
                 }
             }
             _ => {
-                if lower.ends_with(".appimage") {
-                    4
+                if lower.ends_with(".deb") && arch_matches(&lower, target_arch) {
+                    6
                 } else if lower.ends_with(".deb") {
+                    5
+                } else if lower.ends_with(".appimage") {
+                    4
+                } else if lower.ends_with(".tar.gz")
+                    && lower.contains("linux")
+                    && arch_matches(&lower, target_arch)
+                {
                     3
                 } else if lower.ends_with(".tar.gz") && lower.contains("linux") {
                     2
@@ -137,10 +164,19 @@ pub fn select_asset_for_os<'a>(
         .map(|(_, a)| a)
 }
 
+#[allow(dead_code)]
+pub fn select_asset_for_os<'a>(
+    assets: &'a [GitHubAssetPayload],
+    target_os: &str,
+) -> Option<&'a GitHubAssetPayload> {
+    select_asset_for_target(assets, target_os, std::env::consts::ARCH)
+}
+
 fn evaluate_release_payload(
     payload: GitHubReleasePayload,
     current_version: &str,
     target_os: &str,
+    target_arch: &str,
 ) -> UpdateStatus {
     if payload.draft || payload.prerelease {
         return UpdateStatus::UpToDate;
@@ -150,7 +186,7 @@ fn evaluate_release_payload(
         return UpdateStatus::UpToDate;
     }
 
-    let chosen = select_asset_for_os(&payload.assets, target_os);
+    let chosen = select_asset_for_target(&payload.assets, target_os, target_arch);
     let version = payload
         .tag_name
         .trim()
@@ -166,30 +202,60 @@ fn evaluate_release_payload(
     })
 }
 
+pub fn parse_release_payload_for(
+    json_body: &str,
+    current_version: &str,
+    target_os: &str,
+    target_arch: &str,
+) -> UpdateStatus {
+    let Ok(payload) = serde_json::from_str::<GitHubReleasePayload>(json_body) else {
+        return UpdateStatus::Unavailable;
+    };
+    evaluate_release_payload(payload, current_version, target_os, target_arch)
+}
+
+#[allow(dead_code)]
 pub fn parse_release_payload(
     json_body: &str,
     current_version: &str,
     target_os: &str,
 ) -> UpdateStatus {
-    let Ok(payload) = serde_json::from_str::<GitHubReleasePayload>(json_body) else {
-        return UpdateStatus::Unavailable;
-    };
-    evaluate_release_payload(payload, current_version, target_os)
+    parse_release_payload_for(
+        json_body,
+        current_version,
+        target_os,
+        std::env::consts::ARCH,
+    )
 }
 
-pub fn parse_releases_list_payload(
+pub fn parse_releases_list_payload_for(
     json_body: &str,
     current_version: &str,
     target_os: &str,
+    target_arch: &str,
 ) -> UpdateStatus {
     let Ok(list) = serde_json::from_str::<Vec<GitHubReleasePayload>>(json_body) else {
         return UpdateStatus::Unavailable;
     };
     if let Some(stable) = list.into_iter().find(|r| !r.draft && !r.prerelease) {
-        evaluate_release_payload(stable, current_version, target_os)
+        evaluate_release_payload(stable, current_version, target_os, target_arch)
     } else {
         UpdateStatus::UpToDate
     }
+}
+
+#[allow(dead_code)]
+pub fn parse_releases_list_payload(
+    json_body: &str,
+    current_version: &str,
+    target_os: &str,
+) -> UpdateStatus {
+    parse_releases_list_payload_for(
+        json_body,
+        current_version,
+        target_os,
+        std::env::consts::ARCH,
+    )
 }
 
 pub fn check_latest_release(current_version: &str) -> UpdateStatus {
@@ -207,7 +273,12 @@ pub fn check_latest_release(current_version: &str) -> UpdateStatus {
     {
         if response.status() == 200 {
             if let Ok(body) = response.into_string() {
-                return parse_release_payload(&body, current_version, std::env::consts::OS);
+                return parse_release_payload_for(
+                    &body,
+                    current_version,
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                );
             }
         }
     }
@@ -227,7 +298,12 @@ pub fn check_latest_release(current_version: &str) -> UpdateStatus {
         return UpdateStatus::Unavailable;
     };
 
-    parse_releases_list_payload(&body, current_version, std::env::consts::OS)
+    parse_releases_list_payload_for(
+        &body,
+        current_version,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
 }
 
 pub fn download_release_asset(
@@ -424,6 +500,76 @@ mod tests {
                 );
             }
             other => panic!("expected Available, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn picks_standard_ci_artifacts_by_os_and_arch() {
+        let json = r#"{
+            "tag_name": "v0.2.0",
+            "html_url": "https://github.com/lexcard91/hyperlock/releases/tag/v0.2.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+                {
+                    "name": "hyperlock-v0.2.0-windows-x86_64.zip",
+                    "browser_download_url": "https://example.com/hyperlock-v0.2.0-windows-x86_64.zip"
+                },
+                {
+                    "name": "hyperlock-v0.2.0-linux-x86_64.tar.gz",
+                    "browser_download_url": "https://example.com/hyperlock-v0.2.0-linux-x86_64.tar.gz"
+                },
+                {
+                    "name": "hyperlock_0.2.0_amd64.deb",
+                    "browser_download_url": "https://example.com/hyperlock_0.2.0_amd64.deb"
+                },
+                {
+                    "name": "hyperlock-v0.2.0-macos-aarch64.dmg",
+                    "browser_download_url": "https://example.com/hyperlock-v0.2.0-macos-aarch64.dmg"
+                },
+                {
+                    "name": "hyperlock-v0.2.0-macos-x86_64.dmg",
+                    "browser_download_url": "https://example.com/hyperlock-v0.2.0-macos-x86_64.dmg"
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://example.com/SHA256SUMS.txt"
+                }
+            ]
+        }"#;
+
+        match parse_release_payload_for(json, "0.1.3", "windows", "x86_64") {
+            UpdateStatus::Available(info) => assert_eq!(
+                info.asset_name.as_deref(),
+                Some("hyperlock-v0.2.0-windows-x86_64.zip")
+            ),
+            other => panic!("expected Available for windows, got {other:?}"),
+        }
+
+        match parse_release_payload_for(json, "0.1.3", "linux", "x86_64") {
+            UpdateStatus::Available(info) => {
+                assert_eq!(
+                    info.asset_name.as_deref(),
+                    Some("hyperlock_0.2.0_amd64.deb")
+                )
+            }
+            other => panic!("expected Available for linux, got {other:?}"),
+        }
+
+        match parse_release_payload_for(json, "0.1.3", "macos", "aarch64") {
+            UpdateStatus::Available(info) => assert_eq!(
+                info.asset_name.as_deref(),
+                Some("hyperlock-v0.2.0-macos-aarch64.dmg")
+            ),
+            other => panic!("expected Available for macos aarch64, got {other:?}"),
+        }
+
+        match parse_release_payload_for(json, "0.1.3", "macos", "x86_64") {
+            UpdateStatus::Available(info) => assert_eq!(
+                info.asset_name.as_deref(),
+                Some("hyperlock-v0.2.0-macos-x86_64.dmg")
+            ),
+            other => panic!("expected Available for macos x86_64, got {other:?}"),
         }
     }
 }

@@ -215,3 +215,19 @@ pub trait PlatformProvider: Send + Sync {
 - **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (oculto del Dock) + `active-win-pos-rs` + `CGEventSourceSecondsSinceLastEventType` + `NSScreen.visibleFrame` + AppleScript (`System Events` para ocultar ventana frontal y listar apps regulares abiertas) + `afplay` sobre WAV cacheado + notificación silente vía `osascript` + silencio de alertas guardando/restaurando `alert volume` (`set volume alert volume 0`).
 - **Linux (`linux.rs`):** `active-win-pos-rs` en X11 con respaldo D-Bus para Wayland (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar / `screensaver::query_info` para inactividad con fallback `None`), `pw-play`/`paplay`/`aplay` con fallback silencioso, y `zbus` hacia `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit` + `Notify` con `suppress-sound: true`).
 - **`ActiveLockGuard`:** Omite el helper de `hosts` cuando la lista de dominios efectivos está vacía, serializa `activate`/`deactivate`, se ejecuta fuera del hilo de UI (`tokio::task::spawn_blocking`) con actualización optimista en las transiciones normales, y mantiene restauración síncrona en `Drop`, `Quit` y `ctrlc::set_handler`.
+
+---
+
+## 6. Distribución Multiplataforma y CI/CD (`.github/workflows/release.yml`)
+
+El pipeline automatizado se dispara al crear tags `v*` (ej. `v0.2.0`) o manualmente con `workflow_dispatch`, con `RUSTFLAGS="-D warnings"` y caché `Swatinem/rust-cache@v2`:
+
+1. **Exportación determinista de recursos (`apps/hyperlock/build.rs`):**
+   - `winresource` permanece aislado en `[target.'cfg(windows)'.build-dependencies]` y protegido con `#[cfg(target_os = "windows")]` para permitir compilación limpia en Linux y macOS.
+   - Si la variable `HYPERLOCK_EXPORT_ASSETS_DIR` está definida, `build.rs` exporta `hyperlock.ico`, `icon_256.png`, `icon_512.png` y `hyperlock.icns` a esa ruta para los pasos de empaquetado.
+2. **Jobs por plataforma:**
+   - **`windows` (`windows-latest`):** Ejecuta `cargo fmt --all --check`, `cargo test --workspace` y `cargo build --release --workspace`; empaqueta `hyperlock.exe`, `hyperlock-helper.exe` y `README.md` en `hyperlock-${TAG}-windows-x86_64.zip`.
+   - **`linux` (`ubuntu-latest`):** Instala cabeceras GTK3 / AppIndicator / X11 / Wayland / XScreenSaver / xdo / ALSA, valida tests + build `--release` y emite tanto `hyperlock-${TAG}-linux-x86_64.tar.gz` (con `install.sh`, `hyperlock.desktop` e ícono `512px`) como `hyperlock_${VERSION}_amd64.deb` (`dpkg-deb --build`).
+   - **`macos` (`macos-latest`):** Compila `aarch64-apple-darwin` y `x86_64-apple-darwin`, construye los bundles `Hyperlock.app` (`CFBundleIdentifier: work.lexcard.hyperlock`, `LSUIElement: true`, firma ad-hoc `codesign --force --deep --sign -`) y genera `hyperlock-${TAG}-macos-aarch64.dmg` y `hyperlock-${TAG}-macos-x86_64.dmg` vía `hdiutil create`.
+   - **`publish`:** Descarga los artefactos, calcula `SHA256SUMS.txt` y publica la Release en GitHub con `softprops/action-gh-release@v2` incluyendo instrucciones por SO (`xattr -cr /Applications/Hyperlock.app` en macOS).
+3. **Sincronización con `updater.rs`:** `select_asset_for_target` selecciona automáticamente el instalador exacto según `std::env::consts::OS` y `std::env::consts::ARCH` (distinguiendo entre `.dmg` `aarch64` vs `x86_64`, `.deb` / `.tar.gz` en Linux y `.zip` / instaladores en Windows).
