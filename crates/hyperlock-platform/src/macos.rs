@@ -93,13 +93,14 @@ impl PlatformProvider for MacOsPlatform {
                 continue;
             }
             if seen.insert(app_lower) {
+                let resolved_title = if window_title.is_empty() {
+                    app_name.clone()
+                } else {
+                    window_title
+                };
                 apps.push(OpenAppInfo {
                     app_name,
-                    window_title: if window_title.is_empty() {
-                        app_name.clone()
-                    } else {
-                        window_title
-                    },
+                    window_title: resolved_title,
                 });
             }
         }
