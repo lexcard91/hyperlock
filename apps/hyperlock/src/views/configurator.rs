@@ -447,8 +447,32 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     ])
     .style(shadcn_card_style(palette, 10.0));
 
+    let is_pomodoro = app.config.is_pomodoro_preset();
+    let pomodoro_reset_btn = button(
+        row![
+            icons::lucide(IconKind::RotateCcw, palette.text_muted, 12.0),
+            text("Pomodoro (25/5/15)").size(12).font(if is_pomodoro {
+                FONT_UI_SEMIBOLD
+            } else {
+                FONT_UI_MEDIUM
+            }),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 9])
+    .style(outline_button_style(palette, is_pomodoro))
+    .on_press(Message::ResetTimelineToPomodoro);
+
+    let timeline_header = row![
+        section_heading("Línea de tiempo", palette),
+        Space::with_width(Length::Fill),
+        pomodoro_reset_btn,
+    ]
+    .align_y(Alignment::Center);
+
     column![
-        column![section_heading("Línea de tiempo", palette), timeline_card].spacing(8),
+        column![timeline_header, timeline_card].spacing(8),
         column![
             section_heading("Comportamiento del reloj", palette),
             switches_card

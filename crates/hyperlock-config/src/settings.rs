@@ -154,6 +154,21 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Resets session timing durations to the classic Pomodoro preset (25m / 5m / 15m, 60m max flow).
+    pub fn apply_pomodoro_preset(&mut self) {
+        self.focus_duration_mins = 25;
+        self.short_break_mins = 5;
+        self.long_break_mins = 15;
+        self.max_flow_extension_mins = 60;
+    }
+
+    pub fn is_pomodoro_preset(&self) -> bool {
+        self.focus_duration_mins == 25
+            && self.short_break_mins == 5
+            && self.long_break_mins == 15
+            && self.max_flow_extension_mins == 60
+    }
+
     /// Normalizes out-of-range user-edited values into safe operating bounds.
     pub fn normalized(mut self) -> Self {
         if self.focus_duration_mins == 0 {
@@ -388,5 +403,30 @@ auto_flow_extension = false
         assert_eq!(invalid.resolve_flow_rgb(), (124, 58, 237));
         assert_eq!(invalid.resolve_break_rgb(), (16, 185, 129));
         assert_eq!(invalid.resolve_paused_rgb(), (217, 119, 6));
+    }
+
+    #[test]
+    fn apply_pomodoro_preset_updates_only_durations() {
+        let mut cfg = AppConfig {
+            focus_duration_mins: 50,
+            short_break_mins: 15,
+            long_break_mins: 30,
+            max_flow_extension_mins: 90,
+            always_on_top_by_default: true,
+            strict_break_mode: true,
+            theme: ThemePreference::Dark,
+            ..AppConfig::default()
+        };
+        assert!(!cfg.is_pomodoro_preset());
+
+        cfg.apply_pomodoro_preset();
+        assert!(cfg.is_pomodoro_preset());
+        assert_eq!(cfg.focus_duration_mins, 25);
+        assert_eq!(cfg.short_break_mins, 5);
+        assert_eq!(cfg.long_break_mins, 15);
+        assert_eq!(cfg.max_flow_extension_mins, 60);
+        assert!(cfg.always_on_top_by_default);
+        assert!(cfg.strict_break_mode);
+        assert_eq!(cfg.theme, ThemePreference::Dark);
     }
 }

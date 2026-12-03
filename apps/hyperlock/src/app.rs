@@ -142,6 +142,7 @@ pub enum Message {
     FrictionReturnToFocus,
     SelectTimelineSegment(TimelineSegment),
     StepSelectedTimelineSegment(i32),
+    ResetTimelineToPomodoro,
     ConfigEndOfFocusChanged(EndOfFocusAction),
     ConfigToggleStrictBreakMode,
     ConfigToggleCompletionSound,
@@ -595,6 +596,14 @@ impl HyperlockApp {
                     }
                 }
                 self.sync_config_to_timer();
+                Task::none()
+            }
+            Message::ResetTimelineToPomodoro => {
+                self.config.apply_pomodoro_preset();
+                self.selected_focus_mins = self.config.focus_duration_mins;
+                self.quick_preset = QuickPreset::from_mins(self.config.focus_duration_mins);
+                self.sync_config_to_timer();
+                self.set_status_banner("Tiempos Pomodoro (25/5/15)");
                 Task::none()
             }
             Message::ConfigEndOfFocusChanged(action) => {
