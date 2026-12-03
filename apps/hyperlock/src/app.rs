@@ -570,9 +570,7 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::StopSession => {
-                if self.timer.is_lock_active()
-                    && !matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
-                {
+                if should_require_friction_on_stop(self.timer.state()) {
                     let challenge = if self.timer.lock_level() == LockLevel::Level2 {
                         generate_challenge()
                     } else {
@@ -2802,6 +2800,10 @@ fn step_short_break_mins(current: u64, dir: i32) -> u64 {
     }
 }
 
+fn should_require_friction_on_stop(state: &TimerState) -> bool {
+    matches!(state, TimerState::Focus { .. })
+}
+
 fn compute_anchor_point_for_bounds(
     anchor: BubbleAnchor,
     area_x: f32,
@@ -2893,5 +2895,58 @@ mod tests {
             p(BubbleAnchor::BottomRight),
             iced::Point::new(1584.0, 972.0)
         );
+    }
+
+    #[test]
+    fn stop_requires_friction_only_during_base_focus_not_flow() {
+        use super::{
+            should_require_friction_on_stop, LockLevel, TimerCommand, TimerConfig, TimerEngine,
+            TimerState,
+        };
+
+        let cfg = TimerConfig {
+            focus_duration_mins: 1,
+            max_flow_extension_mins: 1,
+            ..TimerConfig::default()
+        };
+        let mut timer = TimerEngine::new(cfg, LockLevel::Level2);
+        assert!(!should_require_friction_on_stop(timer.state()));
+
+        timer.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level2,
+        });
+        assert!(matches!(timer.state(), TimerState::Focus { .. }));
+        assert!(should_require_friction_on_stop(timer.state()));
+
+        for _ in 0..60 {
+            timer.handle(TimerCommand::Tick {
+                idle_duration_ms: None,
+            });
+        }
+        assert!(matches!(timer.state(), TimerState::AwaitingDecision { .. }));
+        assert!(!should_require_friction_on_stop(timer.state()));
+
+        timer.handle(TimerCommand::ContinueFlow);
+        assert!(matches!(timer.state(), TimerState::FlowExtension { .. }));
+        assert!(!should_require_friction_on_stop(timer.state()));
+
+        for _ in 0..60 {
+            timer.handle(TimerCommand::Tick {
+                idle_duration_ms: None,
+            });
+        }
+        assert!(matches!(timer.state(), TimerState::CircuitBreaker { .. }));
+        assert!(!should_require_friction_on_stop(timer.state()));
+
+        let mut flow_timer = TimerEngine::new(TimerConfig::default(), LockLevel::Level3);
+        flow_timer.handle(TimerCommand::StartFlow {
+            lock_level: LockLevel::Level3,
+        });
+        assert!(matches!(
+            flow_timer.state(),
+            TimerState::FlowExtension { .. }
+        ));
+        assert!(!should_require_friction_on_stop(flow_timer.state()));
     }
 }
