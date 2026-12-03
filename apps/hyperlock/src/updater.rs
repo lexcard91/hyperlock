@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -258,11 +259,96 @@ pub fn parse_releases_list_payload(
     )
 }
 
+fn build_http_agent(connect_secs: u64, read_secs: u64) -> Result<ureq::Agent, String> {
+    let connector = ureq::native_tls::TlsConnector::new()
+        .map_err(|e| format!("No se pudo inicializar TLS nativo: {e}"))?;
+    Ok(ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(connect_secs))
+        .timeout_read(Duration::from_secs(read_secs))
+        .tls_connector(Arc::new(connector))
+        .build())
+}
+
+pub fn parse_expanded_assets_html(html: &str, tag: &str) -> Vec<GitHubAssetPayload> {
+    let prefix = format!("/{REPO_SLUG}/releases/download/{tag}/");
+    let mut assets = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut rest = html;
+
+    while let Some(pos) = rest.find(&prefix) {
+        let after = &rest[pos + prefix.len()..];
+        let end = after
+            .find(['"', '\'', '?', '#', '<', ' ', '\n', '\r'])
+            .unwrap_or(after.len());
+        let name = &after[..end];
+        if !name.is_empty() && !name.contains('/') && seen.insert(name.to_string()) {
+            assets.push(GitHubAssetPayload {
+                name: name.to_string(),
+                browser_download_url: format!("https://github.com{prefix}{name}"),
+            });
+        }
+        rest = &after[end..];
+    }
+
+    assets
+}
+
+fn check_latest_release_via_web(
+    agent: &ureq::Agent,
+    current_version: &str,
+    ua: &str,
+    target_os: &str,
+    target_arch: &str,
+) -> Option<UpdateStatus> {
+    let latest_web = format!("{REPO_RELEASES_URL}/latest");
+    let response = agent
+        .get(&latest_web)
+        .set("User-Agent", ua)
+        .set("Accept", "text/html,application/xhtml+xml")
+        .call()
+        .ok()?;
+    let final_url = response.get_url().to_string();
+    let (_, raw_tag) = final_url.rsplit_once("/releases/tag/")?;
+    let tag = raw_tag
+        .split(['?', '#', '/'])
+        .next()
+        .unwrap_or(raw_tag)
+        .trim();
+    if tag.is_empty() {
+        return None;
+    }
+
+    if !is_newer_version(current_version, tag) {
+        return Some(UpdateStatus::UpToDate);
+    }
+
+    let expanded_url = format!("{REPO_RELEASES_URL}/expanded_assets/{tag}");
+    let assets = agent
+        .get(&expanded_url)
+        .set("User-Agent", ua)
+        .set("Accept", "text/html")
+        .call()
+        .ok()
+        .and_then(|resp| resp.into_string().ok())
+        .map(|html| parse_expanded_assets_html(&html, tag))
+        .unwrap_or_default();
+
+    let chosen = select_asset_for_target(&assets, target_os, target_arch);
+    let version = tag.trim_start_matches(['v', 'V']).to_string();
+
+    Some(UpdateStatus::Available(ReleaseInfo {
+        tag: tag.to_string(),
+        version,
+        html_url: format!("{REPO_RELEASES_URL}/tag/{tag}"),
+        asset_name: chosen.map(|a| a.name.clone()),
+        asset_download_url: chosen.map(|a| a.browser_download_url.clone()),
+    }))
+}
+
 pub fn check_latest_release(current_version: &str) -> UpdateStatus {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(4))
-        .timeout_read(Duration::from_secs(6))
-        .build();
+    let Ok(agent) = build_http_agent(4, 6) else {
+        return UpdateStatus::Unavailable;
+    };
 
     let ua = format!("hyperlock/{current_version}");
     if let Ok(response) = agent
@@ -283,27 +369,35 @@ pub fn check_latest_release(current_version: &str) -> UpdateStatus {
         }
     }
 
-    let Ok(response) = agent
+    if let Ok(response) = agent
         .get(RELEASES_LIST_API)
         .set("User-Agent", &ua)
         .set("Accept", "application/vnd.github+json")
         .call()
-    else {
-        return UpdateStatus::Unavailable;
-    };
-    if response.status() != 200 {
-        return UpdateStatus::Unavailable;
+    {
+        if response.status() == 200 {
+            if let Ok(body) = response.into_string() {
+                return parse_releases_list_payload_for(
+                    &body,
+                    current_version,
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                );
+            }
+        }
     }
-    let Ok(body) = response.into_string() else {
-        return UpdateStatus::Unavailable;
-    };
 
-    parse_releases_list_payload_for(
-        &body,
+    if let Some(web_status) = check_latest_release_via_web(
+        &agent,
         current_version,
+        &ua,
         std::env::consts::OS,
         std::env::consts::ARCH,
-    )
+    ) {
+        return web_status;
+    }
+
+    UpdateStatus::Unavailable
 }
 
 pub fn download_release_asset(
@@ -324,10 +418,7 @@ pub fn download_release_asset(
         .unwrap_or("hyperlock-update.bin");
     let dest = target_dir.join(safe_name);
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(6))
-        .timeout_read(Duration::from_secs(60))
-        .build();
+    let agent = build_http_agent(6, 60)?;
 
     let ua = format!("hyperlock/{current_version}");
     let response = agent
@@ -594,6 +685,39 @@ mod tests {
                 Some("hyperlock-v0.2.0-macos-x86_64.dmg")
             ),
             other => panic!("expected Available for macos x86_64, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_web_expanded_assets_fallback() {
+        let html = r#"
+            <li><a href="/lexcard91/hyperlock/releases/download/v0.2.1/Hyperlock-0.2.1-windows-x64-setup.exe">setup</a></li>
+            <li><a href="/lexcard91/hyperlock/releases/download/v0.2.1/Hyperlock-0.2.1-windows-x64-setup.exe">duplicate</a></li>
+            <li><a href="/lexcard91/hyperlock/releases/download/v0.2.1/hyperlock_0.2.1_amd64.deb">deb</a></li>
+            <li><a href="/lexcard91/hyperlock/releases/download/v0.2.1/hyperlock-v0.2.1-macos-aarch64.dmg">dmg</a></li>
+        "#;
+        let assets = parse_expanded_assets_html(html, "v0.2.1");
+        assert_eq!(assets.len(), 3);
+        assert_eq!(
+            select_asset_for_target(&assets, "windows", "x86_64").map(|a| a.name.as_str()),
+            Some("Hyperlock-0.2.1-windows-x64-setup.exe")
+        );
+        assert_eq!(
+            select_asset_for_target(&assets, "macos", "aarch64").map(|a| a.name.as_str()),
+            Some("hyperlock-v0.2.1-macos-aarch64.dmg")
+        );
+    }
+
+    #[test]
+    #[ignore = "live network smoke test against GitHub Releases"]
+    fn live_github_update_check_smoke() {
+        let status = check_latest_release("0.1.3");
+        match status {
+            UpdateStatus::Available(info) => {
+                assert!(!info.tag.is_empty());
+                assert!(info.asset_download_url.is_some());
+            }
+            other => panic!("expected live Available status, got {other:?}"),
         }
     }
 }
