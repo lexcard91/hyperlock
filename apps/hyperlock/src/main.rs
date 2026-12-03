@@ -64,8 +64,22 @@ impl TrayMenuHandles {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn prefer_x11_windowing_on_linux() {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::env::var_os("HYPERLOCK_USE_WAYLAND").is_none()
+        && default_platform_provider().supports_global_hotkeys()
+    {
+        std::env::remove_var("WAYLAND_DISPLAY");
+        std::env::remove_var("WAYLAND_SOCKET");
+    }
+}
+
 fn main() -> iced::Result {
     diagnostics::install_panic_hook();
+
+    #[cfg(target_os = "linux")]
+    prefer_x11_windowing_on_linux();
 
     // Configure resident accessory policy before starting tray/daemon (hides Dock icon on macOS).
     let _ = default_platform_provider().configure_resident_app();

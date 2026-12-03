@@ -230,6 +230,7 @@ pub enum Message {
     LocksDeactivated(Result<(), String>),
     OrphanedHostsRecovered(Result<bool, String>),
     WindowPrepared,
+    BubbleScaleFactorChanged(f32),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -261,6 +262,7 @@ pub struct HyperlockApp {
     pub bubble_hovered: bool,
     pub bubble_shown_at: Option<Instant>,
     pub bubble_hidden_by_blur_at: Option<Instant>,
+    pub bubble_scale_factor: f32,
     pub is_pinned: bool,
 
     pub configurator_window: Option<window::Id>,
@@ -392,6 +394,7 @@ impl HyperlockApp {
             bubble_hovered: false,
             bubble_shown_at: None,
             bubble_hidden_by_blur_at: None,
+            bubble_scale_factor: 1.0,
             is_pinned: initial_pinned,
             configurator_window: None,
             config_tab: ConfigTab::Focus,
@@ -755,9 +758,10 @@ impl HyperlockApp {
                 self.config.bubble_anchor = anchor;
                 let _ = self.config.save();
                 if let Some(id) = self.bubble_window {
-                    if let Some(pos) = self.compute_anchored_point() {
-                        return window::move_to(id, pos);
-                    }
+                    return Task::batch([
+                        window::get_scale_factor(id).map(Message::BubbleScaleFactorChanged),
+                        self.sync_bubble_geometry(),
+                    ]);
                 }
                 Task::none()
             }
@@ -1404,6 +1408,14 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::WindowPrepared => Task::none(),
+            Message::BubbleScaleFactorChanged(scale) => {
+                let valid = scale.max(0.5);
+                if (self.bubble_scale_factor - valid).abs() > 0.01 {
+                    self.bubble_scale_factor = valid;
+                    return self.sync_bubble_geometry();
+                }
+                Task::none()
+            }
         }
     }
 
@@ -2186,13 +2198,18 @@ impl HyperlockApp {
 
     fn compute_anchored_point(&self) -> Option<Point> {
         let area = self.platform.primary_work_area()?;
+        let scale = if cfg!(target_os = "macos") {
+            1.0
+        } else {
+            self.bubble_scale_factor.max(0.5)
+        };
         let size = self.current_bubble_size();
         Some(compute_anchor_point_for_bounds(
             self.config.bubble_anchor,
-            area.x,
-            area.y,
-            area.width,
-            area.height,
+            area.x / scale,
+            area.y / scale,
+            area.width / scale,
+            area.height / scale,
             size.width,
             size.height,
             BUBBLE_MARGIN,
@@ -2342,7 +2359,10 @@ impl HyperlockApp {
         let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                Task::batch([
+                    apply_resident_window_effects(opened_id, platform.clone(), tint),
+                    window::get_scale_factor(opened_id).map(Message::BubbleScaleFactorChanged),
+                ])
             }),
             window::gain_focus(id),
         ])
@@ -2679,6 +2699,11 @@ fn resident_window_settings(
     #[cfg(target_os = "windows")]
     {
         settings.platform_specific.skip_taskbar = true;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        settings.platform_specific.application_id = "hyperlock".to_string();
     }
 
     settings
