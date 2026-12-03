@@ -6,6 +6,7 @@ use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSScreen};
 use objc2_foundation::MainThreadMarker;
 use raw_window_handle::HasWindowHandle;
 
+use crate::chime::{cached_chime_wav_path, ChimeKind};
 use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
 
 pub struct MacOsPlatform {
@@ -149,6 +150,35 @@ impl PlatformProvider for MacOsPlatform {
                 ))
             }
         }
+    }
+
+    fn play_completion_chime(&self, kind: ChimeKind) -> Result<(), String> {
+        let path = cached_chime_wav_path(kind)?;
+        Command::new("afplay")
+            .arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("failed to launch afplay: {e}"))?;
+        Ok(())
+    }
+
+    fn send_completion_notification(&self, title: &str, body: &str) -> Result<(), String> {
+        let escape = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            escape(body),
+            escape(title)
+        );
+        Command::new("osascript")
+            .args(["-e", &script])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("failed to launch osascript notification: {e}"))?;
+        Ok(())
     }
 
     fn configure_resident_app(&self) -> Result<(), String> {

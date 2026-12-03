@@ -1,3 +1,4 @@
+pub mod chime;
 pub mod dnd;
 pub mod guard;
 mod pipe_client;
@@ -14,6 +15,7 @@ use std::process::Command;
 
 use raw_window_handle::HasWindowHandle;
 
+pub use chime::ChimeKind;
 pub use guard::{ActiveLockGuard, HostsApplier};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,8 @@ pub trait PlatformProvider: Send + Sync {
     fn recover_pending_dnd(&self) -> Result<(), String> {
         Ok(())
     }
+    fn play_completion_chime(&self, kind: ChimeKind) -> Result<(), String>;
+    fn send_completion_notification(&self, title: &str, body: &str) -> Result<(), String>;
     fn configure_resident_app(&self) -> Result<(), String>;
     fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
@@ -179,6 +183,14 @@ impl PlatformProvider for UnsupportedPlatform {
 
     fn set_do_not_disturb(&self, _enabled: bool) -> Result<(), String> {
         Err("platform not supported".to_string())
+    }
+
+    fn play_completion_chime(&self, _kind: ChimeKind) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn send_completion_notification(&self, _title: &str, _body: &str) -> Result<(), String> {
+        Ok(())
     }
 
     fn configure_resident_app(&self) -> Result<(), String> {

@@ -13,18 +13,20 @@ use uuid::Uuid;
 
 use hyperlock_config::{
     default_config_path, default_db_path, AppConfig, BlockRuleRecord, BubbleAnchor, Database,
-    ListMode, NewBlockRule, NewFrictionLog, RuleType, SessionRecord, ThemePreference,
+    EndOfFocusAction, ListMode, NewBlockRule, NewFrictionLog, RuleType, SessionRecord,
+    ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
-    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, LockLevel,
-    RuleKind, RuleMode, TimerConfig, TimerEngine, TimerEvent, TimerTransition,
+    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, BreakKind,
+    EndOfFocusMode, LockLevel, RuleKind, RuleMode, TimerCommand, TimerConfig, TimerEngine,
+    TimerEvent, TimerState,
 };
 use hyperlock_platform::{
-    default_platform_provider, open_path_in_os, open_url_in_os, ActiveLockGuard, OpenAppInfo,
-    PlatformProvider, ServiceStatus,
+    default_platform_provider, open_path_in_os, open_url_in_os, ActiveLockGuard, ChimeKind,
+    OpenAppInfo, PlatformProvider, ServiceStatus,
 };
 
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
@@ -120,7 +122,9 @@ pub enum Message {
     ExtendFiveMinutes,
     TogglePauseSession,
     StopSession,
-    AcknowledgeCircuitBreaker,
+    FinishToBreak,
+    ContinueFlow,
+    SkipBreak,
     BrainDumpInputChanged(String),
     SubmitBrainDump,
     FrictionReasonChanged(String),
@@ -130,7 +134,11 @@ pub enum Message {
     FrictionReturnToFocus,
     SelectTimelineSegment(TimelineSegment),
     StepSelectedTimelineSegment(i32),
-    ConfigToggleAutoFlow,
+    ConfigEndOfFocusChanged(EndOfFocusAction),
+    ConfigToggleCompletionSound,
+    ConfigToggleCompletionNotification,
+    PreviewCompletionChime,
+    CompletionAlertDispatched,
     ConfigThemeChanged(ThemePreference),
     ConfigBubbleAnchorChanged(BubbleAnchor),
     ToggleHotkeyCapture,
@@ -436,19 +444,21 @@ impl HyperlockApp {
             Message::StartSession => self.start_session(),
             Message::ExtendFiveMinutes => {
                 self.timer
-                    .handle(TimerEvent::ExtendMinutes { extra_mins: 5 });
+                    .handle(TimerCommand::ExtendMinutes { extra_mins: 5 });
                 Task::none()
             }
             Message::TogglePauseSession => {
                 if self.timer.is_paused() {
-                    self.timer.handle(TimerEvent::Resume);
+                    self.timer.handle(TimerCommand::Resume);
                 } else {
-                    self.timer.handle(TimerEvent::Pause);
+                    self.timer.handle(TimerCommand::Pause);
                 }
                 Task::none()
             }
             Message::StopSession => {
-                if self.timer.is_lock_active() {
+                if self.timer.is_lock_active()
+                    && !matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
+                {
                     let challenge = if self.timer.lock_level() == LockLevel::Level2 {
                         generate_challenge()
                     } else {
@@ -465,14 +475,27 @@ impl HyperlockApp {
                     };
                     return self.open_friction_window();
                 }
-                self.timer.handle(TimerEvent::Stop);
+                self.timer.handle(TimerCommand::Stop);
                 self.finish_active_session()
             }
-            Message::AcknowledgeCircuitBreaker => {
-                if let Some(TimerTransition::EnteredShortBreak) =
-                    self.timer.handle(TimerEvent::AcknowledgeBreak)
+            Message::FinishToBreak => {
+                if let Some(TimerEvent::EnteredBreak(_)) =
+                    self.timer.handle(TimerCommand::FinishToBreak)
                 {
+                    self.bubble_hovered = false;
                     return self.release_locks_and_close_friction();
+                }
+                Task::none()
+            }
+            Message::ContinueFlow => {
+                self.timer.handle(TimerCommand::ContinueFlow);
+                self.bubble_hovered = false;
+                Task::none()
+            }
+            Message::SkipBreak => {
+                if let Some(TimerEvent::ReturnedToIdle) = self.timer.handle(TimerCommand::SkipBreak)
+                {
+                    return self.finish_active_session();
                 }
                 Task::none()
             }
@@ -543,11 +566,28 @@ impl HyperlockApp {
                 self.sync_config_to_timer();
                 Task::none()
             }
-            Message::ConfigToggleAutoFlow => {
-                self.config.auto_flow_extension = !self.config.auto_flow_extension;
+            Message::ConfigEndOfFocusChanged(action) => {
+                self.config.end_of_focus = action;
                 self.sync_config_to_timer();
                 Task::none()
             }
+            Message::ConfigToggleCompletionSound => {
+                self.config.completion_sound_enabled = !self.config.completion_sound_enabled;
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigToggleCompletionNotification => {
+                self.config.completion_notification_enabled =
+                    !self.config.completion_notification_enabled;
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::PreviewCompletionChime => spawn_completion_alert(
+                Arc::clone(&self.platform),
+                Some(ChimeKind::FocusComplete),
+                None,
+            ),
+            Message::CompletionAlertDispatched => Task::none(),
             Message::ConfigThemeChanged(pref) => {
                 self.config.theme = pref;
                 let _ = self.config.save();
@@ -1216,9 +1256,9 @@ impl HyperlockApp {
         self.bypassed_grace = None;
         if is_flow_start {
             self.timer
-                .handle(TimerEvent::StartFlow { lock_level: level });
+                .handle(TimerCommand::StartFlow { lock_level: level });
         } else {
-            self.timer.handle(TimerEvent::Start {
+            self.timer.handle(TimerCommand::Start {
                 focus_mins,
                 lock_level: level,
             });
@@ -1253,14 +1293,7 @@ impl HyperlockApp {
             self.friction.elapsed_secs = self.friction.elapsed_secs.saturating_add(1);
         }
 
-        let had_recent_valid_activity = self
-            .last_valid_activity_at
-            .map(|t| t.elapsed() <= Duration::from_secs(60))
-            .unwrap_or(false);
-
-        let transition = self.timer.handle(TimerEvent::Tick {
-            had_recent_valid_activity,
-        });
+        let event = self.timer.handle(TimerCommand::Tick);
 
         if let Some(session_id) = &self.active_session_id {
             let total_secs = self.timer.session_focus_secs() + self.timer.session_flow_secs();
@@ -1273,11 +1306,90 @@ impl HyperlockApp {
             }
         }
 
-        match transition {
-            Some(TimerTransition::EnteredShortBreak) | Some(TimerTransition::EnteredLongBreak) => {
-                self.release_locks_and_close_friction()
+        match event {
+            Some(TimerEvent::FocusCompleted { next_break }) => {
+                let chime = self
+                    .config
+                    .completion_sound_enabled
+                    .then_some(ChimeKind::FocusComplete);
+                let notification = if self.config.completion_notification_enabled {
+                    let mins = self.timer.break_duration_mins(next_break);
+                    let break_label = match next_break {
+                        BreakKind::Short => format!("descanso corto ({mins}m)"),
+                        BreakKind::Long => format!("descanso largo ({mins}m)"),
+                    };
+                    let (title, body) = match self.config.end_of_focus {
+                        EndOfFocusAction::AskInPill => (
+                            "Bloque de enfoque completado".to_string(),
+                            format!("Elige {break_label} o continúa en Flow desde la píldora."),
+                        ),
+                        EndOfFocusAction::AutoBreak => (
+                            "Bloque completado".to_string(),
+                            format!("Iniciando {break_label}."),
+                        ),
+                        EndOfFocusAction::AutoFlow => (
+                            "Bloque completado".to_string(),
+                            "Flow extendido activo hasta alcanzar el límite.".to_string(),
+                        ),
+                    };
+                    Some((title, body))
+                } else {
+                    None
+                };
+
+                let mut tasks = vec![spawn_completion_alert(
+                    Arc::clone(&self.platform),
+                    chime,
+                    notification,
+                )];
+                if !self.timer.is_lock_active() {
+                    tasks.push(self.release_locks_and_close_friction());
+                } else if matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
+                    && !self.bubble_visible
+                {
+                    tasks.push(self.open_bubble_window());
+                }
+                Task::batch(tasks)
             }
-            Some(TimerTransition::ReturnedToIdle) => self.finish_active_session(),
+            Some(TimerEvent::CircuitBreakerReached) => {
+                let chime = self
+                    .config
+                    .completion_sound_enabled
+                    .then_some(ChimeKind::FocusComplete);
+                let notification = self.config.completion_notification_enabled.then(|| {
+                    (
+                        "Límite de Flow alcanzado".to_string(),
+                        "Es momento de tomar un descanso.".to_string(),
+                    )
+                });
+                let mut tasks = vec![spawn_completion_alert(
+                    Arc::clone(&self.platform),
+                    chime,
+                    notification,
+                )];
+                if !self.bubble_visible {
+                    tasks.push(self.open_bubble_window());
+                }
+                Task::batch(tasks)
+            }
+            Some(TimerEvent::BreakCompleted) => {
+                let chime = self
+                    .config
+                    .completion_sound_enabled
+                    .then_some(ChimeKind::BreakComplete);
+                let notification = self.config.completion_notification_enabled.then(|| {
+                    (
+                        "Descanso terminado".to_string(),
+                        "Listo para comenzar el siguiente bloque.".to_string(),
+                    )
+                });
+                Task::batch([
+                    spawn_completion_alert(Arc::clone(&self.platform), chime, notification),
+                    self.finish_active_session(),
+                ])
+            }
+            Some(TimerEvent::EnteredBreak(_)) => self.release_locks_and_close_friction(),
+            Some(TimerEvent::ReturnedToIdle) => self.finish_active_session(),
             _ => Task::none(),
         }
     }
@@ -1353,7 +1465,7 @@ impl HyperlockApp {
         self.log_friction_event(true);
         if self.friction.pending_stop {
             self.friction.pending_stop = false;
-            self.timer.handle(TimerEvent::Stop);
+            self.timer.handle(TimerCommand::Stop);
             return self.finish_active_session();
         }
 
@@ -1689,6 +1801,34 @@ fn spawn_service_status_check(platform: Arc<dyn PlatformProvider>) -> Task<Messa
     )
 }
 
+fn spawn_completion_alert(
+    platform: Arc<dyn PlatformProvider>,
+    chime: Option<ChimeKind>,
+    notification: Option<(String, String)>,
+) -> Task<Message> {
+    if chime.is_none() && notification.is_none() {
+        return Task::none();
+    }
+    Task::perform(
+        async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(kind) = chime {
+                    if let Err(err) = platform.play_completion_chime(kind) {
+                        eprintln!("[hyperlock] play_completion_chime failed: {err}");
+                    }
+                }
+                if let Some((title, body)) = notification {
+                    if let Err(err) = platform.send_completion_notification(&title, &body) {
+                        eprintln!("[hyperlock] send_completion_notification failed: {err}");
+                    }
+                }
+            })
+            .await;
+        },
+        |()| Message::CompletionAlertDispatched,
+    )
+}
+
 fn is_modifier_only_key(key: &keyboard::Key) -> bool {
     matches!(
         key,
@@ -1847,7 +1987,11 @@ fn timer_config_from_app(cfg: &AppConfig) -> TimerConfig {
         short_break_mins: cfg.short_break_mins,
         long_break_mins: cfg.long_break_mins,
         max_flow_extension_mins: cfg.max_flow_extension_mins,
-        auto_flow_extension: cfg.auto_flow_extension,
+        end_of_focus: match cfg.end_of_focus {
+            EndOfFocusAction::AskInPill => EndOfFocusMode::AskInPill,
+            EndOfFocusAction::AutoBreak => EndOfFocusMode::AutoBreak,
+            EndOfFocusAction::AutoFlow => EndOfFocusMode::AutoFlow,
+        },
         long_break_interval: 4,
     }
 }

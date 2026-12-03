@@ -7,7 +7,7 @@ use iced::{
     Renderer, Shadow, Size, Theme,
 };
 
-use hyperlock_config::{BubbleAnchor, ThemePreference};
+use hyperlock_config::{BubbleAnchor, EndOfFocusAction, ThemePreference};
 use hyperlock_core::{RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
 
@@ -333,11 +333,77 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     ])
     .style(shadcn_card_style(palette, 10.0));
 
+    let end_of_focus_row = container(
+        row![
+            text("Al terminar enfoque")
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary)
+                .width(Length::Fill),
+            container(
+                row![
+                    end_of_focus_option(
+                        "Preguntar",
+                        EndOfFocusAction::AskInPill,
+                        app.config.end_of_focus,
+                        palette,
+                    ),
+                    end_of_focus_option(
+                        "Descanso",
+                        EndOfFocusAction::AutoBreak,
+                        app.config.end_of_focus,
+                        palette,
+                    ),
+                    end_of_focus_option(
+                        "Flow",
+                        EndOfFocusAction::AutoFlow,
+                        app.config.end_of_focus,
+                        palette,
+                    ),
+                ]
+                .spacing(2),
+            )
+            .padding(2)
+            .style(capsule_style(palette, 8.0)),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 12]);
+
+    let sound_row = container(
+        row![
+            text("Sonido al finalizar")
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary)
+                .width(Length::Fill),
+            button(icons::lucide(IconKind::Volume2, palette.text_muted, 13.0))
+                .width(Length::Fixed(24.0))
+                .height(Length::Fixed(24.0))
+                .padding(5)
+                .style(header_icon_button_style(palette, false))
+                .on_press(Message::PreviewCompletionChime),
+            minimal_switch(
+                app.config.completion_sound_enabled,
+                Message::ConfigToggleCompletionSound,
+                palette,
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 12]);
+
     let switches_card = container(column![
+        end_of_focus_row,
+        hairline(palette),
+        sound_row,
+        hairline(palette),
         switch_row(
-            "Flow automático",
-            app.config.auto_flow_extension,
-            Message::ConfigToggleAutoFlow,
+            "Notificación al finalizar",
+            app.config.completion_notification_enabled,
+            Message::ConfigToggleCompletionNotification,
             palette,
         ),
         hairline(palette),
@@ -359,6 +425,33 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         .spacing(8),
     ]
     .spacing(16)
+    .into()
+}
+
+fn end_of_focus_option<'a>(
+    label: &'static str,
+    action: EndOfFocusAction,
+    active: EndOfFocusAction,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = action == active;
+    button(
+        text(label)
+            .size(11)
+            .font(if selected {
+                FONT_UI_SEMIBOLD
+            } else {
+                FONT_UI_MEDIUM
+            })
+            .color(if selected {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            }),
+    )
+    .padding([4, 9])
+    .style(segmented_pill_style(palette, selected))
+    .on_press(Message::ConfigEndOfFocusChanged(action))
     .into()
 }
 

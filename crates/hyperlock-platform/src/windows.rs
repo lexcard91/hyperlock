@@ -4,7 +4,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::core::Interface;
+use windows::core::{Interface, HSTRING};
+use windows::Data::Xml::Dom::XmlDocument;
 use windows::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
 use windows::Win32::Media::Audio::{
     eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
@@ -13,11 +14,16 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
+use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
 use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
-use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ,
+    RRF_RT_REG_DWORD,
+};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -27,6 +33,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETWORKAREA, SW_MINIMIZE, WS_EX_TOOLWINDOW,
 };
 
+use crate::chime::{chime_wav_bytes, ChimeKind};
 use crate::dnd::{
     core_audio_restore_target, default_dnd_state_path, recover_pending_with, remove_recovery_file,
     DndSnapshot,
@@ -207,6 +214,49 @@ impl PlatformProvider for WindowsPlatform {
                 Err(err)
             }
         }
+    }
+
+    fn play_completion_chime(&self, kind: ChimeKind) -> Result<(), String> {
+        let wav_bytes = chime_wav_bytes(kind);
+        // SAFETY: `wav_bytes` has `'static` lifetime via `OnceLock<Vec<u8>>`, so the pointer
+        // remains valid for async playback; omitting `SND_SYSTEM` routes playback through
+        // `hyperlock.exe`'s own Core Audio session even while System Sounds are muted.
+        let ok = unsafe {
+            PlaySoundW(
+                wav_bytes.as_ptr().cast(),
+                std::ptr::null_mut(),
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            )
+        };
+        if ok == 0 {
+            Err("PlaySoundW failed to start chime playback".to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn send_completion_notification(&self, title: &str, body: &str) -> Result<(), String> {
+        let _com = ComGuard::init_mta()?;
+        ensure_aumid_registered();
+
+        let title_xml = escape_xml(title);
+        let body_xml = escape_xml(body);
+        let xml_str = format!(
+            "<toast><visual><binding template=\"ToastGeneric\"><text>{title_xml}</text><text>{body_xml}</text></binding></visual><audio silent=\"true\"/></toast>"
+        );
+
+        let doc = XmlDocument::new().map_err(|e| format!("XmlDocument::new failed: {e}"))?;
+        doc.LoadXml(&HSTRING::from(xml_str))
+            .map_err(|e| format!("XmlDocument::LoadXml failed: {e}"))?;
+        let toast = ToastNotification::CreateToastNotification(&doc)
+            .map_err(|e| format!("ToastNotification::CreateToastNotification failed: {e}"))?;
+        let notifier =
+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("Hyperlock"))
+                .map_err(|e| format!("CreateToastNotifierWithId failed: {e}"))?;
+        notifier
+            .Show(&toast)
+            .map_err(|e| format!("ToastNotifier::Show failed: {e}"))?;
+        Ok(())
     }
 
     fn configure_resident_app(&self) -> Result<(), String> {
@@ -503,4 +553,42 @@ fn persist_snapshot(snap: &DndSnapshot) -> Result<(), String> {
         snap.save_to_path(&path)?;
     }
     Ok(())
+}
+
+fn ensure_aumid_registered() {
+    let subkey = to_utf16_nul(r"Software\Classes\AppUserModelId\Hyperlock");
+    let value_name = to_utf16_nul("DisplayName");
+    let display_name = to_utf16_nul("Hyperlock");
+    let mut hkey: HKEY = std::ptr::null_mut();
+    // SAFETY: NUL-terminated UTF-16 buffers and valid stack out-handle `hkey` closed immediately.
+    unsafe {
+        if RegCreateKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &raw mut hkey) == 0 && !hkey.is_null()
+        {
+            let byte_len = (display_name.len() * size_of::<u16>()) as u32;
+            let _ = RegSetValueExW(
+                hkey,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                display_name.as_ptr().cast(),
+                byte_len,
+            );
+            let _ = RegCloseKey(hkey);
+        }
+    }
+}
+
+fn escape_xml(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
 }

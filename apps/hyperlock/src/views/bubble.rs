@@ -19,17 +19,101 @@ use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let palette = app.palette;
     let level = app.timer.lock_level();
+    let awaiting_decision = matches!(app.timer.state(), TimerState::AwaitingDecision { .. });
 
-    let body = if matches!(app.timer.state(), TimerState::Idle) {
-        idle_pill_view(app, window_id, palette)
-    } else {
-        active_pill_view(app, window_id, palette)
+    let body = match app.timer.state() {
+        TimerState::Idle => idle_pill_view(app, window_id, palette),
+        TimerState::AwaitingDecision { next_break } => {
+            awaiting_decision_pill_view(app, window_id, *next_break, palette)
+        }
+        _ => active_pill_view(app, window_id, palette),
     };
 
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(bubble_shell_style(palette, 26.0, level))
+        .style(bubble_shell_style(palette, 26.0, level, awaiting_decision))
+        .into()
+}
+
+fn awaiting_decision_pill_view<'a>(
+    app: &'a HyperlockApp,
+    window_id: window::Id,
+    next_break: hyperlock_core::BreakKind,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let break_mins = app.timer.break_duration_mins(next_break);
+    let break_label = format!("Descanso {break_mins}m");
+
+    let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_theme| {
+        container::Style {
+            background: Some(Background::Color(palette.break_accent)),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 4.0.into(),
+            },
+            text_color: None,
+            shadow: Shadow::default(),
+        }
+    });
+
+    let break_btn = button(
+        row![
+            icons::lucide(IconKind::Coffee, Color::WHITE, 12.0),
+            text(break_label).size(11).font(FONT_UI_SEMIBOLD),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 9])
+    .style(primary_button_style(
+        palette,
+        6.0,
+        Some(palette.focus_accent),
+    ))
+    .on_press(Message::FinishToBreak);
+
+    let flow_btn = button(
+        text("+ Flow")
+            .size(11)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+    )
+    .padding([4, 8])
+    .style(ghost_button_style(palette))
+    .on_press(Message::ContinueFlow);
+
+    let drag_gap =
+        mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(Message::DragWindow(window_id));
+
+    let stop_btn = icon_tooltip(
+        button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .padding(5)
+            .style(header_icon_button_style(palette, false))
+            .on_press(Message::StopSession),
+        "Terminar",
+        tooltip::Position::Left,
+        palette,
+    );
+
+    let content_row = container(
+        row![dot, break_btn, flow_btn, drag_gap, stop_btn]
+            .spacing(6)
+            .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding([0, 12])
+    .align_y(Alignment::Center);
+
+    let horizon = HorizonBar::view(1.0, HorizonPhase::Break, palette);
+
+    column![content_row, horizon]
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
 }
 
@@ -163,6 +247,7 @@ fn active_pill_view<'a>(
         state,
         TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
     );
+    let is_flow = matches!(state, TimerState::FlowExtension { .. });
     let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
     let (dot_color, phase) = if paused {
@@ -171,6 +256,7 @@ fn active_pill_view<'a>(
         match state {
             TimerState::Idle => (palette.text_muted, HorizonPhase::Focus),
             TimerState::Focus { .. } => (palette.focus_accent, HorizonPhase::Focus),
+            TimerState::AwaitingDecision { .. } => (palette.break_accent, HorizonPhase::Break),
             TimerState::FlowExtension { .. } => (palette.flow_accent, HorizonPhase::FlowExtension),
             TimerState::CircuitBreaker { .. } => {
                 (palette.paused_accent, HorizonPhase::CircuitBreaker)
@@ -194,12 +280,16 @@ fn active_pill_view<'a>(
         }
     });
 
-    let level_icon = match app.timer.lock_level() {
-        LockLevel::Level1 => IconKind::ShieldAlert,
-        LockLevel::Level2 => IconKind::Lock,
-        LockLevel::Level3 => IconKind::ShieldCheck,
+    let leading_icon = if is_break {
+        icons::lucide(IconKind::Coffee, palette.break_accent, 14.0)
+    } else {
+        let level_icon = match app.timer.lock_level() {
+            LockLevel::Level1 => IconKind::ShieldAlert,
+            LockLevel::Level2 => IconKind::Lock,
+            LockLevel::Level3 => IconKind::ShieldCheck,
+        };
+        icons::lucide(level_icon, palette.text_muted, 14.0)
     };
-    let active_lock = icons::lucide(level_icon, palette.text_muted, 14.0);
 
     let clock_color = if is_circuit_breaker || paused {
         palette.paused_accent
@@ -217,23 +307,48 @@ fn active_pill_view<'a>(
         let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
             .on_press(Message::DragWindow(window_id));
 
-        let mut controls = row![dot, active_lock, compact_clock, drag_gap]
+        let mut controls = row![dot, leading_icon, compact_clock, drag_gap]
             .spacing(5)
             .align_y(Alignment::Center);
 
         if is_circuit_breaker {
             controls = controls.push(
-                button(text("Descanso").size(11).font(FONT_UI_SEMIBOLD))
-                    .padding([3, 8])
-                    .style(primary_button_style(
-                        palette,
-                        6.0,
-                        Some(palette.paused_accent),
-                    ))
-                    .on_press(Message::AcknowledgeCircuitBreaker),
+                button(
+                    row![
+                        icons::lucide(IconKind::Coffee, Color::WHITE, 12.0),
+                        text("Descanso").size(11).font(FONT_UI_SEMIBOLD),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([3, 8])
+                .style(primary_button_style(
+                    palette,
+                    6.0,
+                    Some(palette.paused_accent),
+                ))
+                .on_press(Message::FinishToBreak),
+            );
+        } else if is_flow {
+            controls = controls.push(
+                button(
+                    row![
+                        icons::lucide(IconKind::Coffee, Color::WHITE, 12.0),
+                        text("Descanso").size(11).font(FONT_UI_SEMIBOLD),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([3, 7])
+                .style(primary_button_style(
+                    palette,
+                    6.0,
+                    Some(palette.flow_accent),
+                ))
+                .on_press(Message::FinishToBreak),
             );
         } else if is_break {
-            controls = controls.push(
+            controls = controls.push(icon_tooltip(
                 button(icons::lucide(
                     IconKind::SkipForward,
                     palette.text_muted,
@@ -243,8 +358,11 @@ fn active_pill_view<'a>(
                 .height(Length::Fixed(24.0))
                 .padding(5)
                 .style(header_icon_button_style(palette, false))
-                .on_press(Message::StopSession),
-            );
+                .on_press(Message::SkipBreak),
+                "Saltar",
+                tooltip::Position::Left,
+                palette,
+            ));
         } else {
             controls = controls.push(
                 button(text("+5m").size(11).font(FONT_MONO_SEMIBOLD))
@@ -328,7 +446,7 @@ fn active_pill_view<'a>(
             .font(FONT_MONO_SEMIBOLD)
             .color(clock_color);
 
-        row![dot, active_lock, drag_gap, large_clock]
+        row![dot, leading_icon, drag_gap, large_clock]
             .spacing(7)
             .align_y(Alignment::Center)
             .into()

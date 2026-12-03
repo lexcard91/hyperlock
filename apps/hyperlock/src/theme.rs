@@ -159,11 +159,13 @@ pub fn glass_shell_style(
     }
 }
 
-/// Carcasa del Focus Bubble con contraste progresivo del borde según el nivel de bloqueo.
+/// Carcasa del Focus Bubble con contraste progresivo del borde según el nivel de bloqueo
+/// o iluminación suave Esmeralda/Teal cuando espera decisión al terminar el bloque.
 pub fn bubble_shell_style(
     palette: ThemePalette,
     radius_non_windows: f32,
     lock_level: LockLevel,
+    awaiting_decision: bool,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
         let radius = if cfg!(target_os = "windows") {
@@ -171,23 +173,33 @@ pub fn bubble_shell_style(
         } else {
             radius_non_windows
         };
-        let (border_color, border_width) = match lock_level {
-            LockLevel::Level1 => (palette.border, 1.0),
-            LockLevel::Level2 => {
-                let c = if palette.is_dark {
-                    rgba8(113, 113, 122, 0.85) // Zinc-500
-                } else {
-                    rgba8(161, 161, 170, 0.90) // Zinc-400
-                };
-                (c, 1.25)
-            }
-            LockLevel::Level3 => {
-                let c = if palette.is_dark {
-                    rgba8(212, 212, 216, 0.90) // Zinc-300
-                } else {
-                    rgba8(63, 63, 70, 0.85) // Zinc-700
-                };
-                (c, 1.5)
+        let (border_color, border_width) = if awaiting_decision {
+            (
+                Color {
+                    a: 0.78,
+                    ..palette.break_accent
+                },
+                1.5,
+            )
+        } else {
+            match lock_level {
+                LockLevel::Level1 => (palette.border, 1.0),
+                LockLevel::Level2 => {
+                    let c = if palette.is_dark {
+                        rgba8(113, 113, 122, 0.85) // Zinc-500
+                    } else {
+                        rgba8(161, 161, 170, 0.90) // Zinc-400
+                    };
+                    (c, 1.25)
+                }
+                LockLevel::Level3 => {
+                    let c = if palette.is_dark {
+                        rgba8(212, 212, 216, 0.90) // Zinc-300
+                    } else {
+                        rgba8(63, 63, 70, 0.85) // Zinc-700
+                    };
+                    (c, 1.5)
+                }
             }
         };
         container::Style {

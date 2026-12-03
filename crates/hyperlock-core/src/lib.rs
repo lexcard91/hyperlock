@@ -10,7 +10,7 @@ pub use blocker::{
     RuleMode, CHALLENGE_LEN, L1_WAIT_SECS, L3_WAIT_SECS,
 };
 pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
-pub use timer::{TimerConfig, TimerEngine, TimerEvent, TimerTransition};
+pub use timer::{BreakKind, EndOfFocusMode, TimerCommand, TimerConfig, TimerEngine, TimerEvent};
 
 #[derive(Debug, Error)]
 pub enum CoreError {
@@ -72,6 +72,9 @@ pub enum TimerState {
     Focus {
         remaining_secs: u64,
         total_secs: u64,
+    },
+    AwaitingDecision {
+        next_break: BreakKind,
     },
     FlowExtension {
         elapsed_extra_secs: u64,

@@ -26,6 +26,8 @@ pub enum IconKind {
     Upload,
     FolderOpen,
     ExternalLink,
+    Coffee,
+    Volume2,
 }
 
 const SVG_PLAY: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>"##;
@@ -70,6 +72,10 @@ const SVG_FOLDER_OPEN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" view
 
 const SVG_EXTERNAL_LINK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>"##;
 
+const SVG_COFFEE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>"##;
+
+const SVG_VOLUME_2: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>"##;
+
 pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Message> {
     let bytes: &'static [u8] = match kind {
         IconKind::Play => SVG_PLAY,
@@ -93,6 +99,8 @@ pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Messag
         IconKind::Upload => SVG_UPLOAD,
         IconKind::FolderOpen => SVG_FOLDER_OPEN,
         IconKind::ExternalLink => SVG_EXTERNAL_LINK,
+        IconKind::Coffee => SVG_COFFEE,
+        IconKind::Volume2 => SVG_VOLUME_2,
     };
 
     svg(svg::Handle::from_memory(bytes))

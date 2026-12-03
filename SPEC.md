@@ -54,7 +54,7 @@ hyperlock/
 │   │       │   └── icons.rs            # Íconos vectoriales Lucide SVG teñidos dinámicamente
 │   │       └── views/
 │   │           ├── mod.rs
-│   │           ├── bubble.rs           # Focus Bubble unificado (320x52 Idle y Activo, hover reveal)
+│   │           ├── bubble.rs           # Focus Bubble unificado (320x52 Idle, AwaitingDecision y Activo)
 │   │           ├── horizon_bar.rs      # Barra semántica Canvas GPU (3.0px)
 │   │           ├── configurator.rs     # Configurador lateral (640x500, sidebar 164px)
 │   │           ├── friction.rs         # Cortina de Fricción (640x420, Niveles 1, 2 y 3)
@@ -66,18 +66,19 @@ hyperlock/
 │           ├── pipe.rs                 # Protocolo JSON Named Pipe y validación estricta de dominios
 │           └── service.rs              # SCM Windows (HyperlockHelper) + Named Pipe SDDL en %ProgramData%\Hyperlock
 ├── crates/
-│   ├── hyperlock-config/               # Persistencia SQLite y config.toml compatible hacia atrás
-│   ├── hyperlock-core/                 # Máquina de estados, bloqueo y braindump
+│   ├── hyperlock-config/               # Persistencia SQLite y config.toml compatible hacia atrás (`EndOfFocusAction`, timbres/avisos)
+│   ├── hyperlock-core/                 # Máquina de estados (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), bloqueo y braindump
 │   └── hyperlock-platform/             # Adaptadores nativos por SO
 │       ├── Cargo.toml
 │       └── src/
-│           ├── lib.rs                  # Trait PlatformProvider, ServiceStatus, OpenAppInfo, WorkArea
+│           ├── lib.rs                  # Trait PlatformProvider, ServiceStatus, ChimeKind, OpenAppInfo, WorkArea
+│           ├── chime.rs                # Síntesis PCM/WAV en memoria (44.1 kHz 16-bit mono, OnceLock)
 │           ├── dnd.rs                  # Persistencia dnd-state.json y recuperación tras cierre forzado
 │           ├── guard.rs                # ActiveLockGuard con omisión de listas vacías, Drop, Mutex y ctrlc
 │           ├── pipe_client.rs          # Cliente Named Pipe \\.\pipe\hyperlock-helper y ShellExecuteExW
-│           ├── windows.rs              # Core Audio, EnumWindows radar, servicio Windows y Win32/DWM
-│           ├── macos.rs                # ActivationPolicy::Accessory + alert volume 0 + System Events radar
-│           └── linux.rs                # X11 _NET_CLIENT_LIST radar + Wayland D-Bus + zbus Inhibit
+│           ├── windows.rs              # Core Audio, PlaySoundW, WinRT Toast silente, EnumWindows radar, servicio Windows y Win32/DWM
+│           ├── macos.rs                # ActivationPolicy::Accessory + alert volume 0 + afplay/osascript + System Events radar
+│           └── linux.rs                # X11/Wayland radar + zbus Inhibit/Notify + pw-play/paplay/aplay
 ```
 
 ---
@@ -90,33 +91,35 @@ hyperlock/
   - **Windows 11:** `DwmSetWindowAttribute` (`DWMWA_WINDOW_CORNER_PREFERENCE = 33`, `DWMWCP_ROUND = 2`) en las 4 ventanas y `apply_acrylic` calibrado por tema (`Some((250, 250, 250, 175))` en Light y `Some((9, 9, 11, 185))` en Dark, con fallback a `apply_mica`).
   - **macOS:** `window_vibrancy::apply_vibrancy(&window, NSVisualEffectMaterial::HudWindow, None, Some(16.0))`.
   - **Linux (X11/Wayland):** Superficie cristal Zinc translúcida con borde `1.0px` `Zinc-200`/`Zinc-800`.
-- **Tipografía e Íconos (`apps/hyperlock/src/ui/icons.rs`):** `Font::DEFAULT` para toda la UI; `JetBrains Mono` reservada estrictamente para dígitos de tiempo (`25m`, `25:00`, `+04:12`) y el reto de Nivel 2. Íconos vectoriales estilo **Lucide** (`viewBox="0 0 24 24"`, `stroke-width="1.6"`) teñidos dinámicamente vía `svg::Style`. Sin ruido marrón ni dependencias de audio (`rodio` eliminado).
+- **Tipografía e Íconos (`apps/hyperlock/src/ui/icons.rs`):** `Font::DEFAULT` para toda la UI; `JetBrains Mono` reservada estrictamente para dígitos de tiempo (`25m`, `25:00`, `+04:12`) y el reto de Nivel 2. Íconos vectoriales estilo **Lucide** (`viewBox="0 0 24 24"`, `stroke-width="1.6"`) teñidos dinámicamente vía `svg::Style`. Sin ruido marrón ni `rodio`; los timbres de finalización se sintetizan en Rust puro en memoria.
 
 ### Tokens Cromáticos (`apps/hyperlock/src/theme.rs`)
 - **Light Glass:** Canvas `rgba(250, 250, 250, 0.78)` (`Zinc-50`), Card `rgba(255, 255, 255, 0.76)`, Muted `rgba(244, 244, 245, 0.85)` (`Zinc-100`), Border `rgba(228, 228, 231, 0.85)` (`Zinc-200`), Foreground `#09090B` (`Zinc-950`), Muted Foreground `#52525B` (`Zinc-600`), Primary `#18181B` (`Zinc-900`) / `#FAFAFA`.
 - **Dark Glass:** Canvas `rgba(9, 9, 11, 0.76)` (`Zinc-950`), Card `rgba(24, 24, 27, 0.80)` (`Zinc-900`), Muted `rgba(39, 39, 42, 0.85)` (`Zinc-800`), Border `rgba(39, 39, 42, 0.90)` (`Zinc-800`), Foreground `#FAFAFA` (`Zinc-50`), Muted Foreground `#A1A1AA` (`Zinc-400`), Primary `#FAFAFA` (`Zinc-50`) / `#09090B`.
 - **Colores Semánticos Exclusivos (estados activos del motor):**
-  - `Focus`: `#0D9488` (Teal) · `FlowExtension`: `#7C3AED` (Violet) · `ShortBreak`/`LongBreak`: `#10B981` (Emerald) · `Paused`/`CircuitBreaker`: `#D97706` (Amber) · `Friction`/`Destructive`: `#DC2626` (Red).
+  - `Focus`: `#0D9488` (Teal) · `FlowExtension`: `#7C3AED` (Violet) · `AwaitingDecision` / `ShortBreak` / `LongBreak`: `#10B981` (Emerald) · `Paused` / `CircuitBreaker`: `#D97706` (Amber) · `Friction` / `Destructive`: `#DC2626` (Red).
 
 ### Especificación de las 4 Ventanas (`iced::daemon`)
 1. **Focus Bubble (`views/bubble.rs` — Píldora Única `320 × 52 px`, `border_radius: 26.0`, `resizable: false`, `skip_taskbar: true`):**
-   - *Posicionamiento:* Soporta `BubbleAnchor` (`Auto`, `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`) calculado vía `primary_work_area()`, con tamaño constante `320 × 52` entre `Idle` y estados activos. Se oculta al perder foco si `is_pinned == false` o queda `AlwaysOnTop` si está fijado.
+   - *Posicionamiento:* Soporta `BubbleAnchor` (`Auto`, `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`) calculado vía `primary_work_area()`, con tamaño constante `320 × 52` entre `Idle`, `AwaitingDecision` y estados activos. Se oculta al perder foco si `is_pinned == false` o queda `AlwaysOnTop` si está fijado.
    - *Vista en `Idle` (`320 × 52 px`, padding `0 12px`):* Sin input de título ni dial circular.
      - *Izquierda:* Selector segmentado compacto de 3 íconos Lucide (`ShieldAlert`, `Lock`, `ShieldCheck`) con tooltip breve al hover y cambio de densidad en el borde exterior del Bubble.
      - *Centro:* Lectura tabular `JetBrains Mono` (`17px`: `25:00`, `25m` o `∞ Flow`); clic alterna `MM:SS` vs `MM` y rueda del mouse recorre presets rápidos (`5m`, `15m`, `25m`, `45m`, `Flow`).
      - *Derecha:* Botón circular Primary (`30 × 30 px`, `Play`) + íconos ghost `Pin` (`26 × 26 px`) y `Settings` (`26 × 26 px`).
+   - *Vista en `AwaitingDecision` (`320 × 52 px`, borde suavemente iluminado en Esmeralda/Teal, controles siempre visibles sin requerir hover):*
+     - Mantiene el bloqueo activo mientras el usuario decide (`AskInPill`), mostrando punto Esmeralda + botón compacto `Descanso Xm` (`FinishToBreak` → libera bloqueos e inicia descanso corto o largo), botón secundario ghost `+ Flow` (`ContinueFlow` → `FlowExtension`) y botón discreto `×` (`Stop` → `Idle`).
    - *Vista en Estado Activo (`320 × 52 px` — `Focus`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`, `LongBreak`, `Paused`):*
-     - *En reposo del cursor:* Punto semántico (`8px`) + ícono discreto de cerrojo activo (`14px`) a la izquierda; tiempo tabular (`18px` `JetBrains Mono`) a la derecha; y `HorizonBar` (`3px`) pegada al borde inferior interno. Sin título de sesión.
-     - *Hover reveal (`mouse_area`):* Revela controles rápidos compactos sin variar dimensiones: `+5m` (`Focus`/`FlowExtension`), `Pause`/`Play` (o `SkipForward` en breaks / `"Descanso"` en `CircuitBreaker`), `Stop` (abre la Cortina de Fricción si `is_lock_active()`), `Pin` y `Settings`.
+     - *En reposo del cursor:* Punto semántico (`8px`) + ícono discreto (`Coffee` Esmeralda en descansos, cerrojo activo en enfoque/Flow) a la izquierda; tiempo tabular (`18px` `JetBrains Mono`) a la derecha; y `HorizonBar` (`3px`) pegada al borde inferior interno.
+     - *Hover reveal (`mouse_area`):* En `Focus`: `+5m`, `Pause`/`Play`, `Stop`, `Pin`, `Settings`. En `FlowExtension` y `CircuitBreaker`: acción principal con ícono `Coffee` + `"Descanso"` (`FinishToBreak` encadenado al descanso corto/largo) junto a `Stop`, `Pin`, `Settings`. En `ShortBreak` / `LongBreak`: `Saltar` (`SkipForward` → `Idle`), `Pause`/`Play`, `Pin`, `Settings`.
 2. **Configurator Window (`views/configurator.rs` — `640 × 500 px`, header `48px`, barra lateral `164px`, scrollbar `4px`, footer `44px`, `resizable: false`, `skip_taskbar: true`):**
    - *Rol estricto:* Cero controles operativos del temporizador. Footer: `"Restablecer"` a la izquierda e indicador `"Guardado automático"` / estado a la derecha.
    - *4 Paneles Laterales:*
-     - **Enfoque:** Línea de tiempo proporcional interactiva (`Canvas`: `Enfoque`, `Descanso corto`, `Descanso largo`, `Flow máx.`) + switches minimalistas `36×20px` sin texto interno (`Flow automático`, `Mostrar segundos`).
+     - **Enfoque:** Línea de tiempo proporcional interactiva (`Canvas`: `Enfoque`, `Descanso corto`, `Descanso largo`, `Flow máx.`) + tarjeta de comportamiento con selector segmentado **"Al terminar enfoque"** (`Preguntar` | `Descanso` | `Flow` vía `EndOfFocusAction`), switch `Sonido al finalizar` con botón de altavoz (`Volume2`) para vista previa en vivo, switch `Notificación al finalizar` y switch `Mostrar segundos`.
      - **Bloqueos:** Tarjeta superior **Servicio de bloqueo web (sin UAC)** con estado en vivo (`Activo` / `Inactivo` / `No instalado`) y activación/desinstalación con un único UAC (`ShellExecuteExW`); selector `Bloqueados (L1/L2)` | `Permitidos (L3)`; tarjeta **Apps abiertas ahora** (`Actualizar` en segundo plano vía `list_open_windows()` + `+ Bloquear`/`+ Permitir` en un clic); **Packs rápidos** (*Redes sociales*, *Video y streaming*, *Noticias*, *Juegos*); **Importar / Exportar** listas `.txt`/`.csv` vía diálogo nativo `rfd`; alta manual (`Web | App`) y *Badges* removibles.
      - **Apariencia:** 3 *swatches* vivos (`Sistema`, `Claro`, `Oscuro`), mapa visual del monitor (`Canvas` 4 esquinas + `Auto`) y captura de atajo (`"Capturar atajo"` / edición manual).
      - **Acerca de y Actualizaciones:** Versión actual (`CARGO_PKG_VERSION`), compilación/licencia, accesos directos al explorador (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`) y comprobador asíncrono de GitHub Releases (`https://api.github.com/repos/lexcard91/hyperlock/releases/latest` vía `ureq`, descarga de instalador para el SO y manejo neutro si es privado u offline).
 3. **Cortina de Fricción (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrada):**
-   - Activa tanto ante apps/sitios bloqueados como al pulsar `Stop` durante un bloqueo activo; aplica `L1` (10s + motivo), `L2` (40 caracteres sin pegar) o `L3` (180s).
+   - Activa tanto ante apps/sitios bloqueados como al pulsar `Stop` durante un bloqueo activo (`Focus`, `FlowExtension`, `CircuitBreaker`); aplica `L1` (10s + motivo), `L2` (40 caracteres sin pegar) o `L3` (180s).
 4. **Brain Dump Modal (`views/braindump.rs` — `480 × 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrado):**
    - Guarda en `~/Hyperlock/brain-dump.md` al pulsar `Enter` y se cierra de inmediato.
 
@@ -133,8 +136,8 @@ hyperlock/
      - `brain_dump`: *"Captura Rápida (Brain Dump)"*
      - `quit`: *"Salir y Restaurar Bloqueos"* (ejecuta restauración síncrona de `hosts` y silencio antes de cerrar).
 2. **Watchers y Suscripciones (`subscriptions.rs`):**
-   - *Timer Tick (`1000 ms`):* Avanza `TimerEngine` en `hyperlock-core`.
-   - *Window Guard (`500 ms`):* Activo durante `Focus`, `FlowExtension` y `CircuitBreaker`. Consulta `PlatformProvider::get_active_window()`, evalúa con `BlockerEngine` y, ante infracción, minimiza la ventana infractora y levanta la *Cortina de Fricción*.
+   - *Timer Tick (`1000 ms`):* Avanza `TimerEngine` (`TimerCommand::Tick`), encadena ciclos de 4 bloques (`ShortBreak` en 1–3, `LongBreak` en 4) y dispara `ChimeKind` / notificaciones de forma asíncrona ante `FocusCompleted`, `CircuitBreakerReached` y `BreakCompleted`.
+   - *Window Guard (`500 ms`):* Activo durante `Focus`, `AwaitingDecision`, `FlowExtension` y `CircuitBreaker`. Consulta `PlatformProvider::get_active_window()`, evalúa con `BlockerEngine` y, ante infracción, minimiza la ventana infractora y levanta la *Cortina de Fricción*.
    - *Global Hotkey (`global-hotkey`):* Escucha el atajo configurado (`Control+Shift+Space` por defecto) para abrir/enfocar `braindump.rs`.
 
 ---
@@ -171,6 +174,12 @@ pub enum ServiceStatus {
     NotInstalled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChimeKind {
+    FocusComplete,
+    BreakComplete,
+}
+
 pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
     fn list_open_windows(&self) -> Vec<OpenAppInfo>;
@@ -179,6 +188,8 @@ pub trait PlatformProvider: Send + Sync {
     fn recover_pending_dnd(&self) -> Result<(), String> {
         Ok(())
     }
+    fn play_completion_chime(&self, kind: ChimeKind) -> Result<(), String>;
+    fn send_completion_notification(&self, title: &str, body: &str) -> Result<(), String>;
     fn configure_resident_app(&self) -> Result<(), String>;
     fn apply_skip_taskbar(&self, window: &dyn raw_window_handle::HasWindowHandle) -> Result<(), String>;
     fn apply_rounded_corners(&self, window: &dyn raw_window_handle::HasWindowHandle) -> Result<(), String>;
@@ -189,10 +200,11 @@ pub trait PlatformProvider: Send + Sync {
     fn uninstall_web_blocker_service(&self) -> Result<(), String>;
 }
 ```
-- **Windows (`windows.rs` + `dnd.rs` + `pipe_client.rs` + `hyperlock-helper`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`.
+- **Windows (`windows.rs` + `chime.rs` + `dnd.rs` + `pipe_client.rs` + `hyperlock-helper`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`.
+  - **Timbres propios sin `rodio` (`chime.rs` + `PlaySoundW`):** `chime.rs` sintetiza en Rust puro dos WAV PCM 16-bit mono a `44.1 kHz` cacheados con `OnceLock<Vec<u8>>` (`FocusComplete` ~650 ms de dos notas cálidas; `BreakComplete` ~380 ms tipo campana suave). En Windows se reproducen en memoria vía `PlaySoundW(..., SND_MEMORY | SND_ASYNC | SND_NODEFAULT)` sin `SND_SYSTEM`, sonando por la sesión propia de `hyperlock.exe` incluso mientras Core Audio silencia los sonidos del sistema. Las notificaciones visuales usan WinRT `ToastNotificationManager` con `<audio silent="true"/>`.
   - **Bloqueo Web sin UAC (Servicio `HyperlockHelper` + Named Pipe `\\.\pipe\hyperlock-helper`):** `hyperlock-helper.exe --install-service` copia el binario a `C:\ProgramData\Hyperlock\hyperlock-helper.exe` y registra el servicio `SERVICE_AUTO_START` en el SCM (`--service`). El servidor crea el *pipe* con SDDL `D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` para permitir comunicación sin elevar desde `hyperlock.exe`, acepta JSON por línea (`ping`, `apply`, `restore`), valida estrictamente cada dominio (`[a-z0-9.-]`, sin espacios/`#`/saltos de línea, máx. 253) y restaura `hosts` + `ipconfig /flushdns` ante `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN`. El cliente omite toda llamada si no hay dominios web efectivos, usa el *pipe* con timeout de `1500 ms` y solo recurre a `ShellExecuteExW("runas")` si el servicio no está instalado.
   - **Silencio oficial vía Windows Core Audio (`IAudioSessionManager2` + `ISimpleAudioVolume`):** Inicializa COM (`CoInitializeEx(..., COINIT_MULTITHREADED)` tolerando `RPC_E_CHANGED_MODE`), accede a `IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia)`, enumera sesiones vía `GetSessionEnumerator`, ubica la sesión de sonidos del sistema con `IAudioSessionControl2::IsSystemSoundsSession() == S_OK`, guarda `GetMute()` en memoria y `%LocalAppData%\hyperlock\dnd-state.json`, y ejecuta `SetMute(true)` sin alterar música ni llamadas. Al desactivar o en `recover_pending_dnd()` al arranque, restaura `SetMute(prev_muted)` y elimina `dnd-state.json`.
   - **Radar de apps abiertas (`list_open_windows`):** `EnumWindows` filtrando `IsWindowVisible`, títulos no vacíos, excluyendo `WS_EX_TOOLWINDOW` y el proceso actual, resolviendo el ejecutable con `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW` y deduplicando por app.
-- **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (oculto del Dock) + `active-win-pos-rs` + `NSScreen.visibleFrame` + AppleScript (`System Events` para ocultar ventana frontal y listar apps regulares abiertas) + silencio de notificaciones guardando/restaurando `alert volume` vía `osascript` (`set volume alert volume 0`).
-- **Linux (`linux.rs`):** `active-win-pos-rs` en X11 con respaldo D-Bus para Wayland (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar), y `zbus` hacia `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit`).
+- **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (oculto del Dock) + `active-win-pos-rs` + `NSScreen.visibleFrame` + AppleScript (`System Events` para ocultar ventana frontal y listar apps regulares abiertas) + `afplay` sobre WAV cacheado + notificación silente vía `osascript` + silencio de alertas guardando/restaurando `alert volume` (`set volume alert volume 0`).
+- **Linux (`linux.rs`):** `active-win-pos-rs` en X11 con respaldo D-Bus para Wayland (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar), `pw-play`/`paplay`/`aplay` con fallback silencioso, y `zbus` hacia `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit` + `Notify` con `suppress-sound: true`).
 - **`ActiveLockGuard`:** Omite el helper de `hosts` cuando la lista de dominios efectivos está vacía, serializa `activate`/`deactivate`, se ejecuta fuera del hilo de UI (`tokio::task::spawn_blocking`) con actualización optimista en las transiciones normales, y mantiene restauración síncrona en `Drop`, `Quit` y `ctrlc::set_handler`.

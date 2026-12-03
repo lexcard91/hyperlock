@@ -17,6 +17,15 @@ pub enum ThemePreference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum EndOfFocusAction {
+    #[default]
+    AskInPill,
+    AutoBreak,
+    AutoFlow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BubbleAnchor {
     #[default]
     Auto,
@@ -26,6 +35,10 @@ pub enum BubbleAnchor {
     BottomRight,
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -33,7 +46,11 @@ pub struct AppConfig {
     pub short_break_mins: u64,
     pub long_break_mins: u64,
     pub max_flow_extension_mins: u64,
-    pub auto_flow_extension: bool,
+    pub end_of_focus: EndOfFocusAction,
+    #[serde(default = "default_true")]
+    pub completion_sound_enabled: bool,
+    #[serde(default = "default_true")]
+    pub completion_notification_enabled: bool,
     pub show_seconds: bool,
     pub default_lock_level: u8,
     pub brain_dump_hotkey: String,
@@ -48,7 +65,9 @@ impl Default for AppConfig {
             short_break_mins: 10,
             long_break_mins: 20,
             max_flow_extension_mins: 60,
-            auto_flow_extension: true,
+            end_of_focus: EndOfFocusAction::AskInPill,
+            completion_sound_enabled: true,
+            completion_notification_enabled: true,
             show_seconds: false,
             default_lock_level: 1,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
@@ -148,7 +167,9 @@ mod tests {
         assert_eq!(cfg.short_break_mins, 10);
         assert_eq!(cfg.long_break_mins, 20);
         assert_eq!(cfg.max_flow_extension_mins, 60);
-        assert!(cfg.auto_flow_extension);
+        assert_eq!(cfg.end_of_focus, EndOfFocusAction::AskInPill);
+        assert!(cfg.completion_sound_enabled);
+        assert!(cfg.completion_notification_enabled);
         assert!(!cfg.show_seconds);
         assert_eq!(cfg.default_lock_level, 1);
         assert_eq!(cfg.brain_dump_hotkey, "Control+Shift+Space");
@@ -168,7 +189,9 @@ mod tests {
             short_break_mins: 15,
             long_break_mins: 25,
             max_flow_extension_mins: 90,
-            auto_flow_extension: false,
+            end_of_focus: EndOfFocusAction::AutoFlow,
+            completion_sound_enabled: false,
+            completion_notification_enabled: false,
             show_seconds: true,
             default_lock_level: 3,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
@@ -184,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_and_legacy_toml_ignores_unknown_brown_noise_and_clamps_bounds() {
+    fn partial_and_legacy_toml_ignores_unknown_fields_and_clamps_bounds() {
         let dir = temp_test_dir("partial");
         let cfg_path = dir.join("config.toml");
         fs::write(
@@ -193,6 +216,8 @@ mod tests {
 focus_duration_mins = 0
 default_lock_level = 99
 brown_noise_volume = 0.6
+auto_flow = true
+auto_flow_extension = false
 "#,
         )
         .expect("write partial toml");
@@ -201,13 +226,16 @@ brown_noise_volume = 0.6
         assert_eq!(loaded.focus_duration_mins, 1);
         assert_eq!(loaded.default_lock_level, 3);
         assert_eq!(loaded.short_break_mins, 10);
+        assert_eq!(loaded.end_of_focus, EndOfFocusAction::AskInPill);
+        assert!(loaded.completion_sound_enabled);
+        assert!(loaded.completion_notification_enabled);
         assert_eq!(loaded.brain_dump_hotkey, "Control+Shift+Space");
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn bubble_anchor_four_corners_and_legacy_toml_compatible() {
+    fn bubble_anchor_and_end_of_focus_toml_compatible() {
         for (raw, expected) in [
             ("auto", BubbleAnchor::Auto),
             ("top_left", BubbleAnchor::TopLeft),
@@ -218,6 +246,16 @@ brown_noise_volume = 0.6
             let parsed: AppConfig =
                 toml::from_str(&format!("bubble_anchor = \"{raw}\"\n")).expect("parse anchor");
             assert_eq!(parsed.bubble_anchor, expected);
+        }
+
+        for (raw, expected) in [
+            ("ask_in_pill", EndOfFocusAction::AskInPill),
+            ("auto_break", EndOfFocusAction::AutoBreak),
+            ("auto_flow", EndOfFocusAction::AutoFlow),
+        ] {
+            let parsed: AppConfig =
+                toml::from_str(&format!("end_of_focus = \"{raw}\"\n")).expect("parse end_of_focus");
+            assert_eq!(parsed.end_of_focus, expected);
         }
     }
 }

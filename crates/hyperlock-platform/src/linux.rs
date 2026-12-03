@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -9,6 +9,7 @@ use x11rb::protocol::xproto::{
 };
 use zbus::zvariant::Value;
 
+use crate::chime::{cached_chime_wav_path, ChimeKind};
 use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
 
 pub struct LinuxPlatform {
@@ -279,6 +280,46 @@ impl PlatformProvider for LinuxPlatform {
                 .map_err(|e| format!("Notifications.UnInhibit failed: {e}"))?;
         }
 
+        Ok(())
+    }
+
+    fn play_completion_chime(&self, kind: ChimeKind) -> Result<(), String> {
+        let path = cached_chime_wav_path(kind)?;
+        for player in ["pw-play", "paplay", "aplay"] {
+            if Command::new(player)
+                .arg(&path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    fn send_completion_notification(&self, title: &str, body: &str) -> Result<(), String> {
+        let conn = zbus::blocking::Connection::session()
+            .map_err(|e| format!("D-Bus session unavailable: {e}"))?;
+        let proxy = zbus::blocking::Proxy::new(
+            &conn,
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+        )
+        .map_err(|e| format!("failed to create Notifications D-Bus proxy: {e}"))?;
+
+        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+        hints.insert("suppress-sound", Value::Bool(true));
+        let actions: Vec<&str> = Vec::new();
+        let _: u32 = proxy
+            .call(
+                "Notify",
+                &("Hyperlock", 0u32, "", title, body, actions, hints, 4000i32),
+            )
+            .map_err(|e| format!("Notifications.Notify failed: {e}"))?;
         Ok(())
     }
 

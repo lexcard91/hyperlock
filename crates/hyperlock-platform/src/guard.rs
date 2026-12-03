@@ -195,6 +195,14 @@ mod tests {
             Ok(())
         }
 
+        fn play_completion_chime(&self, _kind: crate::ChimeKind) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn send_completion_notification(&self, _title: &str, _body: &str) -> Result<(), String> {
+            Ok(())
+        }
+
         fn configure_resident_app(&self) -> Result<(), String> {
             Ok(())
         }
@@ -310,6 +318,12 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+        fn play_completion_chime(&self, _kind: crate::ChimeKind) -> Result<(), String> {
+            Ok(())
+        }
+        fn send_completion_notification(&self, _title: &str, _body: &str) -> Result<(), String> {
+            Ok(())
         }
         fn configure_resident_app(&self) -> Result<(), String> {
             Ok(())
