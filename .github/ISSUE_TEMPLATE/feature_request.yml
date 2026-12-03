@@ -1,0 +1,20 @@
+name: Sugerir mejora / Feedback
+description: Propón una nueva función, ajuste visual o mejora de flujo TDAH
+title: "[Feedback]: "
+labels: ["feedback"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Tu idea o sugerencia
+      description: Cuéntanos qué te ayudaría a mantener mejor el enfoque o reducir fricción.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema operativo principal
+      options:
+        - Windows
+        - macOS
+        - Linux

@@ -8,7 +8,7 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::GlobalHotKeyManager;
 use iced::keyboard;
 use iced::widget::text_input;
-use iced::{window, Color, Element, Point, Size, Subscription, Task};
+use iced::{clipboard, window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
 
 use hyperlock_config::{
@@ -29,6 +29,10 @@ use hyperlock_platform::{
     ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider, ServiceStatus,
 };
 
+use crate::diagnostics::{
+    build_github_feedback_url, default_log_path, format_diagnostic_report, log_diagnostic,
+    read_recent_logs,
+};
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
@@ -182,6 +186,9 @@ pub enum Message {
     OpenDataFolder,
     OpenBrainDumpFile,
     OpenReleasesPage,
+    OpenFeedbackIssue,
+    CopyDiagnostics,
+    OpenDiagnosticsLog,
     OpenPathInOs(PathBuf),
     ServiceStatusRefreshed(ServiceStatus),
     InstallWebBlockerService,
@@ -297,6 +304,7 @@ impl HyperlockApp {
         let _ = platform.configure_resident_app();
         if let Err(err) = platform.recover_pending_dnd() {
             eprintln!("[hyperlock] recover_pending_dnd failed: {err}");
+            log_diagnostic("dnd", &format!("recover_pending_dnd failed: {err}"));
             status_banner = Some(format!("Recuperación de silencio: {err}"));
         }
         let palette = ThemePalette::resolve(
@@ -927,6 +935,7 @@ impl HyperlockApp {
                     }
                     Err(err) => {
                         eprintln!("[hyperlock] update download failed: {err}");
+                        log_diagnostic("updater", &format!("download failed: {err}"));
                         self.update_status = UpdateStatus::Unavailable;
                         self.set_status_banner("No se pudo descargar la actualización");
                     }
@@ -994,6 +1003,43 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
+            Message::OpenFeedbackIssue => {
+                let logs = read_recent_logs(25);
+                let url = build_github_feedback_url(
+                    env!("CARGO_PKG_VERSION"),
+                    self.service_status,
+                    &self.update_status_summary(),
+                    &logs,
+                );
+                if let Err(err) = open_url_in_os(&url) {
+                    self.set_status_banner(err);
+                }
+                Task::none()
+            }
+            Message::CopyDiagnostics => {
+                let logs = read_recent_logs(25);
+                let report = format_diagnostic_report(
+                    env!("CARGO_PKG_VERSION"),
+                    self.service_status,
+                    &self.update_status_summary(),
+                    &logs,
+                );
+                self.set_status_banner("Diagnóstico copiado al portapapeles");
+                clipboard::write(report)
+            }
+            Message::OpenDiagnosticsLog => {
+                let path = default_log_path();
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                if !path.exists() {
+                    let _ = OpenOptions::new().create(true).append(true).open(&path);
+                }
+                if let Err(err) = open_path_in_os(&path) {
+                    self.set_status_banner(err);
+                }
+                Task::none()
+            }
             Message::OpenPathInOs(path) => {
                 if let Err(err) = open_path_in_os(&path) {
                     self.set_status_banner(err);
@@ -1054,6 +1100,7 @@ impl HyperlockApp {
                         Task::none()
                     }
                     Err(err) => {
+                        log_diagnostic("service", &err);
                         self.set_status_banner(err);
                         spawn_service_status_check(Arc::clone(&self.platform))
                     }
@@ -1062,6 +1109,7 @@ impl HyperlockApp {
             Message::LocksActivated(res) => {
                 if let Err(err) = res {
                     eprintln!("[hyperlock] lock_guard.activate failed: {err}");
+                    log_diagnostic("lock_activate", &err);
                     if cfg!(target_os = "windows")
                         && !self.blocker.blacklisted_domains().is_empty()
                         && self.service_status != ServiceStatus::Active
@@ -1081,6 +1129,7 @@ impl HyperlockApp {
             Message::LocksDeactivated(res) => {
                 if let Err(err) = res {
                     eprintln!("[hyperlock] lock_guard.deactivate failed: {err}");
+                    log_diagnostic("lock_deactivate", &err);
                     self.set_status_banner(format!("Restauración con aviso: {err}"));
                 }
                 Task::none()
@@ -1088,6 +1137,10 @@ impl HyperlockApp {
             Message::OrphanedHostsRecovered(res) => {
                 match res {
                     Ok(true) => {
+                        log_diagnostic(
+                            "hosts_recovery",
+                            "restored orphaned hosts block on startup",
+                        );
                         self.set_status_banner(
                             "Bloqueo web previo restaurado tras cierre inesperado",
                         );
@@ -1095,6 +1148,7 @@ impl HyperlockApp {
                     Ok(false) => {}
                     Err(err) => {
                         eprintln!("[hyperlock] recover_orphaned_hosts_if_present failed: {err}");
+                        log_diagnostic("hosts_recovery", &err);
                         self.set_status_banner(format!("Recuperación hosts pendiente: {err}"));
                     }
                 }
@@ -2083,9 +2137,22 @@ impl HyperlockApp {
                 Task::none()
             }
             Err(err) => {
+                log_diagnostic("updater", &err);
                 self.set_status_banner(err);
                 Task::none()
             }
+        }
+    }
+
+    fn update_status_summary(&self) -> String {
+        match &self.update_status {
+            UpdateStatus::Idle => "Sin comprobar".to_string(),
+            UpdateStatus::Checking => "Comprobando...".to_string(),
+            UpdateStatus::UpToDate => "Al día".to_string(),
+            UpdateStatus::Available(info) => format!("Disponible {}", info.tag),
+            UpdateStatus::Unavailable => "No accesible".to_string(),
+            UpdateStatus::Downloading(info) => format!("Descargando {}", info.tag),
+            UpdateStatus::Downloaded { release, .. } => format!("Descargada {}", release.tag),
         }
     }
 }

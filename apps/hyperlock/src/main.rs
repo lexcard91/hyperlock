@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod diagnostics;
 mod rules_io;
 mod subscriptions;
 mod theme;
@@ -22,6 +23,8 @@ use crate::subscriptions::{
 use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
 
 fn main() -> iced::Result {
+    diagnostics::install_panic_hook();
+
     // Configure resident accessory policy before starting tray/daemon (hides Dock icon on macOS).
     let _ = default_platform_provider().configure_resident_app();
     let _tray_icon = init_tray_icon();
@@ -80,6 +83,7 @@ fn init_tray_icon() -> Option<TrayIcon> {
         Ok(tray) => Some(tray),
         Err(err) => {
             eprintln!("hyperlock: tray icon unavailable: {err}");
+            diagnostics::log_diagnostic("tray", &format!("tray icon unavailable: {err}"));
             None
         }
     }
@@ -90,6 +94,7 @@ fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
         Ok(mgr) => mgr,
         Err(err) => {
             eprintln!("hyperlock: global hotkey manager unavailable: {err}");
+            diagnostics::log_diagnostic("hotkey", &format!("manager unavailable: {err}"));
             return (None, None);
         }
     };
@@ -101,6 +106,7 @@ fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
 
     if let Err(err) = manager.register(hotkey) {
         eprintln!("hyperlock: unable to register brain dump hotkey: {err}");
+        diagnostics::log_diagnostic("hotkey", &format!("unable to register hotkey: {err}"));
         return (Some(manager), None);
     }
     (Some(manager), Some(hotkey))

@@ -7,6 +7,9 @@
     <a href="https://github.com/lexcard91/hyperlock/releases/latest">
       <img src="https://img.shields.io/github/v/release/lexcard91/hyperlock?style=flat-square&color=0D9488" alt="Latest Release" />
     </a>
+    <a href="https://github.com/lexcard91/hyperlock/releases">
+      <img src="https://img.shields.io/github/downloads/lexcard91/hyperlock/total?style=flat-square&color=2563EB&label=Descargas" alt="Total Downloads" />
+    </a>
     <img src="https://img.shields.io/badge/Rust-100%25%20Nativo-orange?style=flat-square&logo=rust" alt="100% Native Rust" />
     <img src="https://img.shields.io/badge/UI-iced%20%2B%20wgpu-3B82F6?style=flat-square" alt="iced + wgpu" />
     <a href="LICENSE">

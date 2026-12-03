@@ -1887,6 +1887,17 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 .padding([6, 10])
                 .style(outline_button_style(palette, false))
                 .on_press(Message::OpenBrainDumpFile),
+                button(
+                    row![
+                        icons::lucide(IconKind::FolderOpen, palette.text_muted, 12.0),
+                        text("Logs (hyperlock.log)").size(12).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenDiagnosticsLog),
             ]
             .spacing(8)
             .wrap(),
@@ -1897,10 +1908,56 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     .padding([12, 12])
     .style(shadcn_card_style(palette, 10.0));
 
+    let feedback_card = container(
+        column![
+            text("Feedback y diagnóstico")
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text("Envía sugerencias o reporta un error con tu entorno y registro técnico (sin sitios bloqueados ni notas privadas).")
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+            row![
+                button(
+                    row![
+                        icons::lucide(IconKind::ExternalLink, palette.text_primary, 12.0),
+                        text("Reportar fallo / Feedback")
+                            .size(12)
+                            .font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenFeedbackIssue),
+                button(
+                    row![
+                        icons::lucide(IconKind::Info, palette.text_muted, 12.0),
+                        text("Copiar diagnóstico").size(12).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::CopyDiagnostics),
+            ]
+            .spacing(8)
+            .wrap(),
+        ]
+        .spacing(7),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
     column![
         section_heading("Aplicación y lanzamientos", palette),
         identity_card,
         updates_card,
+        feedback_card,
         paths_card,
     ]
     .spacing(10)
