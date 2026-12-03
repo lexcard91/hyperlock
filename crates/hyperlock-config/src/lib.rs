@@ -9,7 +9,7 @@ pub use db::{
 };
 pub use settings::{
     default_config_path, parse_hex_rgb, AppConfig, BubbleAnchor, CustomStateColors,
-    EndOfFocusAction, StatePalette, ThemePreference,
+    EndOfFocusAction, LanguagePreference, StatePalette, ThemePreference,
 };
 
 #[derive(Debug, Error)]

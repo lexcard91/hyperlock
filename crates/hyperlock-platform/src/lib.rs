@@ -308,3 +308,52 @@ pub(crate) fn lookup_process_name(pid: u32) -> Option<String> {
     sys.process(target)
         .map(|proc_info| proc_info.name().to_string_lossy().into_owned())
 }
+
+/// Detects the user's preferred OS interface language code (`"es"` or `"en"`).
+pub fn detect_system_language_code() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        // SAFETY: `GetUserDefaultUILanguage` takes no arguments and returns a Win32 LANGID.
+        let lang_id = unsafe { GetUserDefaultUILanguage() };
+        let primary_lang = lang_id & 0x03FF;
+        if primary_lang == 0x0A {
+            "es"
+        } else {
+            "en"
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(var) {
+                let lower = val.trim().to_ascii_lowercase();
+                if lower.starts_with("es") {
+                    return "es";
+                }
+                if !lower.is_empty() && lower != "c" && lower != "posix" {
+                    return "en";
+                }
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        if let Ok(out) = Command::new("defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+        {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+                if stdout.contains("\"es") || stdout.contains(" es-") {
+                    return "es";
+                }
+            }
+        }
+
+        "en"
+    }
+}

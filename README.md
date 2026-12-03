@@ -81,8 +81,9 @@ La mayoría de los temporizadores rompen tu concentración cuando entras en **Fl
 - **No corta tu música ni tus llamadas:** En Windows silencia exclusivamente la sesión de **sonidos del sistema** mediante **Core Audio** (`IAudioSessionManager2`) y la restaura automáticamente al terminar (con recuperación en disco tras cierres forzados).
 - **Avisos sonoros sintetizados en memoria:** Timbres propios en PCM/WAV (`44.1 kHz`) sin dependencias pesadas que suenan en tu sesión propia incluso con las alertas de Windows silenciadas, junto con notificaciones silenciosas.
 
-### 🎨 Cristal nativo, temas y paletas semánticas
+### 🎨 Cristal nativo, temas, idioma y paletas semánticas
 - **Estética Translúcida Nativa:** Efecto Acrylic / Mica en Windows 11, Vibrancy en macOS y cristal translúcido en Linux.
+- **Multilenguaje (`Sistema` / `Español` / `English`):** Detección automática del idioma del sistema operativo al iniciar y cambio en caliente desde **Apariencia** (actualiza ventanas, menú del tray, notificaciones y Cortina de Fricción).
 - **Temas visuales:** `Sistema`, `Claro`, `Papel`, `Nord`, `Medianoche` y `Oscuro`.
 - **Perfiles de color por estado:** `Estándar`, **`Heatmap`** (progresión ordenada rojo → naranja → amarillo → verde hacia el hiperfoco), `Monocromático` de alto contraste y `Personalizado` con muestras rápidas.
 

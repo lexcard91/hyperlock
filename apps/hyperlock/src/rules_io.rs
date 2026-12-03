@@ -14,12 +14,13 @@ pub enum QuickPack {
 impl QuickPack {
     pub const ALL: [Self; 4] = [Self::Social, Self::VideoStreaming, Self::News, Self::Games];
 
-    pub fn label(self) -> &'static str {
+    pub fn label_for(self, lang: crate::i18n::Lang) -> &'static str {
+        let s = crate::i18n::strings(lang);
         match self {
-            Self::Social => "Redes sociales",
-            Self::VideoStreaming => "Video y streaming",
-            Self::News => "Noticias",
-            Self::Games => "Juegos",
+            Self::Social => s.pack_social,
+            Self::VideoStreaming => s.pack_video,
+            Self::News => s.pack_news,
+            Self::Games => s.pack_games,
         }
     }
 

@@ -14,23 +14,21 @@ pub fn input_id() -> text_input::Id {
 
 pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     let palette = app.palette;
+    let s = crate::i18n::strings(app.lang());
 
-    let input = text_input(
-        "Captura rápida → ~/Hyperlock/brain-dump.md",
-        &app.braindump_input,
-    )
-    .id(input_id())
-    .on_input(Message::BrainDumpInputChanged)
-    .on_submit(Message::SubmitBrainDump)
-    .font(FONT_UI)
-    .padding([8, 12])
-    .size(13)
-    .style(shadcn_input_style(palette));
+    let input = text_input(s.bd_placeholder, &app.braindump_input)
+        .id(input_id())
+        .on_input(Message::BrainDumpInputChanged)
+        .on_submit(Message::SubmitBrainDump)
+        .font(FONT_UI)
+        .padding([8, 12])
+        .size(13)
+        .style(shadcn_input_style(palette));
 
     let save_btn = button(
         row![
             icons::lucide(IconKind::Plus, palette.accent_fg, 13.0),
-            text("Guardar").size(12).font(FONT_UI_SEMIBOLD),
+            text(s.bd_save).size(12).font(FONT_UI_SEMIBOLD),
         ]
         .spacing(5)
         .align_y(Alignment::Center),

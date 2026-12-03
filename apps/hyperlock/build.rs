@@ -38,9 +38,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let about_rgba = render_square_rgba(&main_src, 80)?;
     fs::write(out_dir.join("about_icon_80.rgba"), about_rgba)?;
 
-    // 3. System tray icon raw RGBA (32x32) from tray.svg if present, else icon.svg
-    let tray_rgba = render_square_rgba(tray_src.as_ref().unwrap_or(&main_src), 32)?;
-    fs::write(out_dir.join("tray_icon_32.rgba"), tray_rgba)?;
+    // 3. System tray icon raw RGBA (32x32 and HiDPI 64x64) from tray.svg if present, else icon.svg
+    let tray_source = tray_src.as_ref().unwrap_or(&main_src);
+    let tray_rgba_32 = render_square_rgba(tray_source, 32)?;
+    fs::write(out_dir.join("tray_icon_32.rgba"), tray_rgba_32)?;
+    let tray_rgba_64 = render_square_rgba(tray_source, 64)?;
+    fs::write(out_dir.join("tray_icon_64.rgba"), tray_rgba_64)?;
 
     // 4. High-res PNGs (256x256, 512x512) and macOS ICNS (16, 32, 64, 128, 256, 512 px)
     let png_256_path = out_dir.join("icon_256.png");

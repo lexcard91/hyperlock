@@ -2,6 +2,7 @@
 
 mod app;
 mod diagnostics;
+mod i18n;
 mod rules_io;
 mod subscriptions;
 mod theme;
@@ -17,17 +18,39 @@ use tray_icon::menu::{Menu, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::app::HyperlockApp;
+use crate::i18n::{strings, Lang};
 use crate::subscriptions::{
     TRAY_ID_BRAIN_DUMP, TRAY_ID_OPEN_CONFIGURATOR, TRAY_ID_QUIT, TRAY_ID_TOGGLE_BUBBLE,
 };
 use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
+
+#[derive(Clone)]
+pub struct TrayMenuHandles {
+    pub bubble: MenuItem,
+    pub configurator: MenuItem,
+    pub braindump: MenuItem,
+    pub quit: MenuItem,
+}
+
+impl TrayMenuHandles {
+    pub fn apply_lang(&self, lang: Lang) {
+        let s = strings(lang);
+        self.bubble.set_text(s.tray_toggle_bubble);
+        self.configurator.set_text(s.tray_configurator);
+        self.braindump.set_text(s.tray_braindump);
+        self.quit.set_text(s.tray_quit);
+    }
+}
 
 fn main() -> iced::Result {
     diagnostics::install_panic_hook();
 
     // Configure resident accessory policy before starting tray/daemon (hides Dock icon on macOS).
     let _ = default_platform_provider().configure_resident_app();
-    let _tray_icon = init_tray_icon();
+    let initial_lang = AppConfig::load_or_init()
+        .map(|cfg| Lang::resolve(cfg.language))
+        .unwrap_or_else(|_| Lang::resolve(Default::default()));
+    let (_tray_icon, tray_handles) = init_tray_icon(initial_lang);
     let (hotkey_manager, registered_hotkey) = init_global_hotkey();
 
     iced::daemon(
@@ -40,30 +63,17 @@ fn main() -> iced::Result {
     .subscription(HyperlockApp::subscription)
     .style(HyperlockApp::style)
     .antialiasing(true)
-    .run_with(move || HyperlockApp::initialize(hotkey_manager, registered_hotkey))
+    .run_with(move || HyperlockApp::initialize(hotkey_manager, registered_hotkey, tray_handles))
 }
 
-fn init_tray_icon() -> Option<TrayIcon> {
+fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
+    let s = strings(lang);
     let menu = Menu::new();
-    let item_bubble = MenuItem::with_id(
-        TRAY_ID_TOGGLE_BUBBLE,
-        "Mostrar / Minimizar Focus Bubble",
-        true,
-        None,
-    );
-    let item_configurator = MenuItem::with_id(
-        TRAY_ID_OPEN_CONFIGURATOR,
-        "Configurar Hyperlock...",
-        true,
-        None,
-    );
-    let item_braindump = MenuItem::with_id(
-        TRAY_ID_BRAIN_DUMP,
-        "Captura Rápida (Brain Dump)",
-        true,
-        None,
-    );
-    let item_quit = MenuItem::with_id(TRAY_ID_QUIT, "Salir y Restaurar Bloqueos", true, None);
+    let item_bubble = MenuItem::with_id(TRAY_ID_TOGGLE_BUBBLE, s.tray_toggle_bubble, true, None);
+    let item_configurator =
+        MenuItem::with_id(TRAY_ID_OPEN_CONFIGURATOR, s.tray_configurator, true, None);
+    let item_braindump = MenuItem::with_id(TRAY_ID_BRAIN_DUMP, s.tray_braindump, true, None);
+    let item_quit = MenuItem::with_id(TRAY_ID_QUIT, s.tray_quit, true, None);
 
     let _ = menu.append_items(&[
         &item_bubble,
@@ -72,19 +82,35 @@ fn init_tray_icon() -> Option<TrayIcon> {
         &item_quit,
     ]);
 
-    let icon = load_tray_icon()?;
+    let handles = TrayMenuHandles {
+        bubble: item_bubble,
+        configurator: item_configurator,
+        braindump: item_braindump,
+        quit: item_quit,
+    };
+
+    let Some(icon) = load_tray_icon() else {
+        return (None, Some(handles));
+    };
     match TrayIconBuilder::new()
+        .with_id("hyperlock.tray.v2")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .with_tooltip("Hyperlock")
         .with_icon(icon)
         .build()
     {
-        Ok(tray) => Some(tray),
+        Ok(tray) => {
+            // Re-send NIM_MODIFY so Windows Explorer flushes any cached icon from older builds.
+            if let Some(fresh_icon) = load_tray_icon() {
+                let _ = tray.set_icon(Some(fresh_icon));
+            }
+            (Some(tray), Some(handles))
+        }
         Err(err) => {
             eprintln!("hyperlock: tray icon unavailable: {err}");
             diagnostics::log_diagnostic("tray", &format!("tray icon unavailable: {err}"));
-            None
+            (None, Some(handles))
         }
     }
 }
@@ -113,6 +139,6 @@ fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
 }
 
 fn load_tray_icon() -> Option<Icon> {
-    let rgba = include_bytes!(concat!(env!("OUT_DIR"), "/tray_icon_32.rgba")).to_vec();
-    Icon::from_rgba(rgba, 32, 32).ok()
+    let rgba = include_bytes!(concat!(env!("OUT_DIR"), "/tray_icon_64.rgba")).to_vec();
+    Icon::from_rgba(rgba, 64, 64).ok()
 }

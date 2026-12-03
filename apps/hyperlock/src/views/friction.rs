@@ -16,9 +16,11 @@ use crate::ui::icons::{self, IconKind};
 
 pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     let palette = app.palette;
+    let lang = app.lang();
+    let s = crate::i18n::strings(lang);
     let target = app.friction.target.as_str();
     let intent_reminder = if app.task_intent.trim().is_empty() {
-        "Sesión de enfoque profundo"
+        s.fric_default_intent
     } else {
         app.task_intent.trim()
     };
@@ -53,12 +55,12 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     let header = column![
         session_banner,
         row![
-            text(format!("Intercepción: {target}"))
+            text(crate::i18n::fmt_fr_intercept(lang, target))
                 .size(19)
                 .font(FONT_UI_SEMIBOLD)
                 .color(palette.text_primary),
             Space::with_width(Length::Fill),
-            text(level.label())
+            text(crate::i18n::lock_level_label(lang, level))
                 .size(11)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_muted),
@@ -73,7 +75,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let unlocked = can_unlock_level1(app.friction.elapsed_secs, &app.friction.reason_input);
             let wait_row = if remaining > 0 {
                 row![
-                    text("Pausa consciente · ")
+                    text(s.fric_l1_wait)
                         .size(13)
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_muted),
@@ -84,7 +86,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                 ]
                 .align_y(Alignment::Center)
             } else {
-                row![text("Tiempo cumplido. Escribe tu motivo concreto:")
+                row![text(s.fric_l1_ready)
                     .size(13)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary)]
@@ -92,16 +94,13 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
 
             let body = column![
                 wait_row,
-                text_input(
-                    "¿Para qué necesitas abrir esto?",
-                    &app.friction.reason_input,
-                )
-                .on_input(Message::FrictionReasonChanged)
-                .on_submit(Message::FrictionConfirmBypass)
-                .font(FONT_UI)
-                .padding([10, 12])
-                .size(13)
-                .style(shadcn_input_style(palette)),
+                text_input(s.fric_l1_placeholder, &app.friction.reason_input)
+                    .on_input(Message::FrictionReasonChanged)
+                    .on_submit(Message::FrictionConfirmBypass)
+                    .font(FONT_UI)
+                    .padding([10, 12])
+                    .size(13)
+                    .style(shadcn_input_style(palette)),
             ]
             .spacing(10)
             .into();
@@ -111,9 +110,9 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let unlocked =
                 can_unlock_level2(&app.friction.challenge, &app.friction.challenge_input);
             let paste_warning = if app.friction.paste_blocked_notice {
-                "Pegado bloqueado: escribe manualmente los 40 caracteres."
+                s.fric_l2_paste_blocked
             } else {
-                "Escribe exactamente la secuencia de 40 caracteres:"
+                s.fric_l2_prompt
             };
 
             let trimmed_attempt = app.friction.challenge_input.trim();
@@ -130,17 +129,19 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                 });
 
             let status_feedback = if unlocked {
-                text("Secuencia correcta (40/40). Ya puedes continuar.")
+                text(s.fric_l2_ok)
                     .size(12)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.break_accent)
             } else if let Some(pos) = mismatch_pos {
                 let expected_ch = app.friction.challenge.chars().nth(pos).unwrap_or('?');
                 let typed_ch = trimmed_attempt.chars().nth(pos).unwrap_or('?');
-                text(format!(
-                    "{}/40 · No coincide en #{}: esperado '{expected_ch}', escribiste '{typed_ch}'",
+                text(crate::i18n::fmt_fr_l2_mismatch(
+                    lang,
                     app.friction.challenge_input.chars().count(),
-                    pos + 1
+                    pos,
+                    expected_ch,
+                    typed_ch,
                 ))
                 .size(12)
                 .font(FONT_MONO_SEMIBOLD)
@@ -156,7 +157,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             };
 
             let mut challenge_input =
-                text_input("Escribe el reto aquí...", &app.friction.challenge_input)
+                text_input(s.fric_l2_placeholder, &app.friction.challenge_input)
                     .on_input(Message::FrictionChallengeChanged)
                     .on_paste(|_| Message::FrictionChallengePasteBlocked)
                     .font(FONT_MONO)
@@ -195,13 +196,13 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
             let remaining = L3_WAIT_SECS.saturating_sub(app.friction.elapsed_secs);
             let unlocked = can_unlock_level3(app.friction.elapsed_secs);
             let body = column![
-                text("Modo Bóveda activo (Allowlist estricta).")
+                text(s.fric_l3_vault)
                     .size(13)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
                 if remaining > 0 {
                     row![
-                        text("Salida de emergencia disponible en ")
+                        text(s.fric_l3_wait)
                             .size(14)
                             .font(FONT_UI)
                             .color(palette.text_muted),
@@ -212,7 +213,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                     ]
                     .align_y(Alignment::Center)
                 } else {
-                    row![text("Espera completada. Salida de emergencia habilitada.")
+                    row![text(s.fric_l3_ready)
                         .size(13)
                         .font(FONT_UI_MEDIUM)
                         .color(palette.focus_accent)]
@@ -225,7 +226,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     };
 
     let base_unlock_btn = button(
-        container(text("Continuar").size(13).font(FONT_UI_SEMIBOLD))
+        container(text(s.fric_continue).size(13).font(FONT_UI_SEMIBOLD))
             .width(Length::Fill)
             .center_x(Length::Fill),
     )
@@ -245,7 +246,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
 
     let actions = row![
         button(
-            container(text("Volver al Enfoque").size(13).font(FONT_UI_SEMIBOLD))
+            container(text(s.fric_back_to_focus).size(13).font(FONT_UI_SEMIBOLD))
                 .width(Length::Fill)
                 .center_x(Length::Fill),
         )

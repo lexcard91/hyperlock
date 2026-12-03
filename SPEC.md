@@ -46,9 +46,10 @@ hyperlock/
 │   │   │   └── fonts/
 │   │   │       └── JetBrainsMono-Regular.ttf
 │   │   └── src/
-│   │       ├── main.rs                 # Arranque del daemon, panic hook, tray_icon_32.rgba, hotkeys y residente OS
+│   │       ├── main.rs                 # Arranque del daemon, panic hook, tray_icon_64.rgba (HiDPI + hyperlock.tray.v2), hotkeys y residente OS
 │   │       ├── app.rs                  # Estado global UI, Update optimista/async y ciclo multi-ventana
 │   │       ├── diagnostics.rs          # Log rotativo local (hyperlock.log), panic hook e Issue pre-rellenado
+│   │       ├── i18n.rs                 # Localización ES/EN completa en memoria y detección de idioma del SO
 │   │       ├── rules_io.rs             # Packs rápidos e importación/exportación .txt/.csv
 │   │       ├── updater.rs              # Comprobación y descarga de GitHub Releases (ureq + semver)
 │   │       ├── subscriptions.rs        # Streams async: timer 1s, watcher 500ms, tray, hotkeys
@@ -70,7 +71,7 @@ hyperlock/
 │           ├── pipe.rs                 # Protocolo JSON Named Pipe y validación estricta de dominios
 │           └── service.rs              # SCM Windows (HyperlockHelper) + Named Pipe SDDL en %ProgramData%\Hyperlock
 ├── crates/
-│   ├── hyperlock-config/               # Persistencia SQLite y config.toml compatible (`EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
+│   ├── hyperlock-config/               # Persistencia SQLite y config.toml compatible (`LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
 │   ├── hyperlock-core/                 # Máquina de estados (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), descanso estricto, bloqueo y braindump
 │   └── hyperlock-platform/             # Adaptadores nativos por SO
 │       ├── Cargo.toml

@@ -13,16 +13,15 @@ use uuid::Uuid;
 
 use hyperlock_config::{
     default_config_path, default_db_path, AppConfig, BlockRuleRecord, BubbleAnchor, Database,
-    EndOfFocusAction, ListMode, NewBlockRule, NewFrictionLog, RuleType, SessionRecord,
-    StatePalette, ThemePreference,
+    EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule, NewFrictionLog, RuleType,
+    SessionRecord, StatePalette, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
-    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, BreakKind,
-    EndOfFocusMode, LockLevel, RuleKind, RuleMode, TimerCommand, TimerConfig, TimerEngine,
-    TimerEvent, TimerState,
+    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, EndOfFocusMode,
+    LockLevel, RuleKind, RuleMode, TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     default_platform_provider, open_path_in_os, open_url_in_os, recover_orphaned_hosts_if_present,
@@ -33,6 +32,7 @@ use crate::diagnostics::{
     build_github_feedback_url, default_log_path, format_diagnostic_report, log_diagnostic,
     read_recent_logs,
 };
+use crate::i18n::{fmt_focus_done_body, strings, Lang};
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
@@ -41,6 +41,7 @@ use crate::updater::{
     REPO_RELEASES_URL,
 };
 use crate::views;
+use crate::TrayMenuHandles;
 
 const BUBBLE_WIDTH: f32 = 320.0;
 const BUBBLE_HEIGHT: f32 = 52.0;
@@ -155,6 +156,7 @@ pub enum Message {
     PreviewCompletionChime,
     CompletionAlertDispatched,
     ConfigThemeChanged(ThemePreference),
+    ConfigLanguageChanged(LanguagePreference),
     ConfigStatePaletteChanged(StatePalette),
     ConfigCustomColorChanged(StateColorSlot, String),
     ConfigBubbleAnchorChanged(BubbleAnchor),
@@ -265,12 +267,14 @@ pub struct HyperlockApp {
     pub auto_install_on_download: bool,
     pub rainbow_tick: u64,
     pub strict_break_notice_until: Option<Instant>,
+    pub tray_handles: Option<TrayMenuHandles>,
 }
 
 impl HyperlockApp {
     pub fn initialize(
         hotkey_manager: Option<GlobalHotKeyManager>,
         registered_hotkey: Option<HotKey>,
+        tray_handles: Option<TrayMenuHandles>,
     ) -> (Self, Task<Message>) {
         let mut status_banner: Option<String> = None;
 
@@ -372,6 +376,7 @@ impl HyperlockApp {
             auto_install_on_download: false,
             rainbow_tick: 0,
             strict_break_notice_until: None,
+            tray_handles,
         };
 
         let open_task = app.open_bubble_window();
@@ -384,6 +389,10 @@ impl HyperlockApp {
         )
     }
 
+    pub fn lang(&self) -> Lang {
+        Lang::resolve(self.config.language)
+    }
+
     pub fn is_strict_break_notice_active(&self) -> bool {
         self.strict_break_notice_until
             .map(|until| Instant::now() < until)
@@ -392,7 +401,7 @@ impl HyperlockApp {
 
     pub fn idle_clock_label(&self) -> String {
         if self.quick_preset == QuickPreset::Flow {
-            "∞ Flow".to_string()
+            strings(self.lang()).bubble_flow_infinity.to_string()
         } else if self.config.show_seconds {
             format!("{:02}:00", self.selected_focus_mins)
         } else {
@@ -401,14 +410,15 @@ impl HyperlockApp {
     }
 
     pub fn title(&self, window_id: window::Id) -> String {
+        let s = strings(self.lang());
         if Some(window_id) == self.bubble_window {
-            "Hyperlock — Focus Bubble".to_string()
+            s.title_bubble.to_string()
         } else if Some(window_id) == self.configurator_window {
-            "Hyperlock — Configuración".to_string()
+            s.title_config.to_string()
         } else if Some(window_id) == self.friction_window {
-            "Hyperlock — Cortina de Fricción".to_string()
+            s.title_friction.to_string()
         } else if Some(window_id) == self.braindump_window {
-            "Hyperlock — Brain Dump".to_string()
+            s.title_braindump.to_string()
         } else {
             "Hyperlock".to_string()
         }
@@ -513,7 +523,7 @@ impl HyperlockApp {
                         String::new()
                     };
                     self.friction = FrictionState {
-                        target: "Detener sesión".to_string(),
+                        target: strings(self.lang()).friction_stop_target.to_string(),
                         elapsed_secs: 0,
                         reason_input: String::new(),
                         challenge,
@@ -557,9 +567,9 @@ impl HyperlockApp {
             Message::SubmitBrainDump => {
                 let note = std::mem::take(&mut self.braindump_input);
                 if let Err(err) = append_note(&note) {
-                    self.set_status_banner(format!("Error al guardar nota: {err}"));
+                    self.set_status_banner(format!("{err}"));
                 } else if !note.trim().is_empty() {
-                    self.set_status_banner("Nota guardada");
+                    self.set_status_banner(strings(self.lang()).banner_brain_dump_saved);
                 }
                 if let Some(id) = self.braindump_window.take() {
                     window::close(id)
@@ -622,7 +632,7 @@ impl HyperlockApp {
                 self.selected_focus_mins = self.config.focus_duration_mins;
                 self.quick_preset = QuickPreset::from_mins(self.config.focus_duration_mins);
                 self.sync_config_to_timer();
-                self.set_status_banner("Tiempos Pomodoro (25/5/15)");
+                self.set_status_banner(strings(self.lang()).banner_pomodoro_reset);
                 Task::none()
             }
             Message::ConfigEndOfFocusChanged(action) => {
@@ -659,6 +669,14 @@ impl HyperlockApp {
                 self.refresh_palette();
                 self.reapply_open_windows_vibrancy()
             }
+            Message::ConfigLanguageChanged(pref) => {
+                self.config.language = pref;
+                let _ = self.config.save();
+                if let Some(handles) = &self.tray_handles {
+                    handles.apply_lang(self.lang());
+                }
+                Task::none()
+            }
             Message::ConfigStatePaletteChanged(pal) => {
                 self.config.state_palette = pal;
                 let _ = self.config.save();
@@ -691,7 +709,7 @@ impl HyperlockApp {
                 self.config.always_on_top_by_default = next;
                 self.is_pinned = next;
                 let _ = self.config.save();
-                self.set_status_banner("Guardado");
+                self.set_status_banner(strings(self.lang()).footer_autosaved);
                 if let Some(id) = self.bubble_window {
                     let level = if self.is_pinned {
                         window::Level::AlwaysOnTop
@@ -775,7 +793,8 @@ impl HyperlockApp {
                     }
                 }
                 self.reload_rules();
-                self.set_status_banner(format!("{}: +{} reglas", pack.label(), added));
+                let lang = self.lang();
+                self.set_status_banner(format!("{}: +{added}", pack.label_for(lang)));
                 Task::none()
             }
             Message::DeleteRule(pattern) => {
@@ -793,19 +812,19 @@ impl HyperlockApp {
                 async {
                     match tokio::task::spawn_blocking(move || {
                         let picked = rfd::FileDialog::new()
-                            .add_filter("Listas de reglas", &["txt", "csv"])
+                            .add_filter("Rules", &["txt", "csv"])
                             .pick_file();
                         let Some(path) = picked else {
                             return Ok(None);
                         };
                         fs::read_to_string(&path)
                             .map(Some)
-                            .map_err(|e| format!("Error leyendo archivo: {e}"))
+                            .map_err(|e| format!("{e}"))
                     })
                     .await
                     {
                         Ok(res) => res,
-                        Err(e) => Err(format!("Error abriendo selector: {e}")),
+                        Err(e) => Err(format!("{e}")),
                     }
                 },
                 Message::RulesImported,
@@ -827,7 +846,11 @@ impl HyperlockApp {
                             }
                         }
                         self.reload_rules();
-                        self.set_status_banner(format!("Importadas {imported} reglas"));
+                        if imported == 0 {
+                            self.set_status_banner(strings(self.lang()).banner_import_empty);
+                        } else {
+                            self.set_status_banner(format!("+{imported}"));
+                        }
                     }
                     Ok(None) => {}
                     Err(err) => self.set_status_banner(err),
@@ -841,7 +864,7 @@ impl HyperlockApp {
                         match tokio::task::spawn_blocking(move || {
                             let picked = rfd::FileDialog::new()
                                 .add_filter("CSV", &["csv"])
-                                .add_filter("Texto", &["txt"])
+                                .add_filter("Text", &["txt"])
                                 .set_file_name("hyperlock-rules.csv")
                                 .save_file();
                             let Some(path) = picked else {
@@ -849,12 +872,12 @@ impl HyperlockApp {
                             };
                             fs::write(&path, csv)
                                 .map(|()| Some(path))
-                                .map_err(|e| format!("Error exportando lista: {e}"))
+                                .map_err(|e| format!("{e}"))
                         })
                         .await
                         {
                             Ok(res) => res,
-                            Err(e) => Err(format!("Error guardando exportación: {e}")),
+                            Err(e) => Err(format!("{e}")),
                         }
                     },
                     Message::RulesExported,
@@ -862,7 +885,9 @@ impl HyperlockApp {
             }
             Message::RulesExported(res) => {
                 match res {
-                    Ok(Some(_)) => self.set_status_banner("Lista exportada"),
+                    Ok(Some(_)) => {
+                        self.set_status_banner(strings(self.lang()).banner_rules_exported)
+                    }
                     Ok(None) => {}
                     Err(err) => self.set_status_banner(err),
                 }
@@ -894,8 +919,15 @@ impl HyperlockApp {
                 if let Some(info) = notify_info {
                     self.last_notified_update_tag = Some(info.tag.clone());
                     let platform = Arc::clone(&self.platform);
-                    let title = format!("Actualización disponible ({})", info.tag);
-                    let body = "Hay una nueva versión de Hyperlock en GitHub. Abre Configuración → Acerca de para descargar e instalar.".to_string();
+                    let lang = self.lang();
+                    let title = match lang {
+                        Lang::Es => format!("Actualización disponible ({})", info.tag),
+                        Lang::En => format!("Update available ({})", info.tag),
+                    };
+                    let body = match lang {
+                        Lang::Es => "Hay una nueva versión de Hyperlock en GitHub. Abre Configuración → Acerca de para descargar e instalar.".to_string(),
+                        Lang::En => "A new Hyperlock release is on GitHub. Open Settings → About to download and install.".to_string(),
+                    };
                     return Task::perform(
                         async move {
                             let _ = tokio::task::spawn_blocking(move || {
@@ -928,7 +960,7 @@ impl HyperlockApp {
                             release,
                             saved_path: saved_path.clone(),
                         };
-                        self.set_status_banner("Actualización descargada");
+                        self.set_status_banner(strings(self.lang()).banner_update_downloaded);
                         if should_auto_install {
                             return self.launch_installer_and_exit(&saved_path);
                         }
@@ -937,7 +969,7 @@ impl HyperlockApp {
                         eprintln!("[hyperlock] update download failed: {err}");
                         log_diagnostic("updater", &format!("download failed: {err}"));
                         self.update_status = UpdateStatus::Unavailable;
-                        self.set_status_banner("No se pudo descargar la actualización");
+                        self.set_status_banner(strings(self.lang()).banner_update_download_err);
                     }
                 }
                 Task::none()
@@ -1024,7 +1056,7 @@ impl HyperlockApp {
                     &self.update_status_summary(),
                     &logs,
                 );
-                self.set_status_banner("Diagnóstico copiado al portapapeles");
+                self.set_status_banner(strings(self.lang()).banner_copied_diag);
                 clipboard::write(report)
             }
             Message::OpenDiagnosticsLog => {
@@ -1062,7 +1094,7 @@ impl HyperlockApp {
                         .await
                         {
                             Ok(res) => res,
-                            Err(e) => Err(format!("Error instalando servicio: {e}")),
+                            Err(e) => Err(format!("{e}")),
                         }
                     },
                     Message::ServiceActionCompleted,
@@ -1080,7 +1112,7 @@ impl HyperlockApp {
                         .await
                         {
                             Ok(res) => res,
-                            Err(e) => Err(format!("Error desinstalando servicio: {e}")),
+                            Err(e) => Err(format!("{e}")),
                         }
                     },
                     Message::ServiceActionCompleted,
@@ -1091,10 +1123,11 @@ impl HyperlockApp {
                 match res {
                     Ok(status) => {
                         self.service_status = status;
+                        let s = strings(self.lang());
                         let msg = if status == ServiceStatus::Active {
-                            "Servicio web activado (sin UAC)"
+                            s.banner_svc_active
                         } else {
-                            "Servicio web desinstalado"
+                            s.banner_svc_removed
                         };
                         self.set_status_banner(msg);
                         Task::none()
@@ -1114,11 +1147,9 @@ impl HyperlockApp {
                         && !self.blocker.blacklisted_domains().is_empty()
                         && self.service_status != ServiceStatus::Active
                     {
-                        self.set_status_banner(
-                            "Activa el servicio web en Configuración → Bloqueos para evitar UAC",
-                        );
+                        self.set_status_banner(strings(self.lang()).banner_svc_uac_hint);
                     } else {
-                        self.set_status_banner(format!("Aviso de sistema: {err}"));
+                        self.set_status_banner(err);
                     }
                 } else {
                     self.status_banner = None;
@@ -1130,7 +1161,7 @@ impl HyperlockApp {
                 if let Err(err) = res {
                     eprintln!("[hyperlock] lock_guard.deactivate failed: {err}");
                     log_diagnostic("lock_deactivate", &err);
-                    self.set_status_banner(format!("Restauración con aviso: {err}"));
+                    self.set_status_banner(err);
                 }
                 Task::none()
             }
@@ -1141,15 +1172,13 @@ impl HyperlockApp {
                             "hosts_recovery",
                             "restored orphaned hosts block on startup",
                         );
-                        self.set_status_banner(
-                            "Bloqueo web previo restaurado tras cierre inesperado",
-                        );
+                        self.set_status_banner(strings(self.lang()).banner_orphaned_hosts);
                     }
                     Ok(false) => {}
                     Err(err) => {
                         eprintln!("[hyperlock] recover_orphaned_hosts_if_present failed: {err}");
                         log_diagnostic("hosts_recovery", &err);
-                        self.set_status_banner(format!("Recuperación hosts pendiente: {err}"));
+                        self.set_status_banner(err);
                     }
                 }
                 Task::none()
@@ -1323,8 +1352,9 @@ impl HyperlockApp {
     }
 
     fn apply_and_save_hotkey(&mut self, combo: &str) {
+        let s = strings(self.lang());
         let Ok(new_hk) = combo.parse::<HotKey>() else {
-            self.set_status_banner("Atajo inválido");
+            self.set_status_banner(s.banner_hotkey_invalid);
             return;
         };
 
@@ -1345,7 +1375,7 @@ impl HyperlockApp {
                             self.registered_hotkey = Some(prev_hk);
                         }
                     }
-                    self.set_status_banner(format!("Atajo no disponible: {err}"));
+                    self.set_status_banner(format!("{err}"));
                     return;
                 }
             }
@@ -1353,11 +1383,11 @@ impl HyperlockApp {
 
         self.config.brain_dump_hotkey = combo.to_string();
         if let Err(err) = self.config.save() {
-            self.set_status_banner(format!("Error al guardar: {err}"));
+            self.set_status_banner(format!("{err}"));
         } else if registered_live {
-            self.set_status_banner(format!("Atajo activo: {combo}"));
+            self.set_status_banner(format!("{} ({combo})", s.banner_hotkey_saved));
         } else {
-            self.set_status_banner(format!("Atajo guardado: {combo}"));
+            self.set_status_banner(format!("{} ({combo})", s.banner_hotkey_saved));
         }
         self.manual_hotkey_edit = false;
     }
@@ -1377,7 +1407,11 @@ impl HyperlockApp {
 
         let hotkey = self.config.brain_dump_hotkey.clone();
         self.apply_and_save_hotkey(&hotkey);
-        self.set_status_banner("Restablecido");
+        let lang = self.lang();
+        if let Some(handles) = &self.tray_handles {
+            handles.apply_lang(lang);
+        }
+        self.set_status_banner(strings(lang).banner_defaults_reset);
 
         self.refresh_palette();
         let mut tasks = vec![
@@ -1535,31 +1569,18 @@ impl HyperlockApp {
 
         match event {
             Some(TimerEvent::FocusCompleted { next_break }) => {
+                let lang = self.lang();
+                let s = strings(lang);
                 let chime = self
                     .config
                     .completion_sound_enabled
                     .then_some(ChimeKind::FocusComplete);
                 let notification = if self.config.completion_notification_enabled {
                     let mins = self.timer.break_duration_mins(next_break);
-                    let break_label = match next_break {
-                        BreakKind::Short => format!("descanso corto ({mins}m)"),
-                        BreakKind::Long => format!("descanso largo ({mins}m)"),
-                    };
-                    let (title, body) = match self.config.end_of_focus {
-                        EndOfFocusAction::AskInPill => (
-                            "Bloque de enfoque completado".to_string(),
-                            format!("Elige {break_label} o continúa en Flow desde la píldora."),
-                        ),
-                        EndOfFocusAction::AutoBreak => (
-                            "Bloque completado".to_string(),
-                            format!("Iniciando {break_label}."),
-                        ),
-                        EndOfFocusAction::AutoFlow => (
-                            "Bloque completado".to_string(),
-                            "Flow extendido activo hasta alcanzar el límite.".to_string(),
-                        ),
-                    };
-                    Some((title, body))
+                    Some((
+                        s.notif_focus_done_title.to_string(),
+                        fmt_focus_done_body(lang, self.config.end_of_focus, mins),
+                    ))
                 } else {
                     None
                 };
@@ -1581,26 +1602,37 @@ impl HyperlockApp {
             Some(TimerEvent::EnteredFlowExtension) => {
                 self.bubble_hovered = false;
                 if self.config.completion_notification_enabled {
-                    let notification = Some((
-                        "Continuando en Hiperfoco".to_string(),
-                        "Se detectó actividad tras 3 min sin respuesta; Flow extendido activo."
-                            .to_string(),
-                    ));
-                    return spawn_completion_alert(Arc::clone(&self.platform), None, notification);
+                    let lang = self.lang();
+                    let (title, body) = match lang {
+                        Lang::Es => (
+                            "Continuando en Hiperfoco".to_string(),
+                            "Se detectó actividad tras 3 min sin respuesta; Flow extendido activo."
+                                .to_string(),
+                        ),
+                        Lang::En => (
+                            "Continuing in Hyperfocus".to_string(),
+                            "Activity detected after 3 min without input; extended Flow active."
+                                .to_string(),
+                        ),
+                    };
+                    return spawn_completion_alert(
+                        Arc::clone(&self.platform),
+                        None,
+                        Some((title, body)),
+                    );
                 }
                 Task::none()
             }
             Some(TimerEvent::CircuitBreakerReached) => {
+                let s = strings(self.lang());
                 let chime = self
                     .config
                     .completion_sound_enabled
                     .then_some(ChimeKind::FocusComplete);
-                let notification = self.config.completion_notification_enabled.then(|| {
-                    (
-                        "Límite de Flow alcanzado".to_string(),
-                        "Es momento de tomar un descanso.".to_string(),
-                    )
-                });
+                let notification = self
+                    .config
+                    .completion_notification_enabled
+                    .then(|| (s.notif_cb_title.to_string(), s.notif_cb_body.to_string()));
                 let mut tasks = vec![spawn_completion_alert(
                     Arc::clone(&self.platform),
                     chime,
@@ -1617,14 +1649,15 @@ impl HyperlockApp {
             }
             Some(TimerEvent::BreakCompleted) => {
                 self.strict_break_notice_until = None;
+                let s = strings(self.lang());
                 let chime = self
                     .config
                     .completion_sound_enabled
                     .then_some(ChimeKind::BreakComplete);
                 let notification = self.config.completion_notification_enabled.then(|| {
                     (
-                        "Descanso terminado".to_string(),
-                        "Listo para comenzar el siguiente bloque.".to_string(),
+                        s.notif_break_done_title.to_string(),
+                        s.notif_break_done_body.to_string(),
                     )
                 });
                 Task::batch([
@@ -2133,7 +2166,7 @@ impl HyperlockApp {
         match launch_update_installer(saved_path) {
             Ok(true) => iced::exit(),
             Ok(false) => {
-                self.set_status_banner("Instalador abierto");
+                self.set_status_banner(strings(self.lang()).banner_installer_opened);
                 Task::none()
             }
             Err(err) => {
@@ -2145,14 +2178,25 @@ impl HyperlockApp {
     }
 
     fn update_status_summary(&self) -> String {
-        match &self.update_status {
-            UpdateStatus::Idle => "Sin comprobar".to_string(),
-            UpdateStatus::Checking => "Comprobando...".to_string(),
-            UpdateStatus::UpToDate => "Al día".to_string(),
-            UpdateStatus::Available(info) => format!("Disponible {}", info.tag),
-            UpdateStatus::Unavailable => "No accesible".to_string(),
-            UpdateStatus::Downloading(info) => format!("Descargando {}", info.tag),
-            UpdateStatus::Downloaded { release, .. } => format!("Descargada {}", release.tag),
+        match (self.lang(), &self.update_status) {
+            (Lang::Es, UpdateStatus::Idle) => "Sin comprobar".to_string(),
+            (Lang::En, UpdateStatus::Idle) => "Not checked".to_string(),
+            (Lang::Es, UpdateStatus::Checking) => "Comprobando...".to_string(),
+            (Lang::En, UpdateStatus::Checking) => "Checking...".to_string(),
+            (Lang::Es, UpdateStatus::UpToDate) => "Al día".to_string(),
+            (Lang::En, UpdateStatus::UpToDate) => "Up to date".to_string(),
+            (Lang::Es, UpdateStatus::Available(info)) => format!("Disponible {}", info.tag),
+            (Lang::En, UpdateStatus::Available(info)) => format!("Available {}", info.tag),
+            (Lang::Es, UpdateStatus::Unavailable) => "No accesible".to_string(),
+            (Lang::En, UpdateStatus::Unavailable) => "Unavailable".to_string(),
+            (Lang::Es, UpdateStatus::Downloading(info)) => format!("Descargando {}", info.tag),
+            (Lang::En, UpdateStatus::Downloading(info)) => format!("Downloading {}", info.tag),
+            (Lang::Es, UpdateStatus::Downloaded { release, .. }) => {
+                format!("Descargada {}", release.tag)
+            }
+            (Lang::En, UpdateStatus::Downloaded { release, .. }) => {
+                format!("Downloaded {}", release.tag)
+            }
         }
     }
 }

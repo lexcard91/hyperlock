@@ -51,8 +51,10 @@ fn awaiting_decision_pill_view<'a>(
     next_break: BreakKind,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
+    let lang = app.lang();
+    let s = crate::i18n::strings(lang);
     let break_mins = app.timer.break_duration_mins(next_break);
-    let break_label = format!("Descanso {break_mins}m");
+    let break_label = crate::i18n::fmt_decision_break(lang, break_mins);
     let (break_color, horizon_phase) = match next_break {
         BreakKind::Short => (palette.break_accent, HorizonPhase::ShortBreak),
         BreakKind::Long => (palette.long_break_accent, HorizonPhase::LongBreak),
@@ -94,7 +96,7 @@ fn awaiting_decision_pill_view<'a>(
     .on_press(Message::FinishToBreak);
 
     let flow_btn = button(
-        text("+ Flow")
+        text(s.bubble_flow_btn)
             .size(11)
             .font(FONT_UI_MEDIUM)
             .color(palette.text_primary),
@@ -113,7 +115,7 @@ fn awaiting_decision_pill_view<'a>(
             .padding(5)
             .style(header_icon_button_style(palette, false))
             .on_press(Message::StopSession),
-        "Terminar",
+        s.bubble_stop_tip,
         tooltip::Position::Left,
         palette,
     );
@@ -141,25 +143,26 @@ fn idle_pill_view<'a>(
     window_id: window::Id,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
+    let s = crate::i18n::strings(app.lang());
     let current_level = app.timer.lock_level();
     let lock_selector = container(
         row![
             lock_icon_segment(
-                "Suave · 10s + motivo",
+                s.lock_l1_tip,
                 IconKind::ShieldAlert,
                 LockLevel::Level1,
                 current_level,
                 palette,
             ),
             lock_icon_segment(
-                "Firme · Reto manual",
+                s.lock_l2_tip,
                 IconKind::Lock,
                 LockLevel::Level2,
                 current_level,
                 palette,
             ),
             lock_icon_segment(
-                "Bóveda · Solo permitidos",
+                s.lock_l3_tip,
                 IconKind::ShieldCheck,
                 LockLevel::Level3,
                 current_level,
@@ -224,7 +227,11 @@ fn idle_pill_view<'a>(
         .padding(6)
         .style(header_icon_button_style(palette, app.is_pinned))
         .on_press(Message::TogglePin),
-        if app.is_pinned { "Desfijar" } else { "Fijar" },
+        if app.is_pinned {
+            s.bubble_unpin_tip
+        } else {
+            s.bubble_pin_tip
+        },
         tooltip::Position::Left,
         palette,
     );
@@ -249,9 +256,9 @@ fn idle_pill_view<'a>(
         .style(header_icon_button_style(palette, has_pending_update))
         .on_press(Message::OpenConfigurator),
         if has_pending_update {
-            "Ajustes · Actualización disponible"
+            s.bubble_settings_update_tip
         } else {
-            "Ajustes"
+            s.bubble_settings_tip
         },
         tooltip::Position::Left,
         palette,
@@ -371,6 +378,8 @@ fn active_pill_view<'a>(
     };
     let clock_text = app.timer.format_clock(app.config.show_seconds);
 
+    let s = crate::i18n::strings(app.lang());
+
     let top_row: Element<'a, Message> = if app.bubble_hovered {
         let compact_clock = text(clock_text)
             .size(15)
@@ -390,7 +399,7 @@ fn active_pill_view<'a>(
                 button(
                     row![
                         icons::lucide(IconKind::Coffee, fg, 12.0),
-                        text("Descanso").size(11).font(FONT_UI_SEMIBOLD),
+                        text(s.bubble_break_btn).size(11).font(FONT_UI_SEMIBOLD),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
@@ -409,7 +418,7 @@ fn active_pill_view<'a>(
                 button(
                     row![
                         icons::lucide(IconKind::Coffee, fg, 12.0),
-                        text("Descanso").size(11).font(FONT_UI_SEMIBOLD),
+                        text(s.bubble_break_btn).size(11).font(FONT_UI_SEMIBOLD),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
@@ -434,7 +443,7 @@ fn active_pill_view<'a>(
                 .padding(5)
                 .style(header_icon_button_style(palette, false))
                 .on_press(Message::SkipBreak),
-                "Saltar",
+                s.bubble_skip_tip,
                 tooltip::Position::Left,
                 palette,
             ));
@@ -516,7 +525,7 @@ fn active_pill_view<'a>(
         let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
             .on_press(Message::DragWindow(window_id));
 
-        let reset_badge = text("Descanso reiniciado")
+        let reset_badge = text(s.bubble_strict_reset)
             .size(11)
             .font(FONT_UI_SEMIBOLD)
             .color(palette.paused_accent);

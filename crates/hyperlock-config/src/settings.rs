@@ -91,6 +91,15 @@ pub fn parse_hex_rgb(raw: &str) -> Option<(u8, u8, u8)> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum LanguagePreference {
+    #[default]
+    System,
+    Es,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BubbleAnchor {
     #[default]
     Auto,
@@ -133,6 +142,7 @@ pub struct AppConfig {
     pub bubble_anchor: BubbleAnchor,
     pub always_on_top_by_default: bool,
     pub theme: ThemePreference,
+    pub language: LanguagePreference,
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
 }
@@ -155,6 +165,7 @@ impl Default for AppConfig {
             bubble_anchor: BubbleAnchor::Auto,
             always_on_top_by_default: false,
             theme: ThemePreference::System,
+            language: LanguagePreference::System,
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
         }
@@ -305,6 +316,7 @@ mod tests {
             bubble_anchor: BubbleAnchor::TopRight,
             always_on_top_by_default: true,
             theme: ThemePreference::Dark,
+            language: LanguagePreference::En,
             state_palette: StatePalette::Custom,
             custom_state_colors: CustomStateColors {
                 focus: "#EC4899".to_string(),
@@ -454,5 +466,21 @@ auto_flow_extension = false
         assert!(cfg.always_on_top_by_default);
         assert!(cfg.strict_break_mode);
         assert_eq!(cfg.theme, ThemePreference::Dark);
+    }
+
+    #[test]
+    fn language_preference_serializes_and_defaults_to_system() {
+        let legacy: AppConfig = toml::from_str("focus_duration_mins = 45\n").expect("legacy cfg");
+        assert_eq!(legacy.language, LanguagePreference::System);
+
+        for (raw, expected) in [
+            ("system", LanguagePreference::System),
+            ("es", LanguagePreference::Es),
+            ("en", LanguagePreference::En),
+        ] {
+            let parsed: AppConfig =
+                toml::from_str(&format!("language = \"{raw}\"\n")).expect("parse language");
+            assert_eq!(parsed.language, expected);
+        }
     }
 }
