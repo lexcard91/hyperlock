@@ -8,7 +8,7 @@ use rumqttc::{
     AsyncClient, Event, LastWill, MqttOptions, Packet, QoS, TlsConfiguration, Transport,
 };
 use serde_json::{json, Value};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 
 use crate::diagnostics::log_diagnostic;
 
@@ -219,6 +219,7 @@ struct ActiveMqttWorker {
     config: MqttConfig,
     outbound_tx: mpsc::Sender<EventPayload>,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    reconnect_notify: Arc<Notify>,
     join_handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -272,6 +273,15 @@ impl MqttSink {
         }
     }
 
+    fn wake_reconnect(&self) {
+        let guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(worker) = guard.as_ref() {
+            if worker.config.enabled {
+                worker.reconnect_notify.notify_one();
+            }
+        }
+    }
+
     pub fn apply_config(&self, next: MqttConfig) {
         {
             let mut cfg_guard = self.config.write().unwrap_or_else(|e| e.into_inner());
@@ -299,6 +309,9 @@ impl MqttSink {
 
         if let Some(existing) = worker_guard.as_ref() {
             if existing.config == next {
+                if self.connection_state() != MqttConnectionState::Connected {
+                    existing.reconnect_notify.notify_one();
+                }
                 return;
             }
         }
@@ -312,7 +325,9 @@ impl MqttSink {
             None
         };
 
-        let host_ok = !next.host.trim().is_empty() && next.port > 0;
+        let host_clean = sanitize_mqtt_host(&next.host);
+        let host_ok =
+            !host_clean.is_empty() && !host_clean.chars().any(char::is_whitespace) && next.port > 0;
         if !host_ok {
             if let Some(handle) = prev_handle {
                 let _ = thread::Builder::new()
@@ -327,8 +342,10 @@ impl MqttSink {
 
         let (outbound_tx, outbound_rx) = mpsc::channel::<EventPayload>(MQTT_OUTBOUND_CAPACITY);
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let reconnect_notify = Arc::new(Notify::new());
 
         let cfg_for_worker = next.clone();
+        let notify_for_worker = Arc::clone(&reconnect_notify);
         let conn_state = Arc::clone(&self.connection_state);
         let last_state = Arc::clone(&self.last_state_json);
 
@@ -342,6 +359,7 @@ impl MqttSink {
                     cfg_for_worker,
                     outbound_rx,
                     shutdown_rx,
+                    notify_for_worker,
                     conn_state,
                     last_state,
                 );
@@ -352,6 +370,7 @@ impl MqttSink {
             config: next,
             outbound_tx,
             shutdown_tx: Some(shutdown_tx),
+            reconnect_notify,
             join_handle: handle,
         });
     }
@@ -380,13 +399,14 @@ impl MqttSink {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         validate_mqtt_target(&cfg)?;
+        let sanitized_host = sanitize_mqtt_host(&cfg.host);
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| format!("Failed to create MQTT test runtime: {e}"))?;
 
-        rt.block_on(async move {
+        let outcome = rt.block_on(async move {
             let client_id = format!("{}_test", cfg.effective_device_id());
             let opts = build_mqtt_options(&cfg, &client_id, false);
             let (client, mut eventloop) = AsyncClient::new(opts, 8);
@@ -410,12 +430,16 @@ impl MqttSink {
             match res {
                 Ok(inner) => inner,
                 Err(_) => Err(format!(
-                    "Timeout ({MQTT_TEST_TIMEOUT_SECS}s) connecting to {}:{}",
-                    cfg.host.trim(),
+                    "Timeout ({MQTT_TEST_TIMEOUT_SECS}s) connecting to {sanitized_host}:{}",
                     cfg.port.max(1)
                 )),
             }
-        })
+        });
+
+        if outcome.is_ok() {
+            self.wake_reconnect();
+        }
+        outcome
     }
 }
 
@@ -454,8 +478,21 @@ impl EventSink for MqttSink {
     }
 }
 
+pub fn sanitize_mqtt_host(raw: &str) -> String {
+    let mut cleaned = raw.trim();
+    for prefix in [
+        "mqtts://", "mqtt://", "tcp://", "https://", "http://", "wss://", "ws://",
+    ] {
+        if cleaned.len() >= prefix.len() && cleaned[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            cleaned = &cleaned[prefix.len()..];
+            break;
+        }
+    }
+    cleaned.trim().trim_end_matches('/').trim().to_string()
+}
+
 fn validate_mqtt_target(cfg: &MqttConfig) -> Result<(), String> {
-    let host = cfg.host.trim();
+    let host = sanitize_mqtt_host(&cfg.host);
     if host.is_empty() {
         return Err("MQTT host is empty".to_string());
     }
@@ -469,7 +506,8 @@ fn validate_mqtt_target(cfg: &MqttConfig) -> Result<(), String> {
 }
 
 fn build_mqtt_options(cfg: &MqttConfig, client_id: &str, with_lwt: bool) -> MqttOptions {
-    let mut opts = MqttOptions::new(client_id, cfg.host.trim(), cfg.port.max(1));
+    let host = sanitize_mqtt_host(&cfg.host);
+    let mut opts = MqttOptions::new(client_id, host, cfg.port.max(1));
     opts.set_keep_alive(Duration::from_secs(30));
 
     if cfg.use_tls {
@@ -517,6 +555,7 @@ fn run_mqtt_worker(
     cfg: MqttConfig,
     mut outbound_rx: mpsc::Receiver<EventPayload>,
     mut shutdown_rx: oneshot::Receiver<()>,
+    reconnect_notify: Arc<Notify>,
     conn_state: Arc<RwLock<MqttConnectionState>>,
     last_state_json: Arc<RwLock<String>>,
 ) {
@@ -623,6 +662,9 @@ fn run_mqtt_worker(
                                 _ = &mut shutdown_rx => {
                                     update_shared_state(&conn_state, MqttConnectionState::Disconnected);
                                     break;
+                                }
+                                _ = reconnect_notify.notified() => {
+                                    backoff_secs = 1;
                                 }
                                 _ = tokio::time::sleep(wait) => {}
                             }
@@ -753,5 +795,24 @@ mod tests {
             1500,
         ));
         assert_eq!(sink.connection_state(), MqttConnectionState::Disconnected);
+    }
+
+    #[test]
+    fn sanitize_mqtt_host_strips_uri_prefixes_and_whitespace() {
+        assert_eq!(
+            sanitize_mqtt_host("  mqtt://192.168.1.50  "),
+            "192.168.1.50"
+        );
+        assert_eq!(sanitize_mqtt_host("TCP://broker.local/"), "broker.local");
+        assert_eq!(
+            sanitize_mqtt_host("https://mqtt.example.com///"),
+            "mqtt.example.com"
+        );
+        assert_eq!(sanitize_mqtt_host("http://localhost"), "localhost");
+        assert_eq!(
+            sanitize_mqtt_host("mqtts://broker.example.com"),
+            "broker.example.com"
+        );
+        assert_eq!(sanitize_mqtt_host("localhost"), "localhost");
     }
 }

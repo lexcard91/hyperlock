@@ -92,6 +92,11 @@ Most timers break your momentum right when you enter **Flow** or punish you with
 - **Global capture hotkey (`Control+Shift+Space` configurable):** Jot down intrusive thoughts into `~/Hyperlock/brain-dump.md` in two seconds without breaking flow.
 - **Built-in updater & diagnostics:** Checks **GitHub Releases** on launch and every 4 hours, notifies on new releases, downloads and launches platform installers directly from the app, and provides pre-filled anonymous diagnostic reports.
 
+### 🔌 Integrations (Outgoing Webhooks & Bidirectional MQTT)
+- **Decoupled Event Architecture (`EventSink` / `MultiEventSink`):** Emits structured JSON payloads (`focus_started`, `flow_entered`, `break_started`, `strict_break_reset`, `session_completed`, `session_stopped`, `brain_dump_saved`) asynchronously without ever blocking `TimerEngine` or the UI.
+- **Outgoing Webhooks:** Strictly opt-in HTTP `POST` delivery configured in **Settings → Integrations** with URL validation, masked `Authorization: Bearer` headers, per-event filtering, a 3-second timeout, and inline test-event feedback.
+- **Bidirectional MQTT + Home Assistant Auto-Discovery:** Strictly opt-in (`0 ms` startup overhead when disabled) MQTT bridge with LWT `availability` (`online`/`offline`), retained `phase`, `block_index`, and `last_event` sensors, plus Home Assistant action buttons (`Start Focus`, `Start Flow`, `Extend Flow`, `Finish to Break`, `Skip Break`, `Stop`) to trigger or stop focus sessions from automations and hardware controls.
+
 ---
 
 ## Quick Install
@@ -132,10 +137,10 @@ Structured as a **100% Native Rust** Cargo Workspace (`edition = "2021"`), with 
 
 | Crate / App | Responsibility |
 | :--- | :--- |
-| [`apps/hyperlock`](apps/hyperlock) | GPU UI in `iced` + `wgpu`, Focus Bubble, Settings, Friction Curtain, Brain Dump, ES/EN i18n, themes, and auto-updater. |
+| [`apps/hyperlock`](apps/hyperlock) | GPU UI in `iced` + `wgpu`, Focus Bubble, Settings, Friction Curtain, Brain Dump, Webhooks, MQTT (Home Assistant), ES/EN i18n, themes, and auto-updater. |
 | [`apps/hyperlock-helper`](apps/hyperlock-helper) | Windows System Service (`HyperlockHelper`) and privileged CLI for UAC-free hosts blocking over Named Pipes. |
-| [`crates/hyperlock-core`](crates/hyperlock-core) | State machine (`TimerEngine`), block chaining, strict break mode, `BlockerEngine`, and Brain Dump writer. |
-| [`crates/hyperlock-config`](crates/hyperlock-config) | Typed configuration (`config.toml`), language/theme preferences, anchors, and SQLite persistence (`rusqlite`). |
+| [`crates/hyperlock-core`](crates/hyperlock-core) | State machine (`TimerEngine`), decoupled `EventSink`/`MultiEventSink` contract, block chaining, strict break mode, `BlockerEngine`, and Brain Dump writer. |
+| [`crates/hyperlock-config`](crates/hyperlock-config) | Typed configuration (`config.toml`), `[integrations.webhook]` & `[integrations.mqtt]`, language/theme preferences, anchors, and SQLite persistence (`rusqlite`). |
 | [`crates/hyperlock-platform`](crates/hyperlock-platform) | Native OS adapters (`PlatformProvider`) for Windows, macOS, and Linux: Core Audio, `chime.rs`, idle detection, window radar, and `ActiveLockGuard`. |
 
 For full technical details, see [`SPEC.md`](SPEC.md).

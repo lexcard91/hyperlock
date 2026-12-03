@@ -367,6 +367,13 @@ jobs:
         with:
           generate_release_notes: true
           body: |
+            ### What's New in ${{ github.ref_name }}
+
+            - **Event-Driven Integrations (`EventSink` / `MultiEventSink`):** Parallel, non-blocking event dispatch from `TimerEngine` across adapters without affecting UI responsiveness or native `< 16 ms` startup.
+            - **Outgoing Webhooks:** Opt-in async HTTP `POST` webhooks under `[integrations.webhook]` with masked Bearer token support, event filters, 3-second timeouts, and an inline test button.
+            - **Bidirectional MQTT & Home Assistant Auto-Discovery:** Opt-in MQTT client with zero startup cost when disabled, LWT `availability` (`online`/`offline`), retained `phase` / `block_index` / `last_event` sensors, and remote buttons (`Start Focus`, `Start Flow`, `Extend Flow`, `Finish to Break`, `Skip Break`, `Stop`).
+            - **Settings → Integrations Tab:** Dedicated ES/EN configuration UI for Webhooks and MQTT with live connection status badge, URI-scheme host sanitization, and immediate reconnection on test or config update.
+
             ### Installation by OS
 
             - **Windows (`x86_64`):** Download **`Hyperlock-*-windows-x64-setup.exe`** (recommended installer, also used by the built-in auto-updater) or the portable archive `hyperlock-${{ github.ref_name }}-windows-x86_64.zip`. To block websites without repeated UAC prompts, enable the background service under **Settings → Blocking**.

@@ -2198,7 +2198,7 @@ fn integrations_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
     .padding(iced::Padding {
         top: 0.0,
         right: 0.0,
-        bottom: 20.0,
+        bottom: 28.0,
         left: 0.0,
     })
     .into()
