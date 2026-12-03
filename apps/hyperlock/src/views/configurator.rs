@@ -1151,23 +1151,80 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_primary),
                     Space::with_width(Length::Fill),
-                    button(text("Auto").size(11).font(FONT_UI_SEMIBOLD))
-                        .padding([4, 9])
-                        .style(segmented_pill_style(
-                            palette,
-                            app.config.bubble_anchor == BubbleAnchor::Auto,
-                        ))
-                        .on_press(Message::ConfigBubbleAnchorChanged(BubbleAnchor::Auto)),
+                    text(anchor_label(app.config.bubble_anchor))
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_muted),
                 ]
                 .align_y(Alignment::Center),
-                canvas(MonitorAnchorCanvas {
-                    anchor: app.config.bubble_anchor,
-                    palette,
-                })
-                .width(Length::Fill)
-                .height(Length::Fixed(88.0)),
+                column![
+                    row![
+                        anchor_screen_card(
+                            "Sup. izq.",
+                            BubbleAnchor::TopLeft,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                        anchor_screen_card(
+                            "Sup. centro",
+                            BubbleAnchor::TopCenter,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                        anchor_screen_card(
+                            "Sup. der.",
+                            BubbleAnchor::TopRight,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        anchor_screen_card(
+                            "Izquierda",
+                            BubbleAnchor::MiddleLeft,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                        anchor_screen_card(
+                            "Auto",
+                            BubbleAnchor::Auto,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                        anchor_screen_card(
+                            "Derecha",
+                            BubbleAnchor::MiddleRight,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                    ]
+                    .spacing(8),
+                    row![
+                        anchor_screen_card(
+                            "Inf. izq.",
+                            BubbleAnchor::BottomLeft,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                        anchor_screen_card(
+                            "Inf. centro",
+                            BubbleAnchor::BottomCenter,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                        anchor_screen_card(
+                            "Inf. der.",
+                            BubbleAnchor::BottomRight,
+                            app.config.bubble_anchor,
+                            palette,
+                        ),
+                    ]
+                    .spacing(8),
+                ]
+                .spacing(8),
             ]
-            .spacing(8),
+            .spacing(10),
         )
         .padding([12, 12]),
         hairline(palette),
@@ -2045,94 +2102,134 @@ impl canvas::Program<Message> for TimelineBar {
     }
 }
 
-struct MonitorAnchorCanvas {
+fn anchor_label(anchor: BubbleAnchor) -> &'static str {
+    match anchor {
+        BubbleAnchor::Auto => {
+            if cfg!(target_os = "macos") {
+                "Automático (Sup. derecha)"
+            } else {
+                "Automático (Inf. derecha)"
+            }
+        }
+        BubbleAnchor::TopLeft => "Superior izquierda",
+        BubbleAnchor::TopCenter => "Superior centro",
+        BubbleAnchor::TopRight => "Superior derecha",
+        BubbleAnchor::MiddleLeft => "Lateral izquierdo",
+        BubbleAnchor::MiddleRight => "Lateral derecho",
+        BubbleAnchor::BottomLeft => "Inferior izquierda",
+        BubbleAnchor::BottomCenter => "Inferior centro",
+        BubbleAnchor::BottomRight => "Inferior derecha",
+    }
+}
+
+fn anchor_screen_card<'a>(
+    label: &'static str,
     anchor: BubbleAnchor,
+    active: BubbleAnchor,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = anchor == active;
+    let check_fg = contrast_fg(palette.focus_accent);
+
+    let label_widget = text(label)
+        .size(11)
+        .font(if selected {
+            FONT_UI_SEMIBOLD
+        } else {
+            FONT_UI_MEDIUM
+        })
+        .color(if selected {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        });
+
+    let footer_row: Element<'a, Message> = if selected {
+        let badge = container(icons::lucide(IconKind::Check, check_fg, 9.0))
+            .width(Length::Fixed(15.0))
+            .height(Length::Fixed(15.0))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(palette.focus_accent)),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 8.0.into(),
+                },
+                ..Default::default()
+            });
+        row![
+            Space::with_width(Length::Fill),
+            label_widget,
+            Space::with_width(Length::Fill),
+            badge,
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        container(label_widget)
+            .width(Length::Fill)
+            .height(Length::Fixed(15.0))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .into()
+    };
+
+    button(
+        column![
+            canvas(AnchorPreviewCanvas {
+                card_anchor: anchor,
+                selected,
+                palette,
+            })
+            .width(Length::Fill)
+            .height(Length::Fixed(56.0)),
+            footer_row,
+        ]
+        .spacing(5),
+    )
+    .width(Length::Fill)
+    .padding(6)
+    .style(move |_theme, status| {
+        let hovered = matches!(status, iced::widget::button::Status::Hovered);
+        let bg = if selected {
+            Color {
+                a: if palette.is_dark { 0.14 } else { 0.08 },
+                ..palette.focus_accent
+            }
+        } else if hovered {
+            palette.muted_bg
+        } else {
+            palette.card_bg
+        };
+        iced::widget::button::Style {
+            background: Some(Background::Color(bg)),
+            text_color: palette.text_primary,
+            border: Border {
+                color: if selected {
+                    palette.focus_accent
+                } else {
+                    palette.border
+                },
+                width: if selected { 1.5 } else { 1.0 },
+                radius: 9.0.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    })
+    .on_press(Message::ConfigBubbleAnchorChanged(anchor))
+    .into()
+}
+
+struct AnchorPreviewCanvas {
+    card_anchor: BubbleAnchor,
+    selected: bool,
     palette: ThemePalette,
 }
 
-impl MonitorAnchorCanvas {
-    fn corner_nodes(screen: Rectangle) -> [(BubbleAnchor, Point); 4] {
-        let inset_x = 14.0_f32;
-        let inset_y = 12.0_f32;
-        [
-            (
-                BubbleAnchor::TopLeft,
-                Point::new(screen.x + inset_x, screen.y + inset_y),
-            ),
-            (
-                BubbleAnchor::TopRight,
-                Point::new(screen.x + screen.width - inset_x, screen.y + inset_y),
-            ),
-            (
-                BubbleAnchor::BottomLeft,
-                Point::new(screen.x + inset_x, screen.y + screen.height - inset_y),
-            ),
-            (
-                BubbleAnchor::BottomRight,
-                Point::new(
-                    screen.x + screen.width - inset_x,
-                    screen.y + screen.height - inset_y,
-                ),
-            ),
-        ]
-    }
-
-    fn screen_rect(bounds: Rectangle) -> Rectangle {
-        let w = (bounds.width - 40.0).min(170.0).max(96.0);
-        let h = (bounds.height - 16.0).max(52.0);
-        Rectangle {
-            x: (bounds.width - w) / 2.0,
-            y: 4.0,
-            width: w,
-            height: h,
-        }
-    }
-}
-
-impl canvas::Program<Message> for MonitorAnchorCanvas {
+impl canvas::Program<Message> for AnchorPreviewCanvas {
     type State = ();
-
-    fn update(
-        &self,
-        _state: &mut Self::State,
-        ev: canvas::Event,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> (event::Status, Option<Message>) {
-        if let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = ev {
-            if let Some(pos) = cursor.position_in(bounds) {
-                let screen = Self::screen_rect(bounds);
-                for (anchor, center) in Self::corner_nodes(screen) {
-                    let dist = ((pos.x - center.x).powi(2) + (pos.y - center.y).powi(2)).sqrt();
-                    if dist <= 14.0 {
-                        return (
-                            event::Status::Captured,
-                            Some(Message::ConfigBubbleAnchorChanged(anchor)),
-                        );
-                    }
-                }
-            }
-        }
-        (event::Status::Ignored, None)
-    }
-
-    fn mouse_interaction(
-        &self,
-        _state: &Self::State,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        if let Some(pos) = cursor.position_in(bounds) {
-            let screen = Self::screen_rect(bounds);
-            for (_, center) in Self::corner_nodes(screen) {
-                let dist = ((pos.x - center.x).powi(2) + (pos.y - center.y).powi(2)).sqrt();
-                if dist <= 14.0 {
-                    return mouse::Interaction::Pointer;
-                }
-            }
-        }
-        mouse::Interaction::default()
-    }
 
     fn draw(
         &self,
@@ -2143,64 +2240,218 @@ impl canvas::Program<Message> for MonitorAnchorCanvas {
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let screen = Self::screen_rect(bounds);
+        let w = bounds.width.max(40.0);
+        let h = bounds.height.max(24.0);
 
-        let bezel = canvas::Path::rounded_rectangle(
-            Point::new(screen.x, screen.y),
-            Size::new(screen.width, screen.height),
-            6.0.into(),
+        // 1) Scenic desktop wallpaper backdrop
+        let screen_path =
+            canvas::Path::rounded_rectangle(Point::new(0.0, 0.0), Size::new(w, h), 5.0.into());
+        let wallpaper = if self.palette.is_dark {
+            canvas::gradient::Linear::new(Point::new(0.0, 0.0), Point::new(w, h))
+                .add_stop(0.0, rgb8(30, 58, 95))
+                .add_stop(0.55, rgb8(31, 86, 92))
+                .add_stop(1.0, rgb8(49, 46, 94))
+        } else {
+            canvas::gradient::Linear::new(Point::new(0.0, 0.0), Point::new(w, h))
+                .add_stop(0.0, rgb8(125, 196, 232))
+                .add_stop(0.5, rgb8(116, 198, 178))
+                .add_stop(1.0, rgb8(232, 188, 128))
+        };
+        frame.fill(&screen_path, wallpaper);
+
+        // 2) Top OS menu bar
+        let menubar_color = if self.palette.is_dark {
+            Color {
+                r: 0.06,
+                g: 0.07,
+                b: 0.10,
+                a: 0.52,
+            }
+        } else {
+            Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.45,
+            }
+        };
+        let menubar = canvas::Path::rounded_rectangle(
+            Point::new(0.0, 0.0),
+            Size::new(w, 6.0),
+            iced::border::Radius {
+                top_left: 5.0,
+                top_right: 5.0,
+                bottom_left: 0.0,
+                bottom_right: 0.0,
+            },
         );
-        frame.fill(&bezel, self.palette.muted_bg);
+        frame.fill(&menubar, menubar_color);
+
+        // 3) Center frosted app window mockup
+        let win_w = w * 0.48;
+        let win_h = h * 0.46;
+        let win_x = (w - win_w) / 2.0;
+        let win_y = (h - win_h) / 2.0 + 1.0;
+        let app_window = canvas::Path::rounded_rectangle(
+            Point::new(win_x, win_y),
+            Size::new(win_w, win_h),
+            3.5.into(),
+        );
+        let win_bg = if self.palette.is_dark {
+            Color {
+                r: 0.10,
+                g: 0.11,
+                b: 0.14,
+                a: 0.78,
+            }
+        } else {
+            Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.80,
+            }
+        };
+        frame.fill(&app_window, win_bg);
         frame.stroke(
-            &bezel,
+            &app_window,
+            canvas::Stroke::default().with_width(0.8).with_color(Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: if self.palette.is_dark { 0.18 } else { 0.65 },
+            }),
+        );
+
+        let chrome_dot = Color {
+            a: 0.45,
+            ..self.palette.text_muted
+        };
+        for idx in 0..3 {
+            frame.fill(
+                &canvas::Path::circle(
+                    Point::new(win_x + 4.5 + (idx as f32) * 3.5, win_y + 4.2),
+                    1.0,
+                ),
+                chrome_dot,
+            );
+        }
+
+        // Subtle screen border
+        frame.stroke(
+            &screen_path,
             canvas::Stroke::default()
-                .with_width(1.2)
+                .with_width(0.8)
                 .with_color(self.palette.border),
         );
 
-        let stand_w = 34.0_f32;
-        let stand = canvas::Path::rounded_rectangle(
-            Point::new(
-                screen.x + (screen.width - stand_w) / 2.0,
-                screen.y + screen.height + 3.0,
-            ),
-            Size::new(stand_w, 3.0),
-            1.5.into(),
-        );
-        frame.fill(&stand, self.palette.border);
-
-        let effective_auto = if cfg!(target_os = "macos") {
-            BubbleAnchor::TopRight
-        } else {
-            BubbleAnchor::BottomRight
+        // 4) Miniature Hyperlock Focus Bubble pill docked at this anchor position
+        let effective = match self.card_anchor {
+            BubbleAnchor::Auto => {
+                if cfg!(target_os = "macos") {
+                    BubbleAnchor::TopRight
+                } else {
+                    BubbleAnchor::BottomRight
+                }
+            }
+            other => other,
         };
 
-        for (node_anchor, center) in Self::corner_nodes(screen) {
-            let selected = self.anchor == node_anchor
-                || (self.anchor == BubbleAnchor::Auto && node_anchor == effective_auto);
-            if selected {
-                frame.fill(
-                    &canvas::Path::circle(center, 6.0),
-                    self.palette.focus_accent,
-                );
-                frame.stroke(
-                    &canvas::Path::circle(center, 8.5),
-                    canvas::Stroke::default()
-                        .with_width(1.2)
-                        .with_color(self.palette.focus_accent),
-                );
-            } else {
-                frame.fill(&canvas::Path::circle(center, 4.5), self.palette.card_bg);
-                frame.stroke(
-                    &canvas::Path::circle(center, 4.5),
-                    canvas::Stroke::default()
-                        .with_width(1.0)
-                        .with_color(self.palette.text_muted),
-                );
+        let pill_w = 34.0_f32;
+        let pill_h = 9.0_f32;
+        let edge_x = 4.5_f32;
+        let edge_top = 8.0_f32;
+        let edge_bottom = 4.5_f32;
+
+        let (px, py) = match effective {
+            BubbleAnchor::TopLeft => (edge_x, edge_top),
+            BubbleAnchor::TopCenter => ((w - pill_w) / 2.0, edge_top),
+            BubbleAnchor::TopRight => (w - pill_w - edge_x, edge_top),
+            BubbleAnchor::MiddleLeft => (edge_x, (h - pill_h) / 2.0 + 1.0),
+            BubbleAnchor::MiddleRight => (w - pill_w - edge_x, (h - pill_h) / 2.0 + 1.0),
+            BubbleAnchor::BottomLeft => (edge_x, h - pill_h - edge_bottom),
+            BubbleAnchor::BottomCenter => ((w - pill_w) / 2.0, h - pill_h - edge_bottom),
+            BubbleAnchor::BottomRight | BubbleAnchor::Auto => {
+                (w - pill_w - edge_x, h - pill_h - edge_bottom)
             }
+        };
+
+        let pill_path = canvas::Path::rounded_rectangle(
+            Point::new(px, py),
+            Size::new(pill_w, pill_h),
+            4.5.into(),
+        );
+        let pill_bg = if self.palette.is_dark {
+            rgba_opaque_bg(24, 24, 27, 0.94)
+        } else {
+            rgba_opaque_bg(255, 255, 255, 0.95)
+        };
+        frame.fill(&pill_path, pill_bg);
+        frame.stroke(
+            &pill_path,
+            canvas::Stroke::default()
+                .with_width(if self.selected { 1.3 } else { 0.9 })
+                .with_color(if self.selected {
+                    self.palette.focus_accent
+                } else {
+                    self.palette.border
+                }),
+        );
+
+        // Mini dot + simulated clock bar + mini HorizonBar accent inside the pill
+        frame.fill(
+            &canvas::Path::circle(Point::new(px + 4.5, py + pill_h / 2.0), 1.7),
+            self.palette.focus_accent,
+        );
+        let line_color = Color {
+            a: 0.75,
+            ..self.palette.text_primary
+        };
+        let clock_bar = canvas::Path::rounded_rectangle(
+            Point::new(px + 17.5, py + 3.2),
+            Size::new(12.0, 2.2),
+            1.0.into(),
+        );
+        frame.fill(&clock_bar, line_color);
+
+        let horizon_strip = canvas::Path::rounded_rectangle(
+            Point::new(px + 3.0, py + pill_h - 1.8),
+            Size::new(pill_w - 6.0, 1.3),
+            0.6.into(),
+        );
+        frame.fill(&horizon_strip, self.palette.focus_accent);
+
+        if self.card_anchor == BubbleAnchor::Auto {
+            let badge_w = 18.0_f32;
+            let badge_h = 8.0_f32;
+            let badge = canvas::Path::rounded_rectangle(
+                Point::new((w - badge_w) / 2.0, h - badge_h - 4.0),
+                Size::new(badge_w, badge_h),
+                4.0.into(),
+            );
+            frame.fill(&badge, pill_bg);
+            frame.fill_text(canvas::Text {
+                content: "OS".to_string(),
+                position: Point::new(w / 2.0, h - badge_h / 2.0 - 4.0),
+                color: self.palette.text_primary,
+                size: 6.5.into(),
+                font: FONT_UI_SEMIBOLD,
+                horizontal_alignment: Horizontal::Center,
+                vertical_alignment: Vertical::Center,
+                ..canvas::Text::default()
+            });
         }
 
         vec![frame.into_geometry()]
+    }
+}
+
+const fn rgba_opaque_bg(r: u8, g: u8, b: u8, a: f32) -> Color {
+    Color {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a,
     }
 }
 

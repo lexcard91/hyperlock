@@ -95,8 +95,12 @@ pub enum BubbleAnchor {
     #[default]
     Auto,
     TopLeft,
+    TopCenter,
     TopRight,
+    MiddleLeft,
+    MiddleRight,
     BottomLeft,
+    BottomCenter,
     BottomRight,
 }
 
@@ -354,8 +358,12 @@ auto_flow_extension = false
         for (raw, expected) in [
             ("auto", BubbleAnchor::Auto),
             ("top_left", BubbleAnchor::TopLeft),
+            ("top_center", BubbleAnchor::TopCenter),
             ("top_right", BubbleAnchor::TopRight),
+            ("middle_left", BubbleAnchor::MiddleLeft),
+            ("middle_right", BubbleAnchor::MiddleRight),
             ("bottom_left", BubbleAnchor::BottomLeft),
+            ("bottom_center", BubbleAnchor::BottomCenter),
             ("bottom_right", BubbleAnchor::BottomRight),
         ] {
             let parsed: AppConfig =

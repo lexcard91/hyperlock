@@ -1783,52 +1783,133 @@ impl HyperlockApp {
         }
     }
 
-    fn resolve_anchor_flags(&self) -> (bool, bool) {
-        match self.config.bubble_anchor {
-            BubbleAnchor::TopLeft => (true, true),
-            BubbleAnchor::TopRight => (true, false),
-            BubbleAnchor::BottomLeft => (false, true),
-            BubbleAnchor::BottomRight => (false, false),
-            BubbleAnchor::Auto => (cfg!(target_os = "macos"), false),
-        }
-    }
-
     fn compute_anchored_point(&self) -> Option<Point> {
         let area = self.platform.primary_work_area()?;
         let size = self.current_bubble_size();
-        let (top, left) = self.resolve_anchor_flags();
-
-        let x = if left {
-            area.x + BUBBLE_MARGIN
-        } else {
-            (area.x + area.width - size.width - BUBBLE_MARGIN).max(area.x + BUBBLE_MARGIN)
-        };
-        let y = if top {
-            area.y + BUBBLE_MARGIN
-        } else {
-            (area.y + area.height - size.height - BUBBLE_MARGIN).max(area.y + BUBBLE_MARGIN)
-        };
-        Some(Point::new(x, y))
+        Some(compute_anchor_point_for_bounds(
+            self.config.bubble_anchor,
+            area.x,
+            area.y,
+            area.width,
+            area.height,
+            size.width,
+            size.height,
+            BUBBLE_MARGIN,
+            BUBBLE_MARGIN,
+        ))
     }
 
     fn bubble_window_position(&self) -> window::Position {
         if let Some(point) = self.compute_anchored_point() {
             return window::Position::Specific(point);
         }
-        match self.resolve_anchor_flags() {
-            (true, true) => window::Position::SpecificWith(|_win, _mon| Point::new(16.0, 36.0)),
-            (true, false) => window::Position::SpecificWith(|win, mon| {
-                Point::new((mon.width - win.width - 16.0).max(16.0), 36.0)
-            }),
-            (false, true) => window::Position::SpecificWith(|win, mon| {
-                Point::new(16.0, (mon.height - win.height - 56.0).max(16.0))
-            }),
-            (false, false) => window::Position::SpecificWith(|win, mon| {
-                Point::new(
-                    (mon.width - win.width - 16.0).max(16.0),
-                    (mon.height - win.height - 56.0).max(16.0),
+        match self.config.bubble_anchor {
+            BubbleAnchor::TopLeft => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::TopLeft,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
                 )
             }),
+            BubbleAnchor::TopCenter => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::TopCenter,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+            BubbleAnchor::TopRight => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::TopRight,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+            BubbleAnchor::MiddleLeft => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::MiddleLeft,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+            BubbleAnchor::MiddleRight => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::MiddleRight,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+            BubbleAnchor::BottomLeft => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::BottomLeft,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+            BubbleAnchor::BottomCenter => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::BottomCenter,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+            BubbleAnchor::BottomRight | BubbleAnchor::Auto => {
+                window::Position::SpecificWith(|win, mon| {
+                    compute_anchor_point_for_bounds(
+                        BubbleAnchor::Auto,
+                        0.0,
+                        0.0,
+                        mon.width,
+                        mon.height,
+                        win.width,
+                        win.height,
+                        36.0,
+                        56.0,
+                    )
+                })
+            }
         }
     }
 
@@ -2259,9 +2340,54 @@ fn step_short_break_mins(current: u64, dir: i32) -> u64 {
     }
 }
 
+fn compute_anchor_point_for_bounds(
+    anchor: BubbleAnchor,
+    area_x: f32,
+    area_y: f32,
+    area_w: f32,
+    area_h: f32,
+    win_w: f32,
+    win_h: f32,
+    margin_top: f32,
+    margin_bottom: f32,
+) -> Point {
+    let effective = match anchor {
+        BubbleAnchor::Auto => {
+            if cfg!(target_os = "macos") {
+                BubbleAnchor::TopRight
+            } else {
+                BubbleAnchor::BottomRight
+            }
+        }
+        other => other,
+    };
+
+    let x_left = area_x + BUBBLE_MARGIN;
+    let x_center = area_x + ((area_w - win_w) / 2.0).max(BUBBLE_MARGIN);
+    let x_right = (area_x + area_w - win_w - BUBBLE_MARGIN).max(x_left);
+
+    let y_top = area_y + margin_top;
+    let y_middle = area_y + ((area_h - win_h) / 2.0).max(margin_top);
+    let y_bottom = (area_y + area_h - win_h - margin_bottom).max(y_top);
+
+    let (x, y) = match effective {
+        BubbleAnchor::TopLeft => (x_left, y_top),
+        BubbleAnchor::TopCenter => (x_center, y_top),
+        BubbleAnchor::TopRight => (x_right, y_top),
+        BubbleAnchor::MiddleLeft => (x_left, y_middle),
+        BubbleAnchor::MiddleRight => (x_right, y_middle),
+        BubbleAnchor::BottomLeft => (x_left, y_bottom),
+        BubbleAnchor::BottomCenter => (x_center, y_bottom),
+        BubbleAnchor::BottomRight | BubbleAnchor::Auto => (x_right, y_bottom),
+    };
+    Point::new(x, y)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::step_short_break_mins;
+    use hyperlock_config::BubbleAnchor;
+
+    use super::{compute_anchor_point_for_bounds, step_short_break_mins};
 
     #[test]
     fn short_break_stepping_snaps_to_1_5_10_15() {
@@ -2281,5 +2407,29 @@ mod tests {
         assert_eq!(down, vec![20, 15, 10, 5, 1]);
         assert_eq!(step_short_break_mins(1, -1), 1);
         assert_eq!(step_short_break_mins(60, 1), 60);
+    }
+
+    #[test]
+    fn anchor_coordinates_cover_all_8_positions() {
+        let p = |a| {
+            compute_anchor_point_for_bounds(a, 0.0, 0.0, 1920.0, 1040.0, 320.0, 52.0, 16.0, 16.0)
+        };
+        assert_eq!(p(BubbleAnchor::TopLeft), iced::Point::new(16.0, 16.0));
+        assert_eq!(p(BubbleAnchor::TopCenter), iced::Point::new(800.0, 16.0));
+        assert_eq!(p(BubbleAnchor::TopRight), iced::Point::new(1584.0, 16.0));
+        assert_eq!(p(BubbleAnchor::MiddleLeft), iced::Point::new(16.0, 494.0));
+        assert_eq!(
+            p(BubbleAnchor::MiddleRight),
+            iced::Point::new(1584.0, 494.0)
+        );
+        assert_eq!(p(BubbleAnchor::BottomLeft), iced::Point::new(16.0, 972.0));
+        assert_eq!(
+            p(BubbleAnchor::BottomCenter),
+            iced::Point::new(800.0, 972.0)
+        );
+        assert_eq!(
+            p(BubbleAnchor::BottomRight),
+            iced::Point::new(1584.0, 972.0)
+        );
     }
 }

@@ -28,6 +28,7 @@ pub enum IconKind {
     ExternalLink,
     Coffee,
     Volume2,
+    Check,
 }
 
 const SVG_PLAY: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>"##;
@@ -76,6 +77,8 @@ const SVG_COFFEE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
 
 const SVG_VOLUME_2: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>"##;
 
+const SVG_CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>"##;
+
 pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Message> {
     let bytes: &'static [u8] = match kind {
         IconKind::Play => SVG_PLAY,
@@ -101,6 +104,7 @@ pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Messag
         IconKind::ExternalLink => SVG_EXTERNAL_LINK,
         IconKind::Coffee => SVG_COFFEE,
         IconKind::Volume2 => SVG_VOLUME_2,
+        IconKind::Check => SVG_CHECK,
     };
 
     svg(svg::Handle::from_memory(bytes))
