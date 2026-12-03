@@ -12,16 +12,17 @@ use iced::{clipboard, window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
 
 use hyperlock_config::{
-    default_config_path, default_db_path, AppConfig, BlockRuleRecord, BubbleAnchor, Database,
-    EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule, NewFrictionLog, RuleType,
-    SessionRecord, StatePalette, ThemePreference,
+    default_config_path, default_db_path, validate_webhook_url, AppConfig, BlockRuleRecord,
+    BubbleAnchor, Database, EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule,
+    NewFrictionLog, RuleType, SessionRecord, StatePalette, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
     append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, EndOfFocusMode,
-    LockLevel, RuleKind, RuleMode, TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
+    EventPayload, EventSink, HyperlockEvent, LockLevel, RuleKind, RuleMode, TimerCommand,
+    TimerConfig, TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     default_platform_provider, open_path_in_os, open_url_in_os, recover_orphaned_hosts_if_present,
@@ -41,6 +42,7 @@ use crate::updater::{
     REPO_RELEASES_URL,
 };
 use crate::views;
+use crate::webhooks::WebhookSink;
 use crate::TrayMenuHandles;
 
 const BUBBLE_WIDTH: f32 = 320.0;
@@ -109,7 +111,17 @@ pub enum ConfigTab {
     Focus,
     Blocks,
     Appearance,
+    Integrations,
     About,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WebhookTestStatus {
+    #[default]
+    Idle,
+    Sending,
+    Success,
+    Error(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +173,12 @@ pub enum Message {
     ConfigCustomColorChanged(StateColorSlot, String),
     ConfigBubbleAnchorChanged(BubbleAnchor),
     ConfigToggleAlwaysOnTopByDefault,
+    ConfigWebhookToggleEnabled,
+    ConfigWebhookUrlChanged(String),
+    ConfigWebhookTokenChanged(String),
+    ConfigWebhookToggleEvent(HyperlockEvent),
+    SendWebhookTestEvent,
+    WebhookTestCompleted(Result<(), String>),
     ToggleHotkeyCapture,
     ToggleManualHotkeyEdit,
     ConfigHotkeyChanged(String),
@@ -268,6 +286,8 @@ pub struct HyperlockApp {
     pub rainbow_tick: u64,
     pub strict_break_notice_until: Option<Instant>,
     pub tray_handles: Option<TrayMenuHandles>,
+    pub webhook_sink: Arc<WebhookSink>,
+    pub webhook_test_status: WebhookTestStatus,
 }
 
 impl HyperlockApp {
@@ -300,9 +320,11 @@ impl HyperlockApp {
         let rules = map_db_rules(&db_rules);
         let blocker = BlockerEngine::new(rules.clone());
 
+        let webhook_sink = Arc::new(WebhookSink::new(config.integrations.webhook.clone()));
         let default_lock =
             LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
-        let timer = TimerEngine::new(timer_config_from_app(&config), default_lock);
+        let timer = TimerEngine::new(timer_config_from_app(&config), default_lock)
+            .with_event_sink(Arc::clone(&webhook_sink) as Arc<dyn EventSink>);
 
         let platform: Arc<dyn PlatformProvider> = Arc::from(default_platform_provider());
         let _ = platform.configure_resident_app();
@@ -377,6 +399,8 @@ impl HyperlockApp {
             rainbow_tick: 0,
             strict_break_notice_until: None,
             tray_handles,
+            webhook_sink,
+            webhook_test_status: WebhookTestStatus::Idle,
         };
 
         let open_task = app.open_bubble_window();
@@ -569,6 +593,12 @@ impl HyperlockApp {
                 if let Err(err) = append_note(&note) {
                     self.set_status_banner(format!("{err}"));
                 } else if !note.trim().is_empty() {
+                    self.webhook_sink.emit(EventPayload::new(
+                        HyperlockEvent::BrainDumpSaved,
+                        self.timer.current_phase(),
+                        self.timer.current_block_index(),
+                        0,
+                    ));
                     self.set_status_banner(strings(self.lang()).banner_brain_dump_saved);
                 }
                 if let Some(id) = self.braindump_window.take() {
@@ -718,6 +748,69 @@ impl HyperlockApp {
                     };
                     return window::change_level(id, level);
                 }
+                Task::none()
+            }
+            Message::ConfigWebhookToggleEnabled => {
+                self.config.integrations.webhook.enabled =
+                    !self.config.integrations.webhook.enabled;
+                self.webhook_sink
+                    .update_config(self.config.integrations.webhook.clone());
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigWebhookUrlChanged(url) => {
+                self.config.integrations.webhook.url = url;
+                self.webhook_test_status = WebhookTestStatus::Idle;
+                self.webhook_sink
+                    .update_config(self.config.integrations.webhook.clone());
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigWebhookTokenChanged(token) => {
+                self.config.integrations.webhook.auth_header =
+                    if token.is_empty() { None } else { Some(token) };
+                self.webhook_test_status = WebhookTestStatus::Idle;
+                self.webhook_sink
+                    .update_config(self.config.integrations.webhook.clone());
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigWebhookToggleEvent(ev) => {
+                let name = ev.as_str();
+                let next = !self.config.integrations.webhook.allows_event(name);
+                self.config
+                    .integrations
+                    .webhook
+                    .set_event_enabled(name, next);
+                self.webhook_sink
+                    .update_config(self.config.integrations.webhook.clone());
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::SendWebhookTestEvent => {
+                if validate_webhook_url(&self.config.integrations.webhook.url).is_err() {
+                    self.webhook_test_status =
+                        WebhookTestStatus::Error(strings(self.lang()).wh_url_invalid.to_string());
+                    return Task::none();
+                }
+                self.webhook_test_status = WebhookTestStatus::Sending;
+                let sink = Arc::clone(&self.webhook_sink);
+                sink.update_config(self.config.integrations.webhook.clone());
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || sink.send_test_event()).await {
+                            Ok(res) => res,
+                            Err(err) => Err(format!("{err}")),
+                        }
+                    },
+                    Message::WebhookTestCompleted,
+                )
+            }
+            Message::WebhookTestCompleted(res) => {
+                self.webhook_test_status = match res {
+                    Ok(()) => WebhookTestStatus::Success,
+                    Err(err) => WebhookTestStatus::Error(err),
+                };
                 Task::none()
             }
             Message::ToggleHotkeyCapture => {
@@ -1394,6 +1487,9 @@ impl HyperlockApp {
 
     fn reset_defaults(&mut self) -> Task<Message> {
         self.config = AppConfig::default();
+        self.webhook_sink
+            .update_config(self.config.integrations.webhook.clone());
+        self.webhook_test_status = WebhookTestStatus::Idle;
         self.is_pinned = self.config.always_on_top_by_default;
         self.capturing_hotkey = false;
         self.manual_hotkey_edit = false;

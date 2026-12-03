@@ -1,5 +1,9 @@
+use std::fmt;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
+use crate::events::{EventPayload, EventSink, HyperlockEvent, NoopEventSink, TimerPhase};
 use crate::{LockLevel, TimerState};
 
 const STRICT_BREAK_IDLE_THRESHOLD_MS: u64 = 1000;
@@ -84,7 +88,7 @@ pub enum TimerEvent {
     ReturnedToIdle,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct TimerEngine {
     config: TimerConfig,
     state: TimerState,
@@ -97,6 +101,30 @@ pub struct TimerEngine {
     break_elapsed_secs: u64,
     break_reset_cooldown_secs: u64,
     awaiting_decision_elapsed_secs: u64,
+    event_sink: Arc<dyn EventSink>,
+}
+
+impl fmt::Debug for TimerEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TimerEngine")
+            .field("config", &self.config)
+            .field("state", &self.state)
+            .field("lock_level", &self.lock_level)
+            .field("paused", &self.paused)
+            .field("completed_focus_blocks", &self.completed_focus_blocks)
+            .field(
+                "focus_block_counted_this_session",
+                &self.focus_block_counted_this_session,
+            )
+            .field("session_focus_secs", &self.session_focus_secs)
+            .field("session_flow_secs", &self.session_flow_secs)
+            .field("break_elapsed_secs", &self.break_elapsed_secs)
+            .field(
+                "awaiting_decision_elapsed_secs",
+                &self.awaiting_decision_elapsed_secs,
+            )
+            .finish()
+    }
 }
 
 impl TimerEngine {
@@ -113,7 +141,58 @@ impl TimerEngine {
             break_elapsed_secs: 0,
             break_reset_cooldown_secs: 0,
             awaiting_decision_elapsed_secs: 0,
+            event_sink: Arc::new(NoopEventSink),
         }
+    }
+
+    pub fn with_event_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
+        self.event_sink = sink;
+        self
+    }
+
+    pub fn set_event_sink(&mut self, sink: Arc<dyn EventSink>) {
+        self.event_sink = sink;
+    }
+
+    pub fn current_phase(&self) -> TimerPhase {
+        match self.state {
+            TimerState::Idle => TimerPhase::Idle,
+            TimerState::Focus { .. } | TimerState::AwaitingDecision { .. } => TimerPhase::Focus,
+            TimerState::FlowExtension { .. } | TimerState::CircuitBreaker { .. } => {
+                TimerPhase::Flow
+            }
+            TimerState::ShortBreak { .. } => TimerPhase::ShortBreak,
+            TimerState::LongBreak { .. } => TimerPhase::LongBreak,
+        }
+    }
+
+    pub fn current_block_index(&self) -> Option<u8> {
+        if matches!(self.state, TimerState::Idle) {
+            return None;
+        }
+        Some(self.active_cycle_block_index())
+    }
+
+    fn active_cycle_block_index(&self) -> u8 {
+        let interval = self.config.long_break_interval.max(1);
+        let zero_based = if self.focus_block_counted_this_session && self.completed_focus_blocks > 0
+        {
+            (self.completed_focus_blocks - 1) % interval
+        } else {
+            self.completed_focus_blocks % interval
+        };
+        u8::try_from(zero_based + 1).unwrap_or(1)
+    }
+
+    fn emit_event(
+        &self,
+        event: HyperlockEvent,
+        phase: TimerPhase,
+        block_index: Option<u8>,
+        duration_sec: u64,
+    ) {
+        self.event_sink
+            .emit(EventPayload::new(event, phase, block_index, duration_sec));
     }
 
     pub fn state(&self) -> &TimerState {
@@ -266,6 +345,13 @@ impl TimerEngine {
                     remaining_secs: total_secs,
                     total_secs,
                 };
+                let block_idx = self.active_cycle_block_index();
+                self.emit_event(
+                    HyperlockEvent::FocusStarted,
+                    TimerPhase::Focus,
+                    Some(block_idx),
+                    total_secs,
+                );
                 Some(TimerEvent::StartedFocus)
             }
             TimerCommand::StartFlow { lock_level } => {
@@ -281,6 +367,14 @@ impl TimerEngine {
                 self.break_reset_cooldown_secs = 0;
                 self.awaiting_decision_elapsed_secs = 0;
                 self.enter_flow_extension();
+                let block_idx = self.active_cycle_block_index();
+                let max_secs = self.config.max_flow_extension_mins.saturating_mul(60);
+                self.emit_event(
+                    HyperlockEvent::FlowEntered,
+                    TimerPhase::Flow,
+                    Some(block_idx),
+                    max_secs,
+                );
                 Some(TimerEvent::EnteredFlowExtension)
             }
             TimerCommand::ExtendMinutes { extra_mins } => {
@@ -336,6 +430,14 @@ impl TimerEngine {
                     self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
                     self.enter_flow_extension();
+                    let block_idx = self.active_cycle_block_index();
+                    let max_secs = self.config.max_flow_extension_mins.saturating_mul(60);
+                    self.emit_event(
+                        HyperlockEvent::FlowEntered,
+                        TimerPhase::Flow,
+                        Some(block_idx),
+                        max_secs,
+                    );
                     Some(TimerEvent::EnteredFlowExtension)
                 }
                 _ => None,
@@ -345,6 +447,14 @@ impl TimerEngine {
                     self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
                     self.enter_break(next_break);
+                    let block_idx = self.active_cycle_block_index();
+                    let duration_sec = self.break_duration_mins(next_break).saturating_mul(60);
+                    self.emit_event(
+                        HyperlockEvent::BreakStarted,
+                        phase_for_break(next_break),
+                        Some(block_idx),
+                        duration_sec,
+                    );
                     Some(TimerEvent::EnteredBreak(next_break))
                 }
                 TimerState::FlowExtension { .. } | TimerState::CircuitBreaker { .. } => {
@@ -356,18 +466,36 @@ impl TimerEngine {
                     }
                     let next_break = self.next_break_kind();
                     self.enter_break(next_break);
+                    let block_idx = self.active_cycle_block_index();
+                    let duration_sec = self.break_duration_mins(next_break).saturating_mul(60);
+                    self.emit_event(
+                        HyperlockEvent::BreakStarted,
+                        phase_for_break(next_break),
+                        Some(block_idx),
+                        duration_sec,
+                    );
                     Some(TimerEvent::EnteredBreak(next_break))
                 }
                 _ => None,
             },
             TimerCommand::SkipBreak => match self.state {
                 TimerState::ShortBreak { .. } | TimerState::LongBreak { .. } => {
+                    let block_idx = self.active_cycle_block_index();
+                    let elapsed = self
+                        .session_focus_secs
+                        .saturating_add(self.session_flow_secs);
                     self.paused = false;
                     self.focus_block_counted_this_session = false;
                     self.break_elapsed_secs = 0;
                     self.break_reset_cooldown_secs = 0;
                     self.awaiting_decision_elapsed_secs = 0;
                     self.state = TimerState::Idle;
+                    self.emit_event(
+                        HyperlockEvent::SessionStopped,
+                        TimerPhase::Idle,
+                        Some(block_idx),
+                        elapsed,
+                    );
                     Some(TimerEvent::ReturnedToIdle)
                 }
                 _ => None,
@@ -376,12 +504,22 @@ impl TimerEngine {
                 if matches!(self.state, TimerState::Idle) {
                     return None;
                 }
+                let block_idx = self.active_cycle_block_index();
+                let elapsed = self
+                    .session_focus_secs
+                    .saturating_add(self.session_flow_secs);
                 self.paused = false;
                 self.focus_block_counted_this_session = false;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
                 self.awaiting_decision_elapsed_secs = 0;
                 self.state = TimerState::Idle;
+                self.emit_event(
+                    HyperlockEvent::SessionStopped,
+                    TimerPhase::Idle,
+                    Some(block_idx),
+                    elapsed,
+                );
                 Some(TimerEvent::ReturnedToIdle)
             }
             TimerCommand::Tick { idle_duration_ms } => {
@@ -409,6 +547,14 @@ impl TimerEngine {
                 {
                     self.awaiting_decision_elapsed_secs = 0;
                     self.enter_flow_extension();
+                    let block_idx = self.active_cycle_block_index();
+                    let max_secs = self.config.max_flow_extension_mins.saturating_mul(60);
+                    self.emit_event(
+                        HyperlockEvent::FlowEntered,
+                        TimerPhase::Flow,
+                        Some(block_idx),
+                        max_secs,
+                    );
                     Some(TimerEvent::EnteredFlowExtension)
                 } else {
                     None
@@ -426,17 +572,39 @@ impl TimerEngine {
                     self.completed_focus_blocks = self.completed_focus_blocks.saturating_add(1);
                     self.focus_block_counted_this_session = true;
                     let next_break = self.next_break_kind();
+                    let block_idx = self.active_cycle_block_index();
                     self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
+                    self.emit_event(
+                        HyperlockEvent::SessionCompleted,
+                        TimerPhase::Focus,
+                        Some(block_idx),
+                        total_secs,
+                    );
                     match self.config.end_of_focus {
                         EndOfFocusMode::AskInPill => {
                             self.state = TimerState::AwaitingDecision { next_break };
                         }
                         EndOfFocusMode::AutoBreak => {
                             self.enter_break(next_break);
+                            let break_secs =
+                                self.break_duration_mins(next_break).saturating_mul(60);
+                            self.emit_event(
+                                HyperlockEvent::BreakStarted,
+                                phase_for_break(next_break),
+                                Some(block_idx),
+                                break_secs,
+                            );
                         }
                         EndOfFocusMode::AutoFlow => {
                             self.enter_flow_extension();
+                            let max_secs = self.config.max_flow_extension_mins.saturating_mul(60);
+                            self.emit_event(
+                                HyperlockEvent::FlowEntered,
+                                TimerPhase::Flow,
+                                Some(block_idx),
+                                max_secs,
+                            );
                         }
                     }
                     Some(TimerEvent::FocusCompleted { next_break })
@@ -494,6 +662,11 @@ impl TimerEngine {
         idle_duration_ms: Option<u64>,
     ) -> Option<TimerEvent> {
         self.break_elapsed_secs = self.break_elapsed_secs.saturating_add(1);
+        let break_phase = if is_long {
+            TimerPhase::LongBreak
+        } else {
+            TimerPhase::ShortBreak
+        };
 
         if self.config.strict_break_mode
             && self.break_elapsed_secs > self.config.strict_break_grace_secs
@@ -513,16 +686,30 @@ impl TimerEngine {
                         total_secs,
                     }
                 };
+                let block_idx = self.active_cycle_block_index();
+                self.emit_event(
+                    HyperlockEvent::StrictBreakReset,
+                    break_phase,
+                    Some(block_idx),
+                    total_secs,
+                );
                 return Some(TimerEvent::StrictBreakReset);
             }
         }
 
         let next_remaining = remaining_secs.saturating_sub(1);
         if next_remaining == 0 {
+            let block_idx = self.active_cycle_block_index();
             self.focus_block_counted_this_session = false;
             self.break_elapsed_secs = 0;
             self.break_reset_cooldown_secs = 0;
             self.state = TimerState::Idle;
+            self.emit_event(
+                HyperlockEvent::SessionCompleted,
+                break_phase,
+                Some(block_idx),
+                total_secs,
+            );
             Some(TimerEvent::BreakCompleted)
         } else {
             self.state = if is_long {
@@ -563,6 +750,13 @@ impl TimerEngine {
                 total_secs,
             },
         };
+    }
+}
+
+const fn phase_for_break(kind: BreakKind) -> TimerPhase {
+    match kind {
+        BreakKind::Short => TimerPhase::ShortBreak,
+        BreakKind::Long => TimerPhase::LongBreak,
     }
 }
 
@@ -1087,5 +1281,128 @@ mod tests {
             Some(TimerEvent::EnteredFlowExtension)
         );
         assert!(matches!(engine.state(), TimerState::FlowExtension { .. }));
+    }
+
+    #[derive(Default)]
+    struct MockEventSink {
+        events: std::sync::Mutex<Vec<EventPayload>>,
+    }
+
+    impl MockEventSink {
+        fn snapshot(&self) -> Vec<EventPayload> {
+            self.events.lock().map(|g| g.clone()).unwrap_or_default()
+        }
+
+        fn clear(&self) {
+            if let Ok(mut g) = self.events.lock() {
+                g.clear();
+            }
+        }
+    }
+
+    impl EventSink for MockEventSink {
+        fn emit(&self, payload: EventPayload) {
+            if let Ok(mut g) = self.events.lock() {
+                g.push(payload);
+            }
+        }
+    }
+
+    #[test]
+    fn timer_engine_emits_events_across_lifecycle_transitions() {
+        let sink = Arc::new(MockEventSink::default());
+        let cfg = TimerConfig {
+            focus_duration_mins: 1,
+            short_break_mins: 1,
+            long_break_mins: 2,
+            max_flow_extension_mins: 5,
+            end_of_focus: EndOfFocusMode::AskInPill,
+            strict_break_mode: true,
+            strict_break_grace_secs: 2,
+            long_break_interval: 4,
+        };
+        let mut engine = TimerEngine::new(cfg, LockLevel::Level1).with_event_sink(sink.clone());
+
+        engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+        for _ in 0..60 {
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: None,
+            });
+        }
+        engine.handle(TimerCommand::ContinueFlow);
+        engine.handle(TimerCommand::FinishToBreak);
+
+        // Advance past strict break grace (2s) with idle -> active input triggers strict_break_reset
+        for _ in 0..2 {
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(5_000),
+            });
+        }
+        engine.handle(TimerCommand::Tick {
+            idle_duration_ms: Some(100),
+        });
+        engine.handle(TimerCommand::SkipBreak);
+
+        let recorded = sink.snapshot();
+        let names: Vec<HyperlockEvent> = recorded.iter().map(|e| e.event).collect();
+        assert_eq!(
+            names,
+            vec![
+                HyperlockEvent::FocusStarted,
+                HyperlockEvent::SessionCompleted,
+                HyperlockEvent::FlowEntered,
+                HyperlockEvent::BreakStarted,
+                HyperlockEvent::StrictBreakReset,
+                HyperlockEvent::SessionStopped,
+            ]
+        );
+        assert_eq!(recorded[0].phase, TimerPhase::Focus);
+        assert_eq!(recorded[0].block_index, Some(1));
+        assert_eq!(recorded[0].duration_sec, 60);
+        assert_eq!(recorded[1].phase, TimerPhase::Focus);
+        assert_eq!(recorded[1].block_index, Some(1));
+        assert_eq!(recorded[2].phase, TimerPhase::Flow);
+        assert_eq!(recorded[3].phase, TimerPhase::ShortBreak);
+        assert_eq!(recorded[4].phase, TimerPhase::ShortBreak);
+        assert_eq!(recorded[5].phase, TimerPhase::Idle);
+
+        // Also check AutoBreak + BreakCompleted sequence on block 2
+        sink.clear();
+        let mut auto_cfg = engine.config().clone();
+        auto_cfg.end_of_focus = EndOfFocusMode::AutoBreak;
+        auto_cfg.strict_break_mode = false;
+        engine.update_config(auto_cfg);
+
+        engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level2,
+        });
+        for _ in 0..60 {
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: None,
+            });
+        }
+        for _ in 0..60 {
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: None,
+            });
+        }
+
+        let auto_recorded = sink.snapshot();
+        let auto_names: Vec<HyperlockEvent> = auto_recorded.iter().map(|e| e.event).collect();
+        assert_eq!(
+            auto_names,
+            vec![
+                HyperlockEvent::FocusStarted,
+                HyperlockEvent::SessionCompleted,
+                HyperlockEvent::BreakStarted,
+                HyperlockEvent::SessionCompleted,
+            ]
+        );
+        assert_eq!(auto_recorded[0].block_index, Some(2));
+        assert_eq!(auto_recorded[3].phase, TimerPhase::ShortBreak);
     }
 }

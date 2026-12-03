@@ -8,8 +8,9 @@ pub use db::{
     NewFrictionLog, RuleType, SessionRecord,
 };
 pub use settings::{
-    default_config_path, parse_hex_rgb, AppConfig, BubbleAnchor, CustomStateColors,
-    EndOfFocusAction, LanguagePreference, StatePalette, ThemePreference,
+    default_config_path, parse_hex_rgb, validate_webhook_url, AppConfig, BubbleAnchor,
+    CustomStateColors, EndOfFocusAction, IntegrationsConfig, LanguagePreference, StatePalette,
+    ThemePreference, WebhookConfig,
 };
 
 #[derive(Debug, Error)]

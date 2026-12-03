@@ -2092,6 +2092,7 @@ dependencies = [
  "dirs 5.0.1",
  "rand 0.8.8",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

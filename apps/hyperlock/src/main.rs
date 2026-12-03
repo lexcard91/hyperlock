@@ -9,6 +9,7 @@ mod theme;
 mod ui;
 mod updater;
 mod views;
+mod webhooks;
 
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::GlobalHotKeyManager;

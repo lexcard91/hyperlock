@@ -9,17 +9,19 @@ use iced::{
 };
 
 use hyperlock_config::{
-    parse_hex_rgb, BubbleAnchor, EndOfFocusAction, LanguagePreference, StatePalette,
-    ThemePreference,
+    parse_hex_rgb, validate_webhook_url, BubbleAnchor, EndOfFocusAction, LanguagePreference,
+    StatePalette, ThemePreference,
 };
-use hyperlock_core::{RuleKind, RuleMode};
+use hyperlock_core::{HyperlockEvent, RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
 
-use crate::app::{ConfigTab, HyperlockApp, Message, StateColorSlot, TimelineSegment};
+use crate::app::{
+    ConfigTab, HyperlockApp, Message, StateColorSlot, TimelineSegment, WebhookTestStatus,
+};
 use crate::i18n::{
-    fmt_about_available, fmt_about_downloaded_in, fmt_about_downloading, fmt_about_install_tag,
-    fmt_about_up_to_date, fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version, strings,
-    Lang,
+    event_label, fmt_about_available, fmt_about_downloaded_in, fmt_about_downloading,
+    fmt_about_install_tag, fmt_about_up_to_date, fmt_sidebar_downloading, fmt_sidebar_ready,
+    fmt_sidebar_version, strings, Lang,
 };
 use crate::rules_io::QuickPack;
 use crate::theme::{
@@ -101,6 +103,15 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             palette,
         ),
         sidebar_item(
+            ConfigTab::Integrations,
+            s.tab_integrations,
+            IconKind::Plug,
+            false,
+            s.badge_new,
+            app.config_tab,
+            palette,
+        ),
+        sidebar_item(
             ConfigTab::About,
             s.tab_about,
             IconKind::Info,
@@ -131,6 +142,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         ConfigTab::Focus => focus_tab(app, palette),
         ConfigTab::Blocks => blocks_tab(app, palette),
         ConfigTab::Appearance => appearance_tab(app, palette),
+        ConfigTab::Integrations => integrations_tab(app, palette),
         ConfigTab::About => about_tab(app, palette),
     };
 
@@ -1696,7 +1708,225 @@ fn custom_color_row<'a>(
 }
 
 // -----------------------------------------------------------------------------
-// Tab 4: Acerca de y Actualizaciones
+// Tab 4: Integraciones / Webhooks
+// -----------------------------------------------------------------------------
+
+fn integrations_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let lang = app.lang();
+    let s = strings(lang);
+    let wh = &app.config.integrations.webhook;
+
+    let header_row = container(
+        row![
+            column![
+                text(s.wh_title)
+                    .size(13)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary),
+                text(s.wh_desc)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(wh.enabled, Message::ConfigWebhookToggleEnabled, palette),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12]);
+
+    let url_trimmed = wh.url.trim();
+    let url_invalid = !url_trimmed.is_empty() && validate_webhook_url(url_trimmed).is_err();
+
+    let mut url_col = column![
+        text(s.wh_url_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input(s.wh_url_placeholder, &wh.url)
+            .on_input(Message::ConfigWebhookUrlChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5);
+
+    if url_invalid {
+        url_col = url_col.push(
+            text(s.wh_url_invalid)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.friction_accent),
+        );
+    }
+
+    let token_val = wh.auth_header.as_deref().unwrap_or("");
+    let token_col = column![
+        text(s.wh_token_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input(s.wh_token_placeholder, token_val)
+            .secure(true)
+            .on_input(Message::ConfigWebhookTokenChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5);
+
+    let inputs_block = container(column![url_col, token_col].spacing(10)).padding([10, 12]);
+
+    let mut event_pills = row![].spacing(6).align_y(Alignment::Center);
+    for ev in HyperlockEvent::ALL {
+        let checked = wh.allows_event(ev.as_str());
+        let label = event_label(lang, ev);
+        let check_fg = contrast_fg(palette.focus_accent);
+        let checkbox_box = container(if checked {
+            Element::from(icons::lucide(IconKind::Check, check_fg, 10.0))
+        } else {
+            Element::from(Space::new(Length::Fixed(10.0), Length::Fixed(10.0)))
+        })
+        .width(Length::Fixed(15.0))
+        .height(Length::Fixed(15.0))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(if checked {
+                palette.focus_accent
+            } else {
+                Color::TRANSPARENT
+            })),
+            border: Border {
+                color: if checked {
+                    palette.focus_accent
+                } else {
+                    palette.border
+                },
+                width: 1.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        });
+
+        event_pills = event_pills.push(
+            button(
+                row![
+                    checkbox_box,
+                    text(label)
+                        .size(12)
+                        .font(if checked { FONT_UI_MEDIUM } else { FONT_UI }),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([5, 9])
+            .style(outline_button_style(palette, checked))
+            .on_press(Message::ConfigWebhookToggleEvent(ev)),
+        );
+    }
+
+    let events_block = container(
+        column![
+            text(s.wh_events_lbl)
+                .size(12)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+            event_pills.wrap(),
+        ]
+        .spacing(8),
+    )
+    .padding([10, 12]);
+
+    let is_sending = matches!(app.webhook_test_status, WebhookTestStatus::Sending);
+    let mut test_btn = button(
+        row![
+            icons::lucide(IconKind::ExternalLink, palette.text_primary, 12.0),
+            text(if is_sending {
+                s.wh_testing_btn
+            } else {
+                s.wh_test_btn
+            })
+            .size(12)
+            .font(FONT_UI_MEDIUM),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([6, 11])
+    .style(outline_button_style(palette, false));
+    if !is_sending {
+        test_btn = test_btn.on_press(Message::SendWebhookTestEvent);
+    }
+
+    let feedback_el: Element<'a, Message> = match &app.webhook_test_status {
+        WebhookTestStatus::Idle => Space::with_width(Length::Fill).into(),
+        WebhookTestStatus::Sending => text(s.wh_testing_btn)
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.text_muted)
+            .into(),
+        WebhookTestStatus::Success => text(s.wh_test_ok)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.break_accent)
+            .into(),
+        WebhookTestStatus::Error(err) => text(err.as_str())
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.friction_accent)
+            .into(),
+    };
+
+    let test_row = container(
+        row![test_btn, feedback_el]
+            .spacing(10)
+            .align_y(Alignment::Center),
+    )
+    .padding([10, 12]);
+
+    let webhook_card = container(column![
+        header_row,
+        hairline(palette),
+        inputs_block,
+        hairline(palette),
+        events_block,
+        hairline(palette),
+        test_row,
+    ])
+    .width(Length::Fill)
+    .style(shadcn_card_style(palette, 10.0));
+
+    let future_note = container(
+        row![
+            icons::lucide(IconKind::Plug, palette.text_muted, 13.0),
+            text(s.wh_future_note)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([9, 12])
+    .style(capsule_style(palette, 8.0));
+
+    column![
+        section_heading(s.sec_integrations, palette),
+        webhook_card,
+        future_note,
+    ]
+    .spacing(10)
+    .into()
+}
+
+// -----------------------------------------------------------------------------
+// Tab 5: Acerca de y Actualizaciones
 // -----------------------------------------------------------------------------
 
 fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {

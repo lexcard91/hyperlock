@@ -1,5 +1,6 @@
 pub mod blocker;
 pub mod braindump;
+pub mod events;
 pub mod timer;
 
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ pub use blocker::{
     RuleMode, CHALLENGE_LEN, L1_WAIT_SECS, L3_WAIT_SECS,
 };
 pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
+pub use events::{EventPayload, EventSink, HyperlockEvent, NoopEventSink, TimerPhase};
 pub use timer::{BreakKind, EndOfFocusMode, TimerCommand, TimerConfig, TimerEngine, TimerEvent};
 
 #[derive(Debug, Error)]

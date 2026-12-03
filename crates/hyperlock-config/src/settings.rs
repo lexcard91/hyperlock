@@ -113,6 +113,96 @@ pub enum BubbleAnchor {
     BottomRight,
 }
 
+fn default_webhook_events() -> Vec<String> {
+    vec![
+        "focus_started".to_string(),
+        "flow_entered".to_string(),
+        "break_started".to_string(),
+        "session_completed".to_string(),
+        "session_stopped".to_string(),
+    ]
+}
+
+/// Validates that a webhook endpoint URL uses `http://` or `https://` with a non-empty host and no whitespace.
+pub fn validate_webhook_url(raw: &str) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Webhook URL is empty".to_string());
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err("Webhook URL cannot contain spaces".to_string());
+    }
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| "Webhook URL must start with http:// or https://".to_string())?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.starts_with(':') {
+        return Err("Webhook URL is missing a valid host".to_string());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebhookConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub auth_header: Option<String>,
+    #[serde(default = "default_webhook_events")]
+    pub events: Vec<String>,
+}
+
+impl Default for WebhookConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            auth_header: None,
+            events: default_webhook_events(),
+        }
+    }
+}
+
+impl WebhookConfig {
+    pub fn allows_event(&self, event_name: &str) -> bool {
+        self.events.iter().any(|e| e == event_name)
+    }
+
+    pub fn set_event_enabled(&mut self, event_name: &str, enabled: bool) {
+        if enabled {
+            if !self.allows_event(event_name) {
+                self.events.push(event_name.to_string());
+            }
+        } else {
+            self.events.retain(|e| e != event_name);
+        }
+    }
+
+    pub fn sanitized_bearer_header(&self) -> Option<String> {
+        let token = self.auth_header.as_deref()?.trim();
+        if token.is_empty() {
+            return None;
+        }
+        if token.len() >= 7 && token[..7].eq_ignore_ascii_case("bearer ") {
+            let suffix = token[7..].trim();
+            if suffix.is_empty() {
+                None
+            } else {
+                Some(format!("Bearer {suffix}"))
+            }
+        } else {
+            Some(format!("Bearer {token}"))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IntegrationsConfig {
+    pub webhook: WebhookConfig,
+}
+
 const fn default_true() -> bool {
     true
 }
@@ -145,6 +235,7 @@ pub struct AppConfig {
     pub language: LanguagePreference,
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
+    pub integrations: IntegrationsConfig,
 }
 
 impl Default for AppConfig {
@@ -168,6 +259,7 @@ impl Default for AppConfig {
             language: LanguagePreference::System,
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
+            integrations: IntegrationsConfig::default(),
         }
     }
 }
@@ -204,6 +296,13 @@ impl AppConfig {
         if self.brain_dump_hotkey.trim().is_empty() {
             self.brain_dump_hotkey = "Control+Shift+Space".to_string();
         }
+        self.integrations.webhook.url = self.integrations.webhook.url.trim().to_string();
+        self.integrations.webhook.auth_header = self
+            .integrations
+            .webhook
+            .auth_header
+            .map(|tok| tok.trim().to_string())
+            .filter(|tok| !tok.is_empty());
         self
     }
 
@@ -324,6 +423,7 @@ mod tests {
                 break_color: "#22C55E".to_string(),
                 paused: "#F59E0B".to_string(),
             },
+            integrations: IntegrationsConfig::default(),
         };
         custom.save_to_path(&cfg_path).expect("save custom config");
 
@@ -482,5 +582,42 @@ auto_flow_extension = false
                 toml::from_str(&format!("language = \"{raw}\"\n")).expect("parse language");
             assert_eq!(parsed.language, expected);
         }
+    }
+
+    #[test]
+    fn webhook_config_toml_roundtrips_and_handles_legacy_configs() {
+        let legacy: AppConfig = toml::from_str("focus_duration_mins = 45\n").expect("legacy cfg");
+        assert!(!legacy.integrations.webhook.enabled);
+        assert!(legacy.integrations.webhook.url.is_empty());
+        assert!(legacy.integrations.webhook.auth_header.is_none());
+        assert!(legacy.integrations.webhook.allows_event("focus_started"));
+
+        let parsed = toml::from_str::<AppConfig>(
+            r#"
+[integrations.webhook]
+enabled = true
+url = "  https://hooks.example.com/events  "
+auth_header = "  my-secret  "
+events = ["focus_started", "brain_dump_saved"]
+"#,
+        )
+        .expect("parse webhook section")
+        .normalized();
+
+        assert!(parsed.integrations.webhook.enabled);
+        assert_eq!(
+            parsed.integrations.webhook.url,
+            "https://hooks.example.com/events"
+        );
+        assert_eq!(
+            parsed
+                .integrations
+                .webhook
+                .sanitized_bearer_header()
+                .as_deref(),
+            Some("Bearer my-secret")
+        );
+        assert!(parsed.integrations.webhook.allows_event("brain_dump_saved"));
+        assert!(!parsed.integrations.webhook.allows_event("break_started"));
     }
 }
