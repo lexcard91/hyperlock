@@ -30,6 +30,7 @@ pub enum SubscriptionEvent {
     },
     WindowUnfocused(window::Id),
     WindowClosed(window::Id),
+    WindowMoved(window::Id, iced::Point),
     UpdateCheckTick,
     Mqtt(MqttBridgeEvent),
 }
@@ -91,6 +92,9 @@ fn window_events_subscription() -> Subscription<SubscriptionEvent> {
             Some(SubscriptionEvent::WindowUnfocused(id))
         }
         iced::Event::Window(window::Event::Closed) => Some(SubscriptionEvent::WindowClosed(id)),
+        iced::Event::Window(window::Event::Moved(point)) => {
+            Some(SubscriptionEvent::WindowMoved(id, point))
+        }
         _ => None,
     })
 }

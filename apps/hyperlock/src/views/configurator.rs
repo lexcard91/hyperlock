@@ -9,8 +9,8 @@ use iced::{
 };
 
 use hyperlock_config::{
-    parse_hex_rgb, validate_webhook_url, BubbleAnchor, EndOfFocusAction, LanguagePreference,
-    StatePalette, ThemePreference,
+    parse_hex_rgb, validate_webhook_url, BubbleAnchor, BubblePlacement, EndOfFocusAction,
+    LanguagePreference, StatePalette, ThemePreference,
 };
 use hyperlock_core::{HyperlockEvent, RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
@@ -1223,6 +1223,62 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     )
     .padding([10, 12]);
 
+    let active_anchor = match app.config.bubble_placement {
+        BubblePlacement::Anchor(anchor) => Some(anchor),
+        BubblePlacement::Free { .. } => None,
+    };
+
+    let anchor_status_widget: Element<'_, Message> = if let Some(anchor) = active_anchor {
+        text(anchor_label(anchor, lang))
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_muted)
+            .into()
+    } else {
+        container(
+            text(s.anchor_free_position)
+                .size(11)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_muted),
+        )
+        .padding([2, 8])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(palette.muted_bg)),
+            border: Border {
+                color: palette.border,
+                width: 1.0,
+                radius: 999.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+    };
+
+    let magnetic_snap_row = container(
+        row![
+            column![
+                text(s.lbl_magnetic_snap)
+                    .size(13)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                text(s.desc_magnetic_snap)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(
+                app.config.magnetic_snap,
+                Message::ConfigToggleMagneticSnap,
+                palette,
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12]);
+
     let anchor_card = container(column![
         container(
             column![
@@ -1232,10 +1288,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_primary),
                     Space::with_width(Length::Fill),
-                    text(anchor_label(app.config.bubble_anchor, lang))
-                        .size(12)
-                        .font(FONT_UI_MEDIUM)
-                        .color(palette.text_muted),
+                    anchor_status_widget,
                 ]
                 .align_y(Alignment::Center),
                 column![
@@ -1243,40 +1296,19 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                         anchor_screen_card(
                             s.anchor_short_tl,
                             BubbleAnchor::TopLeft,
-                            app.config.bubble_anchor,
+                            active_anchor,
                             palette,
                         ),
                         anchor_screen_card(
                             s.anchor_short_tc,
                             BubbleAnchor::TopCenter,
-                            app.config.bubble_anchor,
+                            active_anchor,
                             palette,
                         ),
                         anchor_screen_card(
                             s.anchor_short_tr,
                             BubbleAnchor::TopRight,
-                            app.config.bubble_anchor,
-                            palette,
-                        ),
-                    ]
-                    .spacing(8),
-                    row![
-                        anchor_screen_card(
-                            s.anchor_short_ml,
-                            BubbleAnchor::MiddleLeft,
-                            app.config.bubble_anchor,
-                            palette,
-                        ),
-                        anchor_screen_card(
-                            s.anchor_short_auto,
-                            BubbleAnchor::Auto,
-                            app.config.bubble_anchor,
-                            palette,
-                        ),
-                        anchor_screen_card(
-                            s.anchor_short_mr,
-                            BubbleAnchor::MiddleRight,
-                            app.config.bubble_anchor,
+                            active_anchor,
                             palette,
                         ),
                     ]
@@ -1285,19 +1317,19 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                         anchor_screen_card(
                             s.anchor_short_bl,
                             BubbleAnchor::BottomLeft,
-                            app.config.bubble_anchor,
+                            active_anchor,
                             palette,
                         ),
                         anchor_screen_card(
                             s.anchor_short_bc,
                             BubbleAnchor::BottomCenter,
-                            app.config.bubble_anchor,
+                            active_anchor,
                             palette,
                         ),
                         anchor_screen_card(
                             s.anchor_short_br,
                             BubbleAnchor::BottomRight,
-                            app.config.bubble_anchor,
+                            active_anchor,
                             palette,
                         ),
                     ]
@@ -1308,6 +1340,8 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             .spacing(10),
         )
         .padding([12, 12]),
+        hairline(palette),
+        magnetic_snap_row,
         hairline(palette),
         always_on_top_row,
     ])
@@ -2751,18 +2785,9 @@ impl canvas::Program<Message> for TimelineBar {
 fn anchor_label(anchor: BubbleAnchor, lang: Lang) -> &'static str {
     let s = strings(lang);
     match anchor {
-        BubbleAnchor::Auto => {
-            if cfg!(target_os = "macos") {
-                s.anchor_full_auto_mac
-            } else {
-                s.anchor_full_auto_other
-            }
-        }
         BubbleAnchor::TopLeft => s.anchor_full_tl,
         BubbleAnchor::TopCenter => s.anchor_full_tc,
         BubbleAnchor::TopRight => s.anchor_full_tr,
-        BubbleAnchor::MiddleLeft => s.anchor_full_ml,
-        BubbleAnchor::MiddleRight => s.anchor_full_mr,
         BubbleAnchor::BottomLeft => s.anchor_full_bl,
         BubbleAnchor::BottomCenter => s.anchor_full_bc,
         BubbleAnchor::BottomRight => s.anchor_full_br,
@@ -2772,10 +2797,10 @@ fn anchor_label(anchor: BubbleAnchor, lang: Lang) -> &'static str {
 fn anchor_screen_card<'a>(
     label: &'static str,
     anchor: BubbleAnchor,
-    active: BubbleAnchor,
+    active: Option<BubbleAnchor>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let selected = anchor == active;
+    let selected = active == Some(anchor);
     let check_fg = contrast_fg(palette.focus_accent);
 
     let label_widget = text(label)
@@ -2992,35 +3017,47 @@ impl canvas::Program<Message> for AnchorPreviewCanvas {
                 .with_color(self.palette.border),
         );
 
-        // 4) Miniature Hyperlock Focus Bubble pill docked at this anchor position
-        let effective = match self.card_anchor {
-            BubbleAnchor::Auto => {
-                if cfg!(target_os = "macos") {
-                    BubbleAnchor::TopRight
-                } else {
-                    BubbleAnchor::BottomRight
-                }
-            }
-            other => other,
-        };
-
+        // 4) Draw 6 magnetic snap indicator points (4 corners + top center + bottom center)
         let pill_w = 34.0_f32;
         let pill_h = 9.0_f32;
         let edge_x = 4.5_f32;
         let edge_top = 8.0_f32;
         let edge_bottom = 4.5_f32;
 
-        let (px, py) = match effective {
+        let magnetic_points = [
+            (edge_x + 4.0, edge_top + pill_h / 2.0),
+            (w / 2.0, edge_top + pill_h / 2.0),
+            (w - edge_x - 4.0, edge_top + pill_h / 2.0),
+            (edge_x + 4.0, h - edge_bottom - pill_h / 2.0),
+            (w / 2.0, h - edge_bottom - pill_h / 2.0),
+            (w - edge_x - 4.0, h - edge_bottom - pill_h / 2.0),
+        ];
+        let snap_dot_color = if self.palette.is_dark {
+            Color {
+                a: 0.28,
+                ..Color::WHITE
+            }
+        } else {
+            Color {
+                a: 0.24,
+                ..Color::BLACK
+            }
+        };
+        for (mx, my) in magnetic_points {
+            frame.fill(
+                &canvas::Path::circle(Point::new(mx, my), 1.35),
+                snap_dot_color,
+            );
+        }
+
+        // 5) Miniature Hyperlock Focus Bubble pill docked at this anchor position
+        let (px, py) = match self.card_anchor {
             BubbleAnchor::TopLeft => (edge_x, edge_top),
             BubbleAnchor::TopCenter => ((w - pill_w) / 2.0, edge_top),
             BubbleAnchor::TopRight => (w - pill_w - edge_x, edge_top),
-            BubbleAnchor::MiddleLeft => (edge_x, (h - pill_h) / 2.0 + 1.0),
-            BubbleAnchor::MiddleRight => (w - pill_w - edge_x, (h - pill_h) / 2.0 + 1.0),
             BubbleAnchor::BottomLeft => (edge_x, h - pill_h - edge_bottom),
             BubbleAnchor::BottomCenter => ((w - pill_w) / 2.0, h - pill_h - edge_bottom),
-            BubbleAnchor::BottomRight | BubbleAnchor::Auto => {
-                (w - pill_w - edge_x, h - pill_h - edge_bottom)
-            }
+            BubbleAnchor::BottomRight => (w - pill_w - edge_x, h - pill_h - edge_bottom),
         };
 
         let pill_path = canvas::Path::rounded_rectangle(
@@ -3067,27 +3104,6 @@ impl canvas::Program<Message> for AnchorPreviewCanvas {
             0.6.into(),
         );
         frame.fill(&horizon_strip, self.palette.focus_accent);
-
-        if self.card_anchor == BubbleAnchor::Auto {
-            let badge_w = 18.0_f32;
-            let badge_h = 8.0_f32;
-            let badge = canvas::Path::rounded_rectangle(
-                Point::new((w - badge_w) / 2.0, h - badge_h - 4.0),
-                Size::new(badge_w, badge_h),
-                4.0.into(),
-            );
-            frame.fill(&badge, pill_bg);
-            frame.fill_text(canvas::Text {
-                content: "OS".to_string(),
-                position: Point::new(w / 2.0, h - badge_h / 2.0 - 4.0),
-                color: self.palette.text_primary,
-                size: 6.5.into(),
-                font: FONT_UI_SEMIBOLD,
-                horizontal_alignment: Horizontal::Center,
-                vertical_alignment: Vertical::Center,
-                ..canvas::Text::default()
-            });
-        }
 
         vec![frame.into_geometry()]
     }

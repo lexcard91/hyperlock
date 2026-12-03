@@ -32,17 +32,20 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         _ => active_pill_view(app, window_id, strict_reset_active, palette),
     };
 
-    container(body)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(bubble_shell_style(
-            palette,
-            8.0,
-            level,
-            awaiting_decision,
-            strict_reset_active,
-        ))
-        .into()
+    mouse_area(
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(bubble_shell_style(
+                palette,
+                8.0,
+                level,
+                awaiting_decision,
+                strict_reset_active,
+            )),
+    )
+    .on_press(Message::DragWindow(window_id))
+    .into()
 }
 
 fn awaiting_decision_pill_view<'a>(

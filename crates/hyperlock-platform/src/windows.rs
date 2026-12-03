@@ -19,6 +19,9 @@ use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
+use windows_sys::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+};
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ,
@@ -28,11 +31,14 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE,
-    SPI_GETWORKAREA, SW_MINIMIZE, WS_EX_TOOLWINDOW,
+    MONITORINFOF_PRIMARY, SPI_GETWORKAREA, SW_MINIMIZE, WS_EX_TOOLWINDOW,
 };
 
 use crate::chime::{chime_wav_bytes, ChimeKind};
@@ -40,7 +46,9 @@ use crate::dnd::{
     core_audio_restore_target, default_dnd_state_path, recover_pending_with, remove_recovery_file,
     DndSnapshot,
 };
-use crate::{lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, WorkArea};
+use crate::{
+    lookup_process_name, ActiveWindowInfo, MonitorWorkArea, OpenAppInfo, PlatformProvider, WorkArea,
+};
 
 pub struct WindowsPlatform {
     dnd_snapshot: Mutex<Option<DndSnapshot>>,
@@ -330,6 +338,83 @@ impl PlatformProvider for WindowsPlatform {
         } else {
             None
         }
+    }
+
+    fn list_monitor_work_areas(&self) -> Vec<MonitorWorkArea> {
+        unsafe extern "system" fn enum_monitors_proc(
+            hmonitor: HMONITOR,
+            _hdc: HDC,
+            _lprect: *mut RECT,
+            lparam: LPARAM,
+        ) -> BOOL {
+            if lparam == 0 {
+                return 0;
+            }
+            // SAFETY: `MONITORINFO` is POD and `cbSize` is initialized before `GetMonitorInfoW`.
+            let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            // SAFETY: `hmonitor` is provided by `EnumDisplayMonitors` and `info` points to initialized memory.
+            if unsafe { GetMonitorInfoW(hmonitor, &raw mut info) } != 0 {
+                let rc = info.rcWork;
+                if rc.right > rc.left && rc.bottom > rc.top {
+                    let mut dpi_x: u32 = 96;
+                    let mut dpi_y: u32 = 96;
+                    // SAFETY: `dpi_x` and `dpi_y` are valid stack locals for `GetDpiForMonitor`.
+                    let hr = unsafe {
+                        GetDpiForMonitor(
+                            hmonitor,
+                            MDT_EFFECTIVE_DPI,
+                            &raw mut dpi_x,
+                            &raw mut dpi_y,
+                        )
+                    };
+                    let scale = if hr == 0 && dpi_x > 0 {
+                        (dpi_x as f32) / 96.0
+                    } else {
+                        1.0
+                    };
+                    let safe_scale = if scale.is_finite() && scale > 0.0 {
+                        scale
+                    } else {
+                        1.0
+                    };
+                    // SAFETY: `lparam` is a non-null pointer to `Vec<MonitorWorkArea>` valid for the duration of `EnumDisplayMonitors`.
+                    let areas = unsafe { &mut *(lparam as *mut Vec<MonitorWorkArea>) };
+                    areas.push(MonitorWorkArea {
+                        x: (rc.left as f32) / safe_scale,
+                        y: (rc.top as f32) / safe_scale,
+                        width: ((rc.right - rc.left) as f32) / safe_scale,
+                        height: ((rc.bottom - rc.top) as f32) / safe_scale,
+                        is_primary: (info.dwFlags & MONITORINFOF_PRIMARY) != 0,
+                    });
+                }
+            }
+            1
+        }
+
+        let mut areas: Vec<MonitorWorkArea> = Vec::new();
+        let lparam = (&raw mut areas) as LPARAM;
+        // SAFETY: `enum_monitors_proc` matches `MONITORENUMPROC` and `areas` lives until `EnumDisplayMonitors` returns.
+        unsafe {
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                Some(enum_monitors_proc),
+                lparam,
+            );
+        }
+        if areas.is_empty() {
+            if let Some(primary) = self.primary_work_area() {
+                areas.push(MonitorWorkArea::from(primary));
+            }
+        }
+        areas
+    }
+
+    fn is_primary_mouse_button_down(&self) -> Option<bool> {
+        // SAFETY: `GetAsyncKeyState` accepts a virtual key code (`VK_LBUTTON`).
+        let state = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } as u16;
+        Some((state & 0x8000) != 0)
     }
 
     fn system_accent_color(&self) -> Option<(u8, u8, u8)> {

@@ -2,6 +2,7 @@ pub mod chime;
 pub mod dnd;
 pub mod guard;
 mod pipe_client;
+pub mod snap;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -18,6 +19,10 @@ use raw_window_handle::HasWindowHandle;
 pub use chime::ChimeKind;
 pub use guard::{
     has_orphaned_hosts_block, recover_orphaned_hosts_if_present, ActiveLockGuard, HostsApplier,
+};
+pub use snap::{
+    anchor_point_in_monitor, resolve_bubble_placement, resolve_startup_position,
+    select_target_monitor, SnapResolution,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +44,27 @@ pub struct WorkArea {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MonitorWorkArea {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub is_primary: bool,
+}
+
+impl From<WorkArea> for MonitorWorkArea {
+    fn from(w: WorkArea) -> Self {
+        Self {
+            x: w.x,
+            y: w.y,
+            width: w.width,
+            height: w.height,
+            is_primary: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,6 +90,14 @@ pub trait PlatformProvider: Send + Sync {
     fn apply_skip_taskbar(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
+    fn list_monitor_work_areas(&self) -> Vec<MonitorWorkArea> {
+        self.primary_work_area()
+            .map(|w| vec![MonitorWorkArea::from(w)])
+            .unwrap_or_default()
+    }
+    fn is_primary_mouse_button_down(&self) -> Option<bool> {
+        None
+    }
     fn system_accent_color(&self) -> Option<(u8, u8, u8)>;
     fn supports_global_hotkeys(&self) -> bool {
         true

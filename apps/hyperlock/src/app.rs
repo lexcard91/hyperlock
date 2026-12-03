@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use hyperlock_config::{
     default_config_path, default_db_path, validate_webhook_url, AppConfig, BlockRuleRecord,
-    BubbleAnchor, Database, EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule,
-    NewFrictionLog, RuleType, SessionRecord, StatePalette, ThemePreference,
+    BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference, ListMode,
+    NewBlockRule, NewFrictionLog, RuleType, SessionRecord, StatePalette, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -25,8 +25,10 @@ use hyperlock_core::{
     TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
-    default_platform_provider, open_path_in_os, open_url_in_os, recover_orphaned_hosts_if_present,
-    ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider, ServiceStatus,
+    anchor_point_in_monitor, default_platform_provider, open_path_in_os, open_url_in_os,
+    recover_orphaned_hosts_if_present, resolve_bubble_placement, resolve_startup_position,
+    select_target_monitor, ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider,
+    ServiceStatus,
 };
 
 use crate::diagnostics::{
@@ -173,6 +175,7 @@ pub enum Message {
     ConfigStatePaletteChanged(StatePalette),
     ConfigCustomColorChanged(StateColorSlot, String),
     ConfigBubbleAnchorChanged(BubbleAnchor),
+    ConfigToggleMagneticSnap,
     ConfigToggleAlwaysOnTopByDefault,
     ConfigWebhookToggleEnabled,
     ConfigWebhookUrlChanged(String),
@@ -231,6 +234,18 @@ pub enum Message {
     OrphanedHostsRecovered(Result<bool, String>),
     WindowPrepared,
     BubbleScaleFactorChanged(f32),
+    DragSettleCheck(u64),
+    SnapAnimationStep(u64, u8),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BubbleSnapAnimation {
+    pub id: u64,
+    pub start: Point,
+    pub target: Point,
+    pub final_placement: BubblePlacement,
+    pub anchor_hint: BubbleAnchor,
+    pub total_steps: u8,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -263,6 +278,11 @@ pub struct HyperlockApp {
     pub bubble_shown_at: Option<Instant>,
     pub bubble_hidden_by_blur_at: Option<Instant>,
     pub bubble_scale_factor: f32,
+    pub bubble_position: Option<Point>,
+    pub bubble_drag_seq: u64,
+    pub bubble_snap_anim: Option<BubbleSnapAnimation>,
+    pub last_programmatic_bubble_move: Option<(Point, Instant)>,
+    pub bubble_drag_active: bool,
     pub is_pinned: bool,
 
     pub configurator_window: Option<window::Id>,
@@ -395,6 +415,11 @@ impl HyperlockApp {
             bubble_shown_at: None,
             bubble_hidden_by_blur_at: None,
             bubble_scale_factor: 1.0,
+            bubble_position: None,
+            bubble_drag_seq: 0,
+            bubble_snap_anim: None,
+            last_programmatic_bubble_move: None,
+            bubble_drag_active: false,
             is_pinned: initial_pinned,
             configurator_window: None,
             config_tab: ConfigTab::Focus,
@@ -495,7 +520,14 @@ impl HyperlockApp {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Subscription(sub) => self.handle_subscription(sub),
-            Message::DragWindow(id) => window::drag(id),
+            Message::DragWindow(id) => {
+                if Some(id) == self.bubble_window {
+                    self.bubble_snap_anim = None;
+                    self.bubble_drag_active = true;
+                    self.bubble_drag_seq = self.bubble_drag_seq.wrapping_add(1);
+                }
+                window::drag(id)
+            }
             Message::BubbleHovered(hovered) => {
                 self.bubble_hovered = hovered;
                 Task::none()
@@ -753,14 +785,58 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::ConfigBubbleAnchorChanged(anchor) => {
+                let placement = BubblePlacement::Anchor(anchor);
                 self.config.bubble_anchor = anchor;
+                self.config.bubble_placement = placement;
                 let _ = self.config.save();
+
                 if let Some(id) = self.bubble_window {
-                    return Task::batch([
-                        window::get_scale_factor(id).map(Message::BubbleScaleFactorChanged),
-                        self.sync_bubble_geometry(),
-                    ]);
+                    let monitors = self.platform.list_monitor_work_areas();
+                    if monitors.is_empty() {
+                        return Task::batch([
+                            window::get_scale_factor(id).map(Message::BubbleScaleFactorChanged),
+                            self.sync_bubble_geometry(),
+                        ]);
+                    }
+                    let current_pos = self.bubble_position.unwrap_or_else(|| {
+                        let startup = resolve_startup_position(
+                            &placement,
+                            (BUBBLE_WIDTH, BUBBLE_HEIGHT),
+                            &monitors,
+                            self.config.edge_margin_px,
+                        );
+                        Point::new(startup.0, startup.1)
+                    });
+                    if let Some(monitor) = select_target_monitor(
+                        (current_pos.x, current_pos.y),
+                        (BUBBLE_WIDTH, BUBBLE_HEIGHT),
+                        &monitors,
+                    ) {
+                        let (tx, ty) = anchor_point_in_monitor(
+                            anchor,
+                            monitor,
+                            (BUBBLE_WIDTH, BUBBLE_HEIGHT),
+                            self.config.edge_margin_px,
+                        );
+                        let target = Point::new(tx, ty);
+                        if self.bubble_visible {
+                            return Task::batch([
+                                window::get_scale_factor(id).map(Message::BubbleScaleFactorChanged),
+                                self.start_snap_animation(current_pos, target, placement, anchor),
+                            ]);
+                        }
+                        return Task::batch([
+                            window::get_scale_factor(id).map(Message::BubbleScaleFactorChanged),
+                            self.move_bubble_programmatic(id, target),
+                        ]);
+                    }
                 }
+                Task::none()
+            }
+            Message::ConfigToggleMagneticSnap => {
+                self.config.magnetic_snap = !self.config.magnetic_snap;
+                let _ = self.config.save();
+                self.set_status_banner(strings(self.lang()).footer_autosaved);
                 Task::none()
             }
             Message::ConfigToggleAlwaysOnTopByDefault => {
@@ -1407,12 +1483,53 @@ impl HyperlockApp {
             }
             Message::WindowPrepared => Task::none(),
             Message::BubbleScaleFactorChanged(scale) => {
-                let valid = scale.max(0.5);
-                if (self.bubble_scale_factor - valid).abs() > 0.01 {
-                    self.bubble_scale_factor = valid;
-                    return self.sync_bubble_geometry();
-                }
+                self.bubble_scale_factor = scale.max(0.5);
                 Task::none()
+            }
+            Message::DragSettleCheck(seq) => {
+                if seq != self.bubble_drag_seq
+                    || !self.bubble_drag_active
+                    || self.bubble_window.is_none()
+                    || !self.bubble_visible
+                {
+                    return Task::none();
+                }
+                if self.platform.is_primary_mouse_button_down() == Some(true) {
+                    return Task::perform(
+                        tokio::time::sleep(Duration::from_millis(80)),
+                        move |_| Message::DragSettleCheck(seq),
+                    );
+                }
+                self.bubble_drag_active = false;
+                let Some(current) = self.bubble_position else {
+                    return Task::none();
+                };
+                let monitors = self.platform.list_monitor_work_areas();
+                if monitors.is_empty() {
+                    let fallback = BubblePlacement::Free {
+                        x: current.x.max(4.0),
+                        y: current.y.max(4.0),
+                    };
+                    self.commit_bubble_placement(fallback, self.config.bubble_anchor);
+                    return Task::none();
+                }
+                let resolution = resolve_bubble_placement(
+                    (current.x, current.y),
+                    (BUBBLE_WIDTH, BUBBLE_HEIGHT),
+                    &monitors,
+                    self.config.edge_margin_px,
+                    self.config.snap_threshold_px,
+                    self.config.magnetic_snap,
+                );
+                let target = Point::new(resolution.x, resolution.y);
+                let anchor_hint = match resolution.placement {
+                    BubblePlacement::Anchor(anchor) => anchor,
+                    BubblePlacement::Free { .. } => self.config.bubble_anchor,
+                };
+                self.start_snap_animation(current, target, resolution.placement, anchor_hint)
+            }
+            Message::SnapAnimationStep(anim_id, step) => {
+                self.handle_snap_animation_step(anim_id, step)
             }
         }
     }
@@ -1554,11 +1671,30 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
+            SubscriptionEvent::WindowMoved(win_id, point) => {
+                if Some(win_id) != self.bubble_window || !self.bubble_visible {
+                    return Task::none();
+                }
+                if self.is_programmatic_bubble_move(point) {
+                    self.bubble_position = Some(point);
+                    return Task::none();
+                }
+                self.bubble_snap_anim = None;
+                self.bubble_position = Some(point);
+                self.bubble_drag_active = true;
+                self.bubble_drag_seq = self.bubble_drag_seq.wrapping_add(1);
+                let seq = self.bubble_drag_seq;
+                Task::perform(tokio::time::sleep(Duration::from_millis(120)), move |_| {
+                    Message::DragSettleCheck(seq)
+                })
+            }
             SubscriptionEvent::WindowClosed(win_id) => {
                 if Some(win_id) == self.bubble_window {
                     self.bubble_window = None;
                     self.bubble_visible = false;
                     self.bubble_hovered = false;
+                    self.bubble_drag_active = false;
+                    self.bubble_snap_anim = None;
                 } else if Some(win_id) == self.configurator_window {
                     self.capturing_hotkey = false;
                     self.configurator_window = None;
@@ -2141,14 +2277,14 @@ impl HyperlockApp {
         Size::new(BUBBLE_WIDTH, BUBBLE_HEIGHT)
     }
 
-    fn sync_bubble_geometry(&self) -> Task<Message> {
+    fn sync_bubble_geometry(&mut self) -> Task<Message> {
         let Some(id) = self.bubble_window else {
             return Task::none();
         };
         let size = self.current_bubble_size();
         let mut tasks = vec![window::resize(id, size)];
-        if let Some(pos) = self.compute_anchored_point() {
-            tasks.push(window::move_to(id, pos));
+        if let Some(pos) = self.compute_bubble_target_point() {
+            tasks.push(self.move_bubble_programmatic(id, pos));
         }
         Task::batch(tasks)
     }
@@ -2159,6 +2295,8 @@ impl HyperlockApp {
                 self.bubble_visible = false;
                 self.bubble_hovered = false;
                 self.bubble_hidden_by_blur_at = None;
+                self.bubble_snap_anim = None;
+                self.bubble_drag_active = false;
                 window::change_mode(id, window::Mode::Hidden)
             } else {
                 let just_blurred_by_tray_click = self
@@ -2184,8 +2322,8 @@ impl HyperlockApp {
                     window::change_level(id, level),
                     window::gain_focus(id),
                 ];
-                if let Some(pos) = self.compute_anchored_point() {
-                    tasks.push(window::move_to(id, pos));
+                if let Some(pos) = self.compute_bubble_target_point() {
+                    tasks.push(self.move_bubble_programmatic(id, pos));
                 }
                 Task::batch(tasks)
             }
@@ -2194,32 +2332,141 @@ impl HyperlockApp {
         }
     }
 
-    fn compute_anchored_point(&self) -> Option<Point> {
-        let area = self.platform.primary_work_area()?;
-        let scale = if cfg!(target_os = "macos") {
-            1.0
-        } else {
-            self.bubble_scale_factor.max(0.5)
-        };
-        let size = self.current_bubble_size();
-        Some(compute_anchor_point_for_bounds(
-            self.config.bubble_anchor,
-            area.x / scale,
-            area.y / scale,
-            area.width / scale,
-            area.height / scale,
-            size.width,
-            size.height,
-            BUBBLE_MARGIN,
-            BUBBLE_MARGIN,
-        ))
+    fn compute_bubble_target_point(&self) -> Option<Point> {
+        let monitors = self.platform.list_monitor_work_areas();
+        if monitors.is_empty() {
+            return match self.config.bubble_placement {
+                BubblePlacement::Free { x, y } => Some(Point::new(x.max(4.0), y.max(4.0))),
+                BubblePlacement::Anchor(_) => None,
+            };
+        }
+        let (x, y) = resolve_startup_position(
+            &self.config.bubble_placement,
+            (BUBBLE_WIDTH, BUBBLE_HEIGHT),
+            &monitors,
+            self.config.edge_margin_px,
+        );
+        Some(Point::new(x, y))
     }
 
-    fn bubble_window_position(&self) -> window::Position {
-        if let Some(point) = self.compute_anchored_point() {
-            return window::Position::Specific(point);
+    fn record_programmatic_bubble_move(&mut self, pos: Point) {
+        self.bubble_position = Some(pos);
+        self.last_programmatic_bubble_move = Some((pos, Instant::now()));
+    }
+
+    fn move_bubble_programmatic(&mut self, id: window::Id, pos: Point) -> Task<Message> {
+        self.record_programmatic_bubble_move(pos);
+        window::move_to(id, pos)
+    }
+
+    fn is_programmatic_bubble_move(&self, point: Point) -> bool {
+        if let Some((expected, emitted_at)) = self.last_programmatic_bubble_move {
+            if emitted_at.elapsed() < Duration::from_millis(320)
+                && (point.x - expected.x).abs() <= 2.5
+                && (point.y - expected.y).abs() <= 2.5
+            {
+                return true;
+            }
         }
-        match self.config.bubble_anchor {
+        self.bubble_snap_anim.is_some() && !self.bubble_drag_active
+    }
+
+    fn start_snap_animation(
+        &mut self,
+        start: Point,
+        target: Point,
+        final_placement: BubblePlacement,
+        anchor_hint: BubbleAnchor,
+    ) -> Task<Message> {
+        const SNAP_STEPS: u8 = 9;
+        const SNAP_STEP_MS: u64 = 15;
+
+        let dx = target.x - start.x;
+        let dy = target.y - start.y;
+        let distance = (dx * dx + dy * dy).sqrt();
+
+        let Some(id) = self.bubble_window.filter(|_| self.bubble_visible) else {
+            self.bubble_snap_anim = None;
+            self.commit_bubble_placement(final_placement, anchor_hint);
+            return Task::none();
+        };
+
+        if !distance.is_finite() || distance <= 1.0 {
+            self.bubble_snap_anim = None;
+            self.commit_bubble_placement(final_placement, anchor_hint);
+            return Task::none();
+        }
+
+        self.bubble_drag_seq = self.bubble_drag_seq.wrapping_add(1);
+        let anim_id = self.bubble_drag_seq;
+        self.bubble_snap_anim = Some(BubbleSnapAnimation {
+            id: anim_id,
+            start,
+            target,
+            final_placement,
+            anchor_hint,
+            total_steps: SNAP_STEPS,
+        });
+
+        let first_pos = ease_out_cubic_point(start, target, 1, SNAP_STEPS);
+        let move_task = self.move_bubble_programmatic(id, first_pos);
+        let next_task = Task::perform(
+            tokio::time::sleep(Duration::from_millis(SNAP_STEP_MS)),
+            move |_| Message::SnapAnimationStep(anim_id, 2),
+        );
+        Task::batch([move_task, next_task])
+    }
+
+    fn handle_snap_animation_step(&mut self, anim_id: u64, step: u8) -> Task<Message> {
+        const SNAP_STEP_MS: u64 = 15;
+
+        let Some(anim) = self.bubble_snap_anim else {
+            return Task::none();
+        };
+        if anim.id != anim_id || self.bubble_drag_active {
+            return Task::none();
+        }
+        let Some(id) = self.bubble_window.filter(|_| self.bubble_visible) else {
+            self.bubble_snap_anim = None;
+            return Task::none();
+        };
+
+        if step >= anim.total_steps {
+            self.bubble_snap_anim = None;
+            let move_task = self.move_bubble_programmatic(id, anim.target);
+            self.commit_bubble_placement(anim.final_placement, anim.anchor_hint);
+            return move_task;
+        }
+
+        let pos = ease_out_cubic_point(anim.start, anim.target, step, anim.total_steps);
+        let move_task = self.move_bubble_programmatic(id, pos);
+        let next_step = step.saturating_add(1);
+        let next_task = Task::perform(
+            tokio::time::sleep(Duration::from_millis(SNAP_STEP_MS)),
+            move |_| Message::SnapAnimationStep(anim_id, next_step),
+        );
+        Task::batch([move_task, next_task])
+    }
+
+    fn commit_bubble_placement(&mut self, placement: BubblePlacement, anchor_hint: BubbleAnchor) {
+        let placement_changed = self.config.bubble_placement != placement;
+        let anchor_changed = self.config.bubble_anchor != anchor_hint;
+        self.config.bubble_placement = placement;
+        self.config.bubble_anchor = anchor_hint;
+        if placement_changed || anchor_changed {
+            let _ = self.config.save();
+        }
+    }
+
+    fn bubble_window_position(&self) -> (window::Position, Option<Point>) {
+        if let Some(point) = self.compute_bubble_target_point() {
+            return (window::Position::Specific(point), Some(point));
+        }
+        let anchor = match self.config.bubble_placement {
+            BubblePlacement::Anchor(a) => a,
+            BubblePlacement::Free { .. } => self.config.bubble_anchor,
+        };
+        let pos = match anchor {
             BubbleAnchor::TopLeft => window::Position::SpecificWith(|win, mon| {
                 compute_anchor_point_for_bounds(
                     BubbleAnchor::TopLeft,
@@ -2259,32 +2506,6 @@ impl HyperlockApp {
                     56.0,
                 )
             }),
-            BubbleAnchor::MiddleLeft => window::Position::SpecificWith(|win, mon| {
-                compute_anchor_point_for_bounds(
-                    BubbleAnchor::MiddleLeft,
-                    0.0,
-                    0.0,
-                    mon.width,
-                    mon.height,
-                    win.width,
-                    win.height,
-                    36.0,
-                    56.0,
-                )
-            }),
-            BubbleAnchor::MiddleRight => window::Position::SpecificWith(|win, mon| {
-                compute_anchor_point_for_bounds(
-                    BubbleAnchor::MiddleRight,
-                    0.0,
-                    0.0,
-                    mon.width,
-                    mon.height,
-                    win.width,
-                    win.height,
-                    36.0,
-                    56.0,
-                )
-            }),
             BubbleAnchor::BottomLeft => window::Position::SpecificWith(|win, mon| {
                 compute_anchor_point_for_bounds(
                     BubbleAnchor::BottomLeft,
@@ -2311,22 +2532,21 @@ impl HyperlockApp {
                     56.0,
                 )
             }),
-            BubbleAnchor::BottomRight | BubbleAnchor::Auto => {
-                window::Position::SpecificWith(|win, mon| {
-                    compute_anchor_point_for_bounds(
-                        BubbleAnchor::Auto,
-                        0.0,
-                        0.0,
-                        mon.width,
-                        mon.height,
-                        win.width,
-                        win.height,
-                        36.0,
-                        56.0,
-                    )
-                })
-            }
-        }
+            BubbleAnchor::BottomRight => window::Position::SpecificWith(|win, mon| {
+                compute_anchor_point_for_bounds(
+                    BubbleAnchor::BottomRight,
+                    0.0,
+                    0.0,
+                    mon.width,
+                    mon.height,
+                    win.width,
+                    win.height,
+                    36.0,
+                    56.0,
+                )
+            }),
+        };
+        (pos, None)
     }
 
     fn open_bubble_window(&mut self) -> Task<Message> {
@@ -2344,11 +2564,11 @@ impl HyperlockApp {
         } else {
             window::Level::Normal
         };
-        let settings = resident_window_settings(
-            self.current_bubble_size(),
-            self.bubble_window_position(),
-            level,
-        );
+        let (position, known_point) = self.bubble_window_position();
+        if let Some(pt) = known_point {
+            self.record_programmatic_bubble_move(pt);
+        }
+        let settings = resident_window_settings(self.current_bubble_size(), position, level);
         let (id, task) = window::open(settings);
         self.bubble_window = Some(id);
         self.bubble_visible = true;
@@ -2804,6 +3024,16 @@ fn should_require_friction_on_stop(state: &TimerState) -> bool {
     matches!(state, TimerState::Focus { .. })
 }
 
+fn ease_out_cubic_point(start: Point, target: Point, step: u8, total_steps: u8) -> Point {
+    let denom = f32::from(total_steps.max(1));
+    let t = (f32::from(step) / denom).clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - t).powi(3);
+    Point::new(
+        start.x + (target.x - start.x) * eased,
+        start.y + (target.y - start.y) * eased,
+    )
+}
+
 fn compute_anchor_point_for_bounds(
     anchor: BubbleAnchor,
     area_x: f32,
@@ -2815,34 +3045,20 @@ fn compute_anchor_point_for_bounds(
     margin_top: f32,
     margin_bottom: f32,
 ) -> Point {
-    let effective = match anchor {
-        BubbleAnchor::Auto => {
-            if cfg!(target_os = "macos") {
-                BubbleAnchor::TopRight
-            } else {
-                BubbleAnchor::BottomRight
-            }
-        }
-        other => other,
-    };
-
     let x_left = area_x + BUBBLE_MARGIN;
     let x_center = area_x + ((area_w - win_w) / 2.0).max(BUBBLE_MARGIN);
     let x_right = (area_x + area_w - win_w - BUBBLE_MARGIN).max(x_left);
 
     let y_top = area_y + margin_top;
-    let y_middle = area_y + ((area_h - win_h) / 2.0).max(margin_top);
     let y_bottom = (area_y + area_h - win_h - margin_bottom).max(y_top);
 
-    let (x, y) = match effective {
+    let (x, y) = match anchor {
         BubbleAnchor::TopLeft => (x_left, y_top),
         BubbleAnchor::TopCenter => (x_center, y_top),
         BubbleAnchor::TopRight => (x_right, y_top),
-        BubbleAnchor::MiddleLeft => (x_left, y_middle),
-        BubbleAnchor::MiddleRight => (x_right, y_middle),
         BubbleAnchor::BottomLeft => (x_left, y_bottom),
         BubbleAnchor::BottomCenter => (x_center, y_bottom),
-        BubbleAnchor::BottomRight | BubbleAnchor::Auto => (x_right, y_bottom),
+        BubbleAnchor::BottomRight => (x_right, y_bottom),
     };
     Point::new(x, y)
 }
@@ -2874,18 +3090,13 @@ mod tests {
     }
 
     #[test]
-    fn anchor_coordinates_cover_all_8_positions() {
+    fn anchor_coordinates_cover_all_6_positions() {
         let p = |a| {
             compute_anchor_point_for_bounds(a, 0.0, 0.0, 1920.0, 1040.0, 320.0, 52.0, 16.0, 16.0)
         };
         assert_eq!(p(BubbleAnchor::TopLeft), iced::Point::new(16.0, 16.0));
         assert_eq!(p(BubbleAnchor::TopCenter), iced::Point::new(800.0, 16.0));
         assert_eq!(p(BubbleAnchor::TopRight), iced::Point::new(1584.0, 16.0));
-        assert_eq!(p(BubbleAnchor::MiddleLeft), iced::Point::new(16.0, 494.0));
-        assert_eq!(
-            p(BubbleAnchor::MiddleRight),
-            iced::Point::new(1584.0, 494.0)
-        );
         assert_eq!(p(BubbleAnchor::BottomLeft), iced::Point::new(16.0, 972.0));
         assert_eq!(
             p(BubbleAnchor::BottomCenter),

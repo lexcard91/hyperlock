@@ -98,19 +98,69 @@ pub enum LanguagePreference {
     En,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BubbleAnchor {
-    #[default]
-    Auto,
     TopLeft,
     TopCenter,
+    #[default]
     TopRight,
-    MiddleLeft,
-    MiddleRight,
     BottomLeft,
     BottomCenter,
     BottomRight,
+}
+
+impl BubbleAnchor {
+    pub const ALL: [Self; 6] = [
+        Self::TopLeft,
+        Self::TopCenter,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomCenter,
+        Self::BottomRight,
+    ];
+
+    pub const fn default_for_os() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::TopRight
+        } else {
+            Self::BottomRight
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BubbleAnchor {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        let normalized = raw.trim().to_ascii_lowercase();
+        let mapped = match normalized.as_str() {
+            "top_left" => Self::TopLeft,
+            "top_center" => Self::TopCenter,
+            "top_right" => Self::TopRight,
+            "bottom_left" | "middle_left" => Self::BottomLeft,
+            "bottom_center" => Self::BottomCenter,
+            "bottom_right" | "middle_right" => Self::BottomRight,
+            "auto" => Self::default_for_os(),
+            _ => Self::default(),
+        };
+        Ok(mapped)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BubblePlacement {
+    Anchor(BubbleAnchor),
+    Free { x: f32, y: f32 },
+}
+
+impl Default for BubblePlacement {
+    fn default() -> Self {
+        Self::Anchor(BubbleAnchor::TopRight)
+    }
 }
 
 fn default_webhook_events() -> Vec<String> {
@@ -339,6 +389,14 @@ const fn default_strict_break_grace_secs() -> u64 {
     15
 }
 
+const fn default_snap_threshold_px() -> f32 {
+    48.0
+}
+
+const fn default_edge_margin_px() -> f32 {
+    16.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -358,6 +416,13 @@ pub struct AppConfig {
     pub default_lock_level: u8,
     pub brain_dump_hotkey: String,
     pub bubble_anchor: BubbleAnchor,
+    pub bubble_placement: BubblePlacement,
+    #[serde(default = "default_true")]
+    pub magnetic_snap: bool,
+    #[serde(default = "default_snap_threshold_px")]
+    pub snap_threshold_px: f32,
+    #[serde(default = "default_edge_margin_px")]
+    pub edge_margin_px: f32,
     pub always_on_top_by_default: bool,
     pub theme: ThemePreference,
     pub language: LanguagePreference,
@@ -381,7 +446,11 @@ impl Default for AppConfig {
             show_seconds: false,
             default_lock_level: 1,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
-            bubble_anchor: BubbleAnchor::Auto,
+            bubble_anchor: BubbleAnchor::TopRight,
+            bubble_placement: BubblePlacement::default(),
+            magnetic_snap: true,
+            snap_threshold_px: default_snap_threshold_px(),
+            edge_margin_px: default_edge_margin_px(),
             always_on_top_by_default: false,
             theme: ThemePreference::System,
             language: LanguagePreference::System,
@@ -424,6 +493,26 @@ impl AppConfig {
         if self.brain_dump_hotkey.trim().is_empty() {
             self.brain_dump_hotkey = "Control+Shift+Space".to_string();
         }
+        self.snap_threshold_px = if self.snap_threshold_px.is_finite() {
+            self.snap_threshold_px.clamp(8.0, 160.0)
+        } else {
+            default_snap_threshold_px()
+        };
+        self.edge_margin_px = if self.edge_margin_px.is_finite() {
+            self.edge_margin_px.clamp(4.0, 96.0)
+        } else {
+            default_edge_margin_px()
+        };
+        match self.bubble_placement {
+            BubblePlacement::Anchor(anchor) => {
+                self.bubble_anchor = anchor;
+            }
+            BubblePlacement::Free { x, y } => {
+                if !x.is_finite() || !y.is_finite() {
+                    self.bubble_placement = BubblePlacement::Anchor(self.bubble_anchor);
+                }
+            }
+        }
         self.integrations.webhook.url = self.integrations.webhook.url.trim().to_string();
         self.integrations.webhook.auth_header = self
             .integrations
@@ -464,7 +553,12 @@ impl AppConfig {
             return Ok(defaults);
         }
         let raw = fs::read_to_string(path)?;
-        let parsed: Self = toml::from_str(&raw)?;
+        let mut parsed: Self = toml::from_str(&raw)?;
+        if let Ok(table) = toml::from_str::<toml::Table>(&raw) {
+            if !table.contains_key("bubble_placement") && table.contains_key("bubble_anchor") {
+                parsed.bubble_placement = BubblePlacement::Anchor(parsed.bubble_anchor);
+            }
+        }
         Ok(parsed.normalized())
     }
 
@@ -554,6 +648,10 @@ mod tests {
             default_lock_level: 3,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
             bubble_anchor: BubbleAnchor::TopRight,
+            bubble_placement: BubblePlacement::Anchor(BubbleAnchor::TopRight),
+            magnetic_snap: false,
+            snap_threshold_px: 48.0,
+            edge_margin_px: 16.0,
             always_on_top_by_default: true,
             theme: ThemePreference::Dark,
             language: LanguagePreference::En,
@@ -609,15 +707,16 @@ auto_flow_extension = false
     #[test]
     fn bubble_anchor_and_end_of_focus_and_state_palettes_toml_compatible() {
         for (raw, expected) in [
-            ("auto", BubbleAnchor::Auto),
+            ("auto", BubbleAnchor::default_for_os()),
             ("top_left", BubbleAnchor::TopLeft),
             ("top_center", BubbleAnchor::TopCenter),
             ("top_right", BubbleAnchor::TopRight),
-            ("middle_left", BubbleAnchor::MiddleLeft),
-            ("middle_right", BubbleAnchor::MiddleRight),
+            ("middle_left", BubbleAnchor::BottomLeft),
+            ("middle_right", BubbleAnchor::BottomRight),
             ("bottom_left", BubbleAnchor::BottomLeft),
             ("bottom_center", BubbleAnchor::BottomCenter),
             ("bottom_right", BubbleAnchor::BottomRight),
+            ("unknown_future_anchor", BubbleAnchor::TopRight),
         ] {
             let parsed: AppConfig =
                 toml::from_str(&format!("bubble_anchor = \"{raw}\"\n")).expect("parse anchor");
@@ -822,5 +921,59 @@ device_id = "Office Desktop.01"
             mqtt.topic("availability"),
             "custom/hyperlock/hyperlock_office_desktop_01/availability"
         );
+    }
+
+    #[test]
+    fn legacy_toml_without_bubble_placement_and_magnetic_snap_uses_safe_defaults() {
+        let legacy = toml::from_str::<AppConfig>(
+            r#"
+focus_duration_mins = 25
+bubble_anchor = "middle_left"
+"#,
+        )
+        .expect("parse legacy config")
+        .normalized();
+
+        assert_eq!(legacy.bubble_anchor, BubbleAnchor::TopRight);
+        assert_eq!(
+            legacy.bubble_placement,
+            BubblePlacement::Anchor(BubbleAnchor::TopRight)
+        );
+        assert!(legacy.magnetic_snap);
+        assert!((legacy.snap_threshold_px - 48.0).abs() < f32::EPSILON);
+        assert!((legacy.edge_margin_px - 16.0).abs() < f32::EPSILON);
+
+        let dir =
+            std::env::temp_dir().join(format!("hyperlock_legacy_migrate_{}", uuid::Uuid::new_v4()));
+        let path = dir.join("config.toml");
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(&path, "bubble_anchor = \"bottom_left\"\n").expect("write legacy file");
+        let loaded = AppConfig::load_from_path(&path).expect("load legacy file");
+        assert_eq!(loaded.bubble_anchor, BubbleAnchor::BottomLeft);
+        assert_eq!(
+            loaded.bubble_placement,
+            BubblePlacement::Anchor(BubbleAnchor::BottomLeft)
+        );
+        assert!(loaded.magnetic_snap);
+        let _ = fs::remove_dir_all(&dir);
+
+        let free_cfg = AppConfig {
+            bubble_placement: BubblePlacement::Free { x: 240.0, y: 120.0 },
+            magnetic_snap: false,
+            snap_threshold_px: 64.0,
+            edge_margin_px: 20.0,
+            ..AppConfig::default()
+        };
+        let toml_out = toml::to_string_pretty(&free_cfg).expect("serialize free placement");
+        let reparsed = toml::from_str::<AppConfig>(&toml_out)
+            .expect("reparse free placement")
+            .normalized();
+        assert_eq!(
+            reparsed.bubble_placement,
+            BubblePlacement::Free { x: 240.0, y: 120.0 }
+        );
+        assert!(!reparsed.magnetic_snap);
+        assert!((reparsed.snap_threshold_px - 64.0).abs() < f32::EPSILON);
+        assert!((reparsed.edge_margin_px - 20.0).abs() < f32::EPSILON);
     }
 }

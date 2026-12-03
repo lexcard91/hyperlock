@@ -73,19 +73,20 @@ hyperlock/
 │           ├── pipe.rs                 # JSON Named Pipe protocol & strict domain validation
 │           └── service.rs              # Windows SCM (HyperlockHelper) + Named Pipe SDDL under %ProgramData%\Hyperlock
 ├── crates/
-│   ├── hyperlock-config/               # Embedded local SQLite (`hyperlock.db`, WAL) & config.toml persistence (`[integrations.webhook]`, `[integrations.mqtt]`, `LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
+│   ├── hyperlock-config/               # Embedded local SQLite (`hyperlock.db`, WAL) & config.toml persistence (`BubblePlacement`, `magnetic_snap`, `[integrations.webhook]`, `[integrations.mqtt]`, `LanguagePreference`, `EndOfFocusAction`, `StatePalette`, `strict_break_mode`)
 │   ├── hyperlock-core/                 # State machine (`Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, `ShortBreak`/`LongBreak`), decoupled `events.rs` (`EventSink`/`MultiEventSink`), strict break, blocker & braindump
 │   └── hyperlock-platform/             # OS native adapters
 │       ├── Cargo.toml
 │       └── src/
-│           ├── lib.rs                  # PlatformProvider trait, ServiceStatus, ChimeKind, OpenAppInfo, WorkArea
+│           ├── lib.rs                  # PlatformProvider trait, ServiceStatus, ChimeKind, OpenAppInfo, MonitorWorkArea
 │           ├── chime.rs                # In-memory PCM/WAV synthesis (44.1 kHz 16-bit mono, OnceLock)
 │           ├── dnd.rs                  # dnd-state.json persistence & crash recovery
 │           ├── guard.rs                # ActiveLockGuard skipping empty domain sets, Drop, Mutex & ctrlc
 │           ├── pipe_client.rs          # Named Pipe client \\.\pipe\hyperlock-helper & ShellExecuteExW
-│           ├── windows.rs              # Core Audio, PlaySoundW, silent WinRT Toast, GetLastInputInfo, EnumWindows radar, Windows service & Win32/DWM
-│           ├── macos.rs                # ActivationPolicy::Accessory + alert volume 0 + afplay/osascript + CGEventSource idle + System Events radar
-│           └── linux.rs                # X11/Wayland radar + XScreenSaver idle + zbus Inhibit/Notify + pw-play/paplay/aplay
+│           ├── snap.rs                 # Pure multi-monitor 6-point magnetic snap solver & startup recovery
+│           ├── windows.rs              # Core Audio, PlaySoundW, silent WinRT Toast, GetLastInputInfo, EnumDisplayMonitors/GetDpiForMonitor, GetAsyncKeyState, EnumWindows radar, Windows service & Win32/DWM
+│           ├── macos.rs                # ActivationPolicy::Accessory + alert volume 0 + afplay/osascript + CGEventSource idle/button + NSScreen work areas + System Events radar
+│           └── linux.rs                # X11/Wayland radar + XScreenSaver idle + _NET_WORKAREA DPI scaling + zbus Inhibit/Notify + pw-play/paplay/aplay
 ```
 
 ---
@@ -111,7 +112,7 @@ hyperlock/
 
 ### Specification of the 4 Windows (`iced::daemon`)
 1. **Focus Bubble (`views/bubble.rs` — Unified Pill `320 × 52 px`, `border_radius: 8.0`, `resizable: false`, `skip_taskbar: true`):**
-   - *Positioning:* Supports 8 positions + `Auto` (`TopLeft`, `TopCenter`, `TopRight`, `MiddleLeft`, `MiddleRight`, `BottomLeft`, `BottomCenter`, `BottomRight`, `Auto`) computed from `primary_work_area()`, preserving exact `320 × 52` dimensions across `Idle`, `AwaitingDecision`, and active states. Auto-hides on blur if `is_pinned == false` or remains `AlwaysOnTop` when pinned.
+   - *Hybrid Positioning & Magnetic Snap:* All non-interactive pill regions initiate native window dragging (`window::drag`) without interfering with buttons, lock selector, or time scroll wheel. Supports **6 natural anchor points** (`TopLeft`, `TopCenter`, `TopRight`, `BottomLeft`, `BottomCenter`, `BottomRight`) plus arbitrary persisted coordinates (`BubblePlacement::Free { x, y }`) across multi-monitor `MonitorWorkArea` bounds in logical coordinates (taskbar/dock-safe). On drag release (verified via mouse-button polling or 120 ms debounce), `resolve_bubble_placement` snaps with cubic ease-out (`~135 ms`, 9 steps) to the nearest anchor within `snap_threshold_px` (`48 px`) when `magnetic_snap` is enabled, or soft-clamps to the active monitor otherwise and saves once to `config.toml`; startup uses `resolve_startup_position` to recover disconnected secondary monitors onto the primary work area. Auto-hides on blur if `is_pinned == false` or remains `AlwaysOnTop` when pinned.
    - *`Idle` View (`320 × 52 px`, padding `0 12px`):* No title input or circular dial.
      - *Left:* Compact 3-segment Lucide icon selector (`ShieldAlert`, `Lock`, `ShieldCheck`) with short hover tooltip and border density change around the Bubble.
      - *Center:* Tabular `JetBrains Mono` readout (`17px`: `25:00`, `25m`, or `∞ Flow`); click toggles `MM:SS` vs `MM` and mouse wheel cycles quick presets (`5m`, `15m`, `25m`, `45m`, `Flow`).
@@ -126,7 +127,7 @@ hyperlock/
    - *5 Side Panels:*
      - **Focus:** Proportional interactive timeline (`Canvas`: `Focus`, `Short break` stepping `1, 5, 10, 15...`, `Long break`, `Max Flow`) with quick **Pomodoro (25/5/15)** reset (`apply_pomodoro_preset`) + behavior card containing **"On focus end"** segmented control (`Ask` | `Break` | `Flow` via `EndOfFocusAction`), **"Strict break"** toggle (*"Resets break if mouse or keyboard activity occurs past 15 s"*), `Completion sound` toggle with live speaker preview (`Volume2`), `Completion notification` toggle, and `Show seconds` toggle.
      - **Blocking:** Top **Web Blocker Service (UAC-free)** status card (`Active` / `Stopped` / `Not installed`) with single-UAC install/uninstall (`ShellExecuteExW`); `Blocked (L1/L2)` | `Allowed (L3)` mode selector; **Open apps now** card (background `list_open_windows()` refresh + one-click `+ Block`/`+ Allow`); **Quick packs** (*Social media*, *Video & streaming*, *News*, *Games*); **Import / Export** `.txt`/`.csv` via native `rfd` dialog; manual add bar (`Web | App`) and removable rule badges.
-     - **Appearance:** Live **Language** segmented switcher (`System` | `Español` | `English`) with immediate cross-window + tray menu refresh, 6 theme swatches (`System`, `Light`, `Paper` / `Nord`, `Midnight`, `Dark`), full-width vertical **State colors** card (`Standard`, `Heatmap`, `Monochrome`, `Custom` + 4 hex rows with 6 Tailwind swatches), 3×3 `AnchorPreviewCanvas` screen anchor grid (`Auto`, 4 corners, top/bottom center, left/right middle) with **"Keep always on top at startup"** toggle (`always_on_top_by_default`), and global Brain Dump hotkey capture/editor.
+     - **Appearance:** Live **Language** segmented switcher (`System` | `Español` | `English`) with immediate cross-window + tray menu refresh, 6 theme swatches (`System`, `Light`, `Paper` / `Nord`, `Midnight`, `Dark`), full-width vertical **State colors** card (`Standard`, `Heatmap`, `Monochrome`, `Custom` + 4 hex rows with 6 Tailwind swatches), 2×3 `AnchorPreviewCanvas` 6-point magnetic screen anchor grid (`TopLeft`, `TopCenter`, `TopRight`, `BottomLeft`, `BottomCenter`, `BottomRight`, plus a discrete `"Free position"` badge when dragged off-anchor, smoothly animating clicks onto the bubble's active monitor), **"Magnetic edge snap"** toggle (`magnetic_snap`), **"Keep always on top at startup"** toggle (`always_on_top_by_default`), and global Brain Dump hotkey capture/editor.
      - **Integrations:** Independent opt-in cards for **Outgoing Webhooks (HTTP POST)** (URL validation, masked Bearer token, event checkboxes, 3s timeout, inline test button) and **MQTT (Home Assistant / IoT)** (live status pill, broker host sanitization, port, TLS switch, masked credentials, `base_topic`/`discovery_prefix`/`device_id`, HA Auto-Discovery sensors & action buttons, connection test button).
      - **About:** Pre-scaled logo (`OUT_DIR/about_icon_80.rgba` via `FilterQuality::Bicubic`, rendered `40 × 40`), current version (`CARGO_PKG_VERSION`), license/target, **Feedback & diagnostics** card (*Report issue / Feedback* pre-filled GitHub Issue + *Copy diagnostics*), OS explorer shortcuts (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`, `hyperlock.log`), and automatic GitHub Releases updater (checking on startup + every 4 h via `/releases/latest`, `/releases?per_page=5`, and web `expanded_assets` fallback using `ureq`, desktop notifications, and **Download & install** launching the OS installer cleanly).
 3. **Friction Curtain (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centered):**

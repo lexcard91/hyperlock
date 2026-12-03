@@ -8,7 +8,8 @@ use raw_window_handle::HasWindowHandle;
 
 use crate::chime::{cached_chime_wav_path, ChimeKind};
 use crate::{
-    lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, ServiceStatus, WorkArea,
+    lookup_process_name, ActiveWindowInfo, MonitorWorkArea, OpenAppInfo, PlatformProvider,
+    ServiceStatus, WorkArea,
 };
 
 pub struct MacOsPlatform {
@@ -234,6 +235,56 @@ impl PlatformProvider for MacOsPlatform {
             y: y_top_left as f32,
             width: visible.size.width as f32,
             height: visible.size.height as f32,
+        })
+    }
+
+    fn list_monitor_work_areas(&self) -> Vec<MonitorWorkArea> {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Vec::new();
+        };
+        let screens = NSScreen::screens(mtm);
+        let Some(primary_screen) = screens.firstObject() else {
+            return self
+                .primary_work_area()
+                .map(MonitorWorkArea::from)
+                .into_iter()
+                .collect();
+        };
+        // AppKit global coordinates put (0, 0) at the bottom-left of the primary screen.
+        let primary_height = primary_screen.frame().size.height;
+        screens
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, screen)| {
+                let visible = screen.visibleFrame();
+                if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
+                    return None;
+                }
+                let y_top_left = primary_height - (visible.origin.y + visible.size.height);
+                Some(MonitorWorkArea {
+                    x: visible.origin.x as f32,
+                    y: y_top_left as f32,
+                    width: visible.size.width as f32,
+                    height: visible.size.height as f32,
+                    is_primary: idx == 0,
+                })
+            })
+            .collect()
+    }
+
+    fn is_primary_mouse_button_down(&self) -> Option<bool> {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
+        }
+        const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE: i32 = 0;
+        const K_CG_MOUSE_BUTTON_LEFT: u32 = 0;
+        // SAFETY: `CGEventSourceButtonState` takes plain integer constants and returns left button state.
+        Some(unsafe {
+            CGEventSourceButtonState(
+                K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE,
+                K_CG_MOUSE_BUTTON_LEFT,
+            )
         })
     }
 

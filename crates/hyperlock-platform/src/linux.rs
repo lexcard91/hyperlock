@@ -11,7 +11,8 @@ use zbus::zvariant::Value;
 
 use crate::chime::{cached_chime_wav_path, ChimeKind};
 use crate::{
-    lookup_process_name, ActiveWindowInfo, OpenAppInfo, PlatformProvider, ServiceStatus, WorkArea,
+    lookup_process_name, ActiveWindowInfo, MonitorWorkArea, OpenAppInfo, PlatformProvider,
+    ServiceStatus, WorkArea,
 };
 
 pub struct LinuxPlatform {
@@ -447,6 +448,84 @@ impl PlatformProvider for LinuxPlatform {
                 height: f32::from(screen.height_in_pixels),
             })
         }
+    }
+
+    fn list_monitor_work_areas(&self) -> Vec<MonitorWorkArea> {
+        let Ok((conn, screen_num)) = x11rb::connect(None) else {
+            return Vec::new();
+        };
+        let Some(screen) = conn.setup().roots.get(screen_num) else {
+            return Vec::new();
+        };
+
+        let mut scale = 1.0_f32;
+        if let Ok(rm_cookie) = conn.intern_atom(false, b"RESOURCE_MANAGER") {
+            if let Ok(rm_reply) = rm_cookie.reply() {
+                if let Some(resources) =
+                    read_x11_string(&conn, screen.root, rm_reply.atom, AtomEnum::STRING.into())
+                {
+                    for line in resources.lines() {
+                        if let Some(raw_dpi) = line.strip_prefix("Xft.dpi:") {
+                            if let Ok(dpi) = raw_dpi.trim().parse::<f32>() {
+                                if dpi.is_finite() && dpi > 0.0 {
+                                    scale = (dpi / 96.0).clamp(0.5, 4.0);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (scale - 1.0).abs() < f32::EPSILON {
+            if let Ok(gdk_scale) = std::env::var("GDK_SCALE") {
+                if let Ok(parsed) = gdk_scale.trim().parse::<f32>() {
+                    if parsed.is_finite() && parsed > 0.0 {
+                        scale = parsed.clamp(0.5, 4.0);
+                    }
+                }
+            }
+        }
+
+        let area = if let Some(workarea_atom) = conn
+            .intern_atom(false, b"_NET_WORKAREA")
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| r.atom)
+        {
+            conn.get_property(false, screen.root, workarea_atom, AtomEnum::CARDINAL, 0, 4)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|reply| {
+                    let mut vals = reply.value32()?;
+                    let x = vals.next()? as f32;
+                    let y = vals.next()? as f32;
+                    let w = vals.next()? as f32;
+                    let h = vals.next()? as f32;
+                    (w > 0.0 && h > 0.0).then_some(WorkArea {
+                        x,
+                        y,
+                        width: w,
+                        height: h,
+                    })
+                })
+        } else {
+            None
+        }
+        .unwrap_or_else(|| WorkArea {
+            x: 0.0,
+            y: 0.0,
+            width: f32::from(screen.width_in_pixels),
+            height: f32::from(screen.height_in_pixels),
+        });
+
+        vec![MonitorWorkArea {
+            x: area.x / scale,
+            y: area.y / scale,
+            width: area.width / scale,
+            height: area.height / scale,
+            is_primary: true,
+        }]
     }
 
     fn system_accent_color(&self) -> Option<(u8, u8, u8)> {
