@@ -1,6 +1,6 @@
 use iced::mouse;
-use iced::widget::{canvas, container};
-use iced::{Color, Element, Length, Padding, Point, Rectangle, Renderer, Theme};
+use iced::widget::canvas;
+use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme};
 
 use hyperlock_config::StatePalette;
 
@@ -30,34 +30,23 @@ impl HorizonBar {
         phase: HorizonPhase,
         palette: ThemePalette,
     ) -> Element<'a, Message> {
-        container(
-            canvas(Self {
-                progress: progress.clamp(0.0, 1.0),
-                phase,
-                palette,
-            })
-            .width(Length::Fill)
-            .height(Length::Fixed(3.0)),
-        )
-        .width(Length::Fill)
-        .padding(Padding {
-            top: 0.0,
-            right: 0.0,
-            bottom: 1.2,
-            left: 0.0,
+        canvas(Self {
+            progress: progress.clamp(0.0, 1.0),
+            phase,
+            palette,
         })
+        .width(Length::Fill)
+        .height(Length::Fixed(3.0))
         .into()
     }
 }
 
 fn inner_corner_inset(y_in_bar: f32, bar_height: f32) -> f32 {
     const OUTER_RADIUS: f32 = 8.0;
-    const BORDER_INSET: f32 = 1.2;
-    let inner_r = OUTER_RADIUS - BORDER_INSET;
-    let dist_from_bottom = BORDER_INSET + (bar_height - y_in_bar).max(0.0);
+    let dist_from_bottom = (bar_height - y_in_bar).max(0.0);
     let dy = (OUTER_RADIUS - dist_from_bottom).max(0.0);
-    let dx = (inner_r * inner_r - dy * dy).max(0.0).sqrt();
-    (OUTER_RADIUS - dx).max(BORDER_INSET)
+    let dx = (OUTER_RADIUS * OUTER_RADIUS - dy * dy).max(0.0).sqrt();
+    (OUTER_RADIUS - dx).max(0.0)
 }
 
 fn build_clipped_bar_path(width: f32, height: f32, max_x: f32) -> Option<canvas::Path> {
