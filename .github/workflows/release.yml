@@ -373,7 +373,7 @@ jobs:
             - **Linux (`x86_64`):**
               - Debian / Ubuntu: `sudo apt install ./hyperlock_*_amd64.deb`
               - Otras distribuciones: extrae `hyperlock-${{ github.ref_name }}-linux-x86_64.tar.gz` y ejecuta `./install.sh` (instala en `~/.local/bin` y `~/.local/share/applications`).
-            - **macOS (`Apple Silicon aarch64` / `Intel x86_64`):** Descarga el `.dmg` correspondiente a tu arquitectura, arrastra `Hyperlock.app` a **Aplicaciones** y ejecuta una sola vez en Terminal (firma ad-hoc sin notarización Apple Developer):
+            - **macOS (`Apple Silicon aarch64` / `Intel x86_64`):** Descarga el `.dmg` correspondiente a tu arquitectura y arrastra `Hyperlock.app` a **Aplicaciones**. La primera vez, abre con **clic derecho → Abrir** (o en **Ajustes del Sistema → Privacidad y seguridad → Abrir de todas formas**), o bien ejecuta en Terminal:
               ```bash
               xattr -cr /Applications/Hyperlock.app
               ```

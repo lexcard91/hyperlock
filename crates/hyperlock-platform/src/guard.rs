@@ -164,6 +164,49 @@ impl Drop for ActiveLockGuard {
     }
 }
 
+pub const HOSTS_START_MARKER: &str = "# >>> HYPERLOCK-START";
+
+pub fn default_os_hosts_path() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let system_root = std::env::var_os("SystemRoot")
+            .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+        std::path::PathBuf::from(system_root)
+            .join("System32")
+            .join("drivers")
+            .join("etc")
+            .join("hosts")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::path::PathBuf::from("/etc/hosts")
+    }
+}
+
+pub fn has_orphaned_hosts_block_in(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path)
+        .map(|content| {
+            content
+                .lines()
+                .any(|line| line.trim() == HOSTS_START_MARKER)
+        })
+        .unwrap_or(false)
+}
+
+pub fn has_orphaned_hosts_block() -> bool {
+    has_orphaned_hosts_block_in(&default_os_hosts_path())
+}
+
+/// Checks if an abrupt termination left a `# >>> HYPERLOCK-START` block in the OS `hosts` file
+/// and restores it only when needed (zero work and zero prompts on normal startups).
+pub fn recover_orphaned_hosts_if_present() -> Result<bool, String> {
+    if !has_orphaned_hosts_block() {
+        return Ok(false);
+    }
+    HelperHostsApplier.restore()?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,5 +434,56 @@ mod tests {
         assert_eq!(*applier.restored_count.lock().expect("lock restored"), 0);
         let dnd = platform.dnd_calls.lock().expect("lock dnd");
         assert_eq!(*dnd, vec![true, false]);
+    }
+
+    #[test]
+    fn orphaned_hosts_block_detector_identifies_stale_marker_safely() {
+        let dir =
+            std::env::temp_dir().join(format!("hyperlock_orphan_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let hosts_path = dir.join("hosts");
+
+        assert!(!has_orphaned_hosts_block_in(&hosts_path));
+
+        std::fs::write(&hosts_path, "127.0.0.1 localhost\n# user comment\n")
+            .expect("write clean hosts");
+        assert!(!has_orphaned_hosts_block_in(&hosts_path));
+
+        std::fs::write(
+            &hosts_path,
+            "127.0.0.1 localhost\n# >>> HYPERLOCK-START\n0.0.0.0 youtube.com\n# <<< HYPERLOCK-END\n",
+        )
+        .expect("write dirty hosts");
+        assert!(has_orphaned_hosts_block_in(&hosts_path));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_activate_deactivate_stress_maintains_consistency() {
+        let platform = Arc::new(MockPlatform::default());
+        let applier = Arc::new(MockHostsApplier::default());
+        let guard = Arc::new(ActiveLockGuard::with_hosts_applier(
+            platform.clone(),
+            applier.clone(),
+        ));
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let g = Arc::clone(&guard);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..25 {
+                    g.activate(&["youtube.com".to_string()]).expect("activate");
+                    g.deactivate().expect("deactivate");
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("thread join");
+        }
+
+        let _ = guard.deactivate();
+        assert!(!guard.is_active());
+        assert!(!guard.hosts_modified.load(Ordering::SeqCst));
     }
 }

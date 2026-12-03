@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="apps/hyperlock/assets/icon.svg" alt="Hyperlock Logo" width="88" height="88" />
+  <img src="docs/images/logo.png" alt="Hyperlock Logo" width="88" height="88" />
   <h1>Hyperlock</h1>
   <p><strong>Temporizador Pomodoro, motor de Hiperfoco y bloqueador de distracciones en Rust nativo, diseñado para mentes TDAH.</strong></p>
 
@@ -16,10 +16,23 @@
 
   <p>
     <a href="https://github.com/lexcard91/hyperlock/releases/latest">Descargar última versión</a> ·
+    <a href="#vista-previa">Vista previa</a> ·
     <a href="#caracter%C3%ADsticas-principales">Características</a> ·
     <a href="#arquitectura">Arquitectura</a> ·
     <a href="SPEC.md">Especificación técnica (SPEC.md)</a>
   </p>
+</div>
+
+---
+
+## Vista previa
+
+<div align="center">
+  <p><strong>Focus Bubble en acción (Idle · Enfoque · Decisión · Hiperfoco · Descanso estricto)</strong></p>
+  <img src="docs/images/focus-bubble-demo.gif" alt="Demostración animada del Focus Bubble de Hyperlock" width="760" />
+  <br /><br />
+  <p><strong>Configurador translúcido, selector visual de 9 anclajes, paleta Heatmap y Cortina de Fricción</strong></p>
+  <img src="docs/images/configurator-preview.png" alt="Configurador translúcido, 9 anclajes de pantalla y niveles de fricción en Hyperlock" width="880" />
 </div>
 
 ---
@@ -49,8 +62,8 @@ La mayoría de los temporizadores rompen tu concentración cuando entras en **Fl
   - **Descanso automático:** Libera bloqueos e inicia el descanso correspondiente al instante.
   - **Auto-Flow:** Extiende el tiempo en modo `+00:01` hasta el límite de seguridad (*Circuit Breaker*).
 
-### 🛡️ Bloqueo Web sin UAC, Radar de Apps y 3 Niveles de Cerrojo
-- **Servicio Windows sin prompts UAC repetitivos:** `HyperlockHelper` gestiona el bloqueo de dominios mediante Named Pipe seguro, restaurando `hosts` y caché DNS automáticamente al finalizar o cerrar.
+### 🛡️ Bloqueo Web sin UAC, Radar de Apps y Resiliencia ante cierres
+- **Servicio Windows sin prompts UAC repetitivos:** `HyperlockHelper` gestiona el bloqueo de dominios mediante Named Pipe seguro, con escritura atómica (`fsync` + reintentos ante bloqueos de caché DNS/antivirus), limpieza de temporales y recuperación automática tanto al iniciar el servicio/app como ante `Drop` o cierre brusco/apagón.
 - **Radar de apps abiertas y Quick Packs:** Detecta ventanas activas en vivo para bloquearlas o permitirlas en un clic, además de incluir paquetes rápidos (*Redes sociales*, *Video y streaming*, *Noticias*, *Juegos*) e importación/exportación `.txt` y `.csv`.
 - **Cortina de Fricción en 3 niveles (tanto al abrir distracciones como al pulsar `Stop`):**
   - **L1 (Suave):** Pausa de 10 segundos y registro breve del motivo.
@@ -62,7 +75,7 @@ La mayoría de los temporizadores rompen tu concentración cuando entras en **Fl
 - Tras un periodo de gracia de `15 s`, reinicia el temporizador de descanso para asegurar una pausa real (conservando la salida de emergencia manual cuando sea necesaria).
 
 ### 🔕 Silencio inteligente de sistema + Timbres propios en Rust
-- **No corta tu música ni tus llamadas:** En Windows silencia exclusivamente la sesión de **sonidos del sistema** mediante **Core Audio** (`IAudioSessionManager2`) y la restaura automáticamente al terminar.
+- **No corta tu música ni tus llamadas:** En Windows silencia exclusivamente la sesión de **sonidos del sistema** mediante **Core Audio** (`IAudioSessionManager2`) y la restaura automáticamente al terminar (con recuperación en disco tras cierres forzados).
 - **Avisos sonoros sintetizados en memoria:** Timbres propios en PCM/WAV (`44.1 kHz`) sin dependencias pesadas que suenan en tu sesión propia incluso con las alertas de Windows silenciadas, junto con notificaciones silenciosas.
 
 ### 🎨 Cristal nativo, temas y paletas semánticas
@@ -72,7 +85,7 @@ La mayoría de los temporizadores rompen tu concentración cuando entras en **Fl
 
 ### 🧠 Brain Dump instantáneo y Actualizaciones automáticas
 - **Captura rápida con atajo global (`Ctrl+Shift+Space` configurable):** Anota cualquier idea intrusiva en `~/Hyperlock/brain-dump.md` en dos segundos sin abandonar tu sesión.
-- **Actualizador integrado:** Comprueba nuevas versiones en **GitHub Releases** al iniciar y cada 4 horas, notifica al instante y permite descargar e instalar directamente desde la app.
+- **Actualizador integrado:** Comprueba nuevas versiones en **GitHub Releases** al iniciar y cada 4 horas (con respaldo sin límite de API), notifica al instante y permite descargar e instalar directamente desde la app.
 
 ---
 
@@ -101,10 +114,10 @@ Descarga el paquete para tu sistema operativo desde [**GitHub Releases**](https:
 ### macOS (`Apple Silicon` / `Intel`)
 1. Descarga `hyperlock-v<version>-macos-aarch64.dmg` (Apple Silicon) o `hyperlock-v<version>-macos-x86_64.dmg` (Intel).
 2. Abre la imagen y arrastra `Hyperlock.app` hacia **Aplicaciones**.
-3. Al tratarse de binarios con firma ad-hoc sin notarización Apple Developer, ejecuta una única vez en Terminal antes de abrirla:
-   ```bash
-   xattr -cr /Applications/Hyperlock.app
-   ```
+3. Al tratarse de una app open-source sin notarización de pago de Apple, la primera vez ábrela **sin usar Terminal**:
+   - Haz **clic derecho (o `Ctrl` + clic) → Abrir** sobre `Hyperlock.app` dentro de *Aplicaciones*, o
+   - Si macOS muestra el aviso de desarrollador no verificado, abre **Ajustes del Sistema → Privacidad y seguridad** y pulsa **"Abrir de todas formas"**.
+   - *(Opcional en Terminal: `xattr -cr /Applications/Hyperlock.app`)*
 
 ---
 

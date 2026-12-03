@@ -16,7 +16,9 @@ use std::process::Command;
 use raw_window_handle::HasWindowHandle;
 
 pub use chime::ChimeKind;
-pub use guard::{ActiveLockGuard, HostsApplier};
+pub use guard::{
+    has_orphaned_hosts_block, recover_orphaned_hosts_if_present, ActiveLockGuard, HostsApplier,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveWindowInfo {

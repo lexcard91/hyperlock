@@ -285,6 +285,7 @@ pub fn apply_to_file(hosts_path: &Path, domains: &[String]) -> Result<(), Helper
 }
 
 pub fn restore_file(hosts_path: &Path) -> Result<(), HelperError> {
+    cleanup_stale_tmp_files(hosts_path);
     let existing = match fs::read_to_string(hosts_path) {
         Ok(content) => content,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -296,6 +297,28 @@ pub fn restore_file(hosts_path: &Path) -> Result<(), HelperError> {
         return Ok(());
     }
     atomic_write_preserving_permissions(hosts_path, restored.as_bytes())
+}
+
+fn cleanup_stale_tmp_files(hosts_path: &Path) {
+    let parent = match hosts_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => return,
+    };
+    let file_stem = hosts_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("hosts");
+    let prefix = format!(".{file_stem}.hyperlock.");
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with(&prefix) && name_str.ends_with(".tmp") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub fn apply_block_to_content(existing: &str, domains: &[String]) -> Result<String, HelperError> {
@@ -401,7 +424,27 @@ fn atomic_write_preserving_permissions(path: &Path, bytes: &[u8]) -> Result<(), 
         if let Some(perms) = existing_perms {
             fs::set_permissions(&tmp_path, perms)?;
         }
-        fs::rename(&tmp_path, path)?;
+
+        let mut last_err = None;
+        for attempt in 0..5 {
+            match fs::rename(&tmp_path, path) {
+                Ok(()) => {
+                    last_err = None;
+                    break;
+                }
+                Err(err) if attempt < 4 => {
+                    last_err = Some(err);
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                    break;
+                }
+            }
+        }
+        if let Some(err) = last_err {
+            return Err(HelperError::Io(err));
+        }
         Ok(())
     })();
 
@@ -582,5 +625,82 @@ mod tests {
             restore_content(malformed),
             Err(HelperError::MalformedMarkers)
         ));
+    }
+
+    #[test]
+    fn stress_100_cycles_large_hosts_preserves_every_custom_entry_byte_for_byte() {
+        let dir = unique_temp_hosts("stress100");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let hosts_path = dir.join("hosts");
+
+        let mut original = String::from("# Custom corporate & dev entries — café UTF-8\r\n");
+        for i in 0..500 {
+            original.push_str(&format!(
+                "10.10.{}.{}\tservice-{i}.internal\t# keep\r\n",
+                i / 250,
+                (i % 250) + 1
+            ));
+        }
+        fs::write(&hosts_path, &original).expect("write large hosts");
+
+        let domains = vec![
+            "youtube.com".to_string(),
+            "x.com".to_string(),
+            "reddit.com".to_string(),
+            "twitch.tv".to_string(),
+        ];
+
+        for cycle in 0..100 {
+            let subset = &domains[..(cycle % domains.len()) + 1];
+            apply_to_file(&hosts_path, subset).expect("stress apply");
+            if cycle % 3 == 0 {
+                restore_file(&hosts_path).expect("stress restore");
+                let after = fs::read_to_string(&hosts_path).expect("read restored");
+                assert_eq!(after, original);
+            }
+        }
+
+        restore_file(&hosts_path).expect("final restore");
+        assert_eq!(
+            fs::read_to_string(&hosts_path).expect("final read"),
+            original
+        );
+
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .expect("read dir")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "expected zero stale .tmp files");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_file_cleans_stale_tmp_files_from_aborted_writes() {
+        let dir = unique_temp_hosts("staletmp");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let hosts_path = dir.join("hosts");
+        let stale_tmp = dir.join(".hosts.hyperlock.99999.123456.tmp");
+        let unrelated = dir.join("hosts.bak");
+
+        fs::write(
+            &hosts_path,
+            "127.0.0.1 localhost\n# >>> HYPERLOCK-START\n0.0.0.0 x.com\n# <<< HYPERLOCK-END\n",
+        )
+        .expect("write dirty hosts");
+        fs::write(&stale_tmp, "partial write").expect("write stale tmp");
+        fs::write(&unrelated, "user backup").expect("write unrelated");
+
+        restore_file(&hosts_path).expect("restore");
+
+        assert_eq!(
+            fs::read_to_string(&hosts_path).expect("read hosts"),
+            "127.0.0.1 localhost\n"
+        );
+        assert!(!stale_tmp.exists(), "stale hyperlock tmp must be cleaned");
+        assert!(unrelated.exists(), "unrelated user files must remain");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

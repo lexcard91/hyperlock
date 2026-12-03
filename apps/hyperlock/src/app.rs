@@ -25,8 +25,8 @@ use hyperlock_core::{
     TimerEvent, TimerState,
 };
 use hyperlock_platform::{
-    default_platform_provider, open_path_in_os, open_url_in_os, ActiveLockGuard, ChimeKind,
-    OpenAppInfo, PlatformProvider, ServiceStatus,
+    default_platform_provider, open_path_in_os, open_url_in_os, recover_orphaned_hosts_if_present,
+    ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider, ServiceStatus,
 };
 
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
@@ -189,6 +189,7 @@ pub enum Message {
     ServiceActionCompleted(Result<ServiceStatus, String>),
     LocksActivated(Result<(), String>),
     LocksDeactivated(Result<(), String>),
+    OrphanedHostsRecovered(Result<bool, String>),
     WindowPrepared,
 }
 
@@ -368,7 +369,11 @@ impl HyperlockApp {
         let open_task = app.open_bubble_window();
         let update_task = spawn_update_check();
         let service_task = spawn_service_status_check(Arc::clone(&app.platform));
-        (app, Task::batch([open_task, update_task, service_task]))
+        let hosts_recovery_task = spawn_orphaned_hosts_recovery();
+        (
+            app,
+            Task::batch([open_task, update_task, service_task, hosts_recovery_task]),
+        )
     }
 
     pub fn is_strict_break_notice_active(&self) -> bool {
@@ -1077,6 +1082,21 @@ impl HyperlockApp {
                 if let Err(err) = res {
                     eprintln!("[hyperlock] lock_guard.deactivate failed: {err}");
                     self.set_status_banner(format!("Restauración con aviso: {err}"));
+                }
+                Task::none()
+            }
+            Message::OrphanedHostsRecovered(res) => {
+                match res {
+                    Ok(true) => {
+                        self.set_status_banner(
+                            "Bloqueo web previo restaurado tras cierre inesperado",
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        eprintln!("[hyperlock] recover_orphaned_hosts_if_present failed: {err}");
+                        self.set_status_banner(format!("Recuperación hosts pendiente: {err}"));
+                    }
                 }
                 Task::none()
             }
@@ -2094,6 +2114,18 @@ fn spawn_service_status_check(platform: Arc<dyn PlatformProvider>) -> Task<Messa
                 .unwrap_or_default()
         },
         Message::ServiceStatusRefreshed,
+    )
+}
+
+fn spawn_orphaned_hosts_recovery() -> Task<Message> {
+    Task::perform(
+        async {
+            match tokio::task::spawn_blocking(recover_orphaned_hosts_if_present).await {
+                Ok(res) => res,
+                Err(err) => Err(format!("Error comprobando recuperación hosts: {err}")),
+            }
+        },
+        Message::OrphanedHostsRecovered,
     )
 }
 
