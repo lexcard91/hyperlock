@@ -65,6 +65,9 @@ pub trait PlatformProvider: Send + Sync {
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
     fn system_accent_color(&self) -> Option<(u8, u8, u8)>;
+    fn supports_global_hotkeys(&self) -> bool {
+        true
+    }
     fn web_blocker_service_status(&self) -> ServiceStatus {
         ServiceStatus::NotInstalled
     }

@@ -471,6 +471,10 @@ impl PlatformProvider for LinuxPlatform {
         Some((0, 120, 212))
     }
 
+    fn supports_global_hotkeys(&self) -> bool {
+        std::env::var_os("DISPLAY").is_some() && x11rb::connect(None).is_ok()
+    }
+
     fn web_blocker_service_status(&self) -> ServiceStatus {
         ServiceStatus::NotInstalled
     }

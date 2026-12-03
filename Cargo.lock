@@ -2065,6 +2065,7 @@ dependencies = [
  "dark-light",
  "dirs 5.0.1",
  "global-hotkey",
+ "gtk",
  "hyperlock-config",
  "hyperlock-core",
  "hyperlock-platform",

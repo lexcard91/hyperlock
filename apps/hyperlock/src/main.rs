@@ -26,6 +26,7 @@ use crate::subscriptions::{
 };
 use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
 
+#[cfg(not(target_os = "linux"))]
 #[derive(Clone)]
 pub struct TrayMenuHandles {
     pub bubble: MenuItem,
@@ -34,6 +35,7 @@ pub struct TrayMenuHandles {
     pub quit: MenuItem,
 }
 
+#[cfg(not(target_os = "linux"))]
 impl TrayMenuHandles {
     pub fn apply_lang(&self, lang: Lang) {
         let s = strings(lang);
@@ -41,6 +43,24 @@ impl TrayMenuHandles {
         self.configurator.set_text(s.tray_configurator);
         self.braindump.set_text(s.tray_braindump);
         self.quit.set_text(s.tray_quit);
+    }
+}
+
+#[cfg(target_os = "linux")]
+enum TrayThreadCommand {
+    ApplyLang(Lang),
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+pub struct TrayMenuHandles {
+    tx: std::sync::mpsc::Sender<TrayThreadCommand>,
+}
+
+#[cfg(target_os = "linux")]
+impl TrayMenuHandles {
+    pub fn apply_lang(&self, lang: Lang) {
+        let _ = self.tx.send(TrayThreadCommand::ApplyLang(lang));
     }
 }
 
@@ -68,6 +88,32 @@ fn main() -> iced::Result {
     .run_with(move || HyperlockApp::initialize(hotkey_manager, registered_hotkey, tray_handles))
 }
 
+fn build_tray_icon(menu: Menu) -> Option<TrayIcon> {
+    let icon = load_tray_icon()?;
+    match TrayIconBuilder::new()
+        .with_id("hyperlock.tray.v2")
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
+        .with_tooltip("Hyperlock")
+        .with_icon(icon)
+        .build()
+    {
+        Ok(tray) => {
+            // Re-send icon update so shells flush any cached icon from older builds.
+            if let Some(fresh_icon) = load_tray_icon() {
+                let _ = tray.set_icon(Some(fresh_icon));
+            }
+            Some(tray)
+        }
+        Err(err) => {
+            eprintln!("hyperlock: tray icon unavailable: {err}");
+            diagnostics::log_diagnostic("tray", &format!("tray icon unavailable: {err}"));
+            None
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
     let s = strings(lang);
     let menu = Menu::new();
@@ -91,33 +137,96 @@ fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
         quit: item_quit,
     };
 
-    let Some(icon) = load_tray_icon() else {
-        return (None, Some(handles));
-    };
-    match TrayIconBuilder::new()
-        .with_id("hyperlock.tray.v2")
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .with_tooltip("Hyperlock")
-        .with_icon(icon)
-        .build()
-    {
-        Ok(tray) => {
-            // Re-send NIM_MODIFY so Windows Explorer flushes any cached icon from older builds.
-            if let Some(fresh_icon) = load_tray_icon() {
-                let _ = tray.set_icon(Some(fresh_icon));
+    let tray = build_tray_icon(menu);
+    (tray, Some(handles))
+}
+
+#[cfg(target_os = "linux")]
+fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Option<TrayMenuHandles>>();
+
+    let spawned = std::thread::Builder::new()
+        .name("hyperlock-gtk-tray".to_string())
+        .spawn(move || {
+            if let Err(err) = gtk::init() {
+                eprintln!("hyperlock: gtk::init failed, tray disabled: {err}");
+                diagnostics::log_diagnostic("tray", &format!("gtk::init failed: {err}"));
+                let _ = ready_tx.send(None);
+                return;
             }
-            (Some(tray), Some(handles))
-        }
-        Err(err) => {
-            eprintln!("hyperlock: tray icon unavailable: {err}");
-            diagnostics::log_diagnostic("tray", &format!("tray icon unavailable: {err}"));
-            (None, Some(handles))
-        }
+
+            let s = strings(lang);
+            let menu = Menu::new();
+            let item_bubble =
+                MenuItem::with_id(TRAY_ID_TOGGLE_BUBBLE, s.tray_toggle_bubble, true, None);
+            let item_configurator =
+                MenuItem::with_id(TRAY_ID_OPEN_CONFIGURATOR, s.tray_configurator, true, None);
+            let item_braindump =
+                MenuItem::with_id(TRAY_ID_BRAIN_DUMP, s.tray_braindump, true, None);
+            let item_quit = MenuItem::with_id(TRAY_ID_QUIT, s.tray_quit, true, None);
+
+            let _ = menu.append_items(&[
+                &item_bubble,
+                &item_configurator,
+                &item_braindump,
+                &item_quit,
+            ]);
+
+            let tray = build_tray_icon(menu);
+            if tray.is_none() {
+                let _ = ready_tx.send(None);
+                return;
+            }
+
+            let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<TrayThreadCommand>();
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || loop {
+                match cmd_rx.try_recv() {
+                    Ok(TrayThreadCommand::ApplyLang(next_lang)) => {
+                        let next_s = strings(next_lang);
+                        item_bubble.set_text(next_s.tray_toggle_bubble);
+                        item_configurator.set_text(next_s.tray_configurator);
+                        item_braindump.set_text(next_s.tray_braindump);
+                        item_quit.set_text(next_s.tray_quit);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        return gtk::glib::ControlFlow::Continue;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        gtk::main_quit();
+                        return gtk::glib::ControlFlow::Break;
+                    }
+                }
+            });
+
+            let _ = ready_tx.send(Some(TrayMenuHandles { tx: cmd_tx }));
+            // Keep `_tray` alive on the GTK thread while running its event loop.
+            let _keep_tray = tray;
+            gtk::main();
+        });
+
+    if let Err(err) = spawned {
+        eprintln!("hyperlock: unable to spawn GTK tray thread: {err}");
+        diagnostics::log_diagnostic("tray", &format!("tray thread failed: {err}"));
+        return (None, None);
     }
+
+    let handles = ready_rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .ok()
+        .flatten();
+    (None, handles)
 }
 
 fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
+    if !default_platform_provider().supports_global_hotkeys() {
+        eprintln!("hyperlock: global hotkeys unavailable in current display session");
+        diagnostics::log_diagnostic(
+            "hotkey",
+            "global hotkeys skipped: X11/XWayland DISPLAY unavailable",
+        );
+        return (None, None);
+    }
+
     let manager = match GlobalHotKeyManager::new() {
         Ok(mgr) => mgr,
         Err(err) => {
