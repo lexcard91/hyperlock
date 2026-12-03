@@ -37,7 +37,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 row![
                     icons::lucide(IconKind::Settings, palette.text_muted, 15.0),
                     text("Configuración")
-                        .size(14)
+                        .size(15)
                         .font(FONT_UI_SEMIBOLD)
                         .color(palette.text_primary),
                 ]
@@ -134,7 +134,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             button(
                 row![
                     icons::lucide(IconKind::RotateCcw, palette.text_muted, 13.0),
-                    text("Restablecer").size(11).font(FONT_UI_MEDIUM),
+                    text("Restablecer").size(12).font(FONT_UI_MEDIUM),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -148,7 +148,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                     .as_deref()
                     .unwrap_or("Guardado automático")
             )
-            .size(11)
+            .size(12)
             .font(FONT_UI)
             .color(if app.status_banner.is_some() {
                 palette.focus_accent
@@ -194,7 +194,7 @@ fn sidebar_item<'a>(
     let mut content = row![
         icons::lucide(icon, icon_color, 14.0),
         text(label)
-            .size(12)
+            .size(13)
             .font(if selected {
                 FONT_UI_SEMIBOLD
             } else {
@@ -290,12 +290,12 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     let mini_bar = row![
         seg_dot,
         text(seg_label)
-            .size(12)
+            .size(13)
             .font(FONT_UI_MEDIUM)
             .color(palette.text_primary),
         Space::with_width(Length::Fill),
         button(
-            container(text("−").size(13).font(FONT_MONO_SEMIBOLD))
+            container(text("−").size(14).font(FONT_MONO_SEMIBOLD))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
@@ -308,14 +308,14 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         .on_press(Message::StepSelectedTimelineSegment(-1)),
         container(
             text(format!("{seg_mins}m"))
-                .size(13)
+                .size(14)
                 .font(FONT_MONO_SEMIBOLD)
                 .color(palette.text_primary),
         )
-        .width(Length::Fixed(46.0))
+        .width(Length::Fixed(50.0))
         .align_x(Alignment::Center),
         button(
-            container(text("+").size(13).font(FONT_MONO_SEMIBOLD))
+            container(text("+").size(14).font(FONT_MONO_SEMIBOLD))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
@@ -340,7 +340,7 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     let end_of_focus_row = container(
         row![
             text("Al terminar enfoque")
-                .size(12)
+                .size(13)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary)
                 .width(Length::Fill),
@@ -378,7 +378,7 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     let sound_row = container(
         row![
             text("Sonido al finalizar")
-                .size(12)
+                .size(13)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary)
                 .width(Length::Fill),
@@ -403,11 +403,11 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         row![
             column![
                 text("Descanso estricto")
-                    .size(12)
+                    .size(13)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
                 text("Reinicia el descanso si usas el mouse o teclado tras 15 s")
-                    .size(10)
+                    .size(12)
                     .font(FONT_UI)
                     .color(palette.text_muted),
             ]
@@ -468,7 +468,7 @@ fn end_of_focus_option<'a>(
     let selected = action == active;
     button(
         text(label)
-            .size(11)
+            .size(12)
             .font(if selected {
                 FONT_UI_SEMIBOLD
             } else {
@@ -496,7 +496,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     let mode_toggle = container(
         row![
             button(
-                container(text("Bloqueados (L1/L2)").size(11).font(FONT_UI_MEDIUM))
+                container(text("Bloqueados (L1/L2)").size(12).font(FONT_UI_MEDIUM))
                     .width(Length::Fill)
                     .align_x(Alignment::Center),
             )
@@ -508,7 +508,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
             ))
             .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
             button(
-                container(text("Permitidos (L3)").size(11).font(FONT_UI_MEDIUM))
+                container(text("Permitidos (L3)").size(12).font(FONT_UI_MEDIUM))
                     .width(Length::Fill)
                     .align_x(Alignment::Center),
             )
@@ -539,7 +539,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
             } else {
                 "Actualizar"
             })
-            .size(11)
+            .size(12)
             .font(FONT_UI_MEDIUM),
         ]
         .spacing(5)
@@ -551,7 +551,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
 
     let radar_header = row![
         text("Apps abiertas ahora")
-            .size(12)
+            .size(13)
             .font(FONT_UI_SEMIBOLD)
             .color(palette.text_primary)
             .width(Length::Fill),
@@ -563,7 +563,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     let radar_list: Element<'a, Message> = if app.open_windows.is_empty() {
         container(
             text("No se detectaron otras ventanas visibles. Pulsa Actualizar.")
-                .size(11)
+                .size(12)
                 .font(FONT_UI)
                 .color(palette.text_muted),
         )
@@ -582,7 +582,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
             let action_el: Element<'a, Message> = if already_added {
                 container(
                     text("En lista")
-                        .size(10)
+                        .size(11)
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_muted),
                 )
@@ -590,7 +590,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
                 .style(capsule_style(palette, 6.0))
                 .into()
             } else {
-                button(text(action_verb).size(10).font(FONT_UI_SEMIBOLD))
+                button(text(action_verb).size(11).font(FONT_UI_SEMIBOLD))
                     .padding([4, 8])
                     .style(outline_button_style(palette, false))
                     .on_press(Message::AddQuickRule(
@@ -604,11 +604,11 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
                 row![
                     column![
                         text(open_app.app_name.as_str())
-                            .size(11)
+                            .size(13)
                             .font(FONT_UI_MEDIUM)
                             .color(palette.text_primary),
                         text(truncate_chars(&open_app.window_title, 42))
-                            .size(10)
+                            .size(11)
                             .font(FONT_UI)
                             .color(palette.text_muted),
                     ]
@@ -637,7 +637,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
             button(
                 row![
                     icons::lucide(IconKind::Plus, palette.text_muted, 11.0),
-                    text(pack.label()).size(11).font(FONT_UI_MEDIUM),
+                    text(pack.label()).size(12).font(FONT_UI_MEDIUM),
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
@@ -652,7 +652,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         button(
             row![
                 icons::lucide(IconKind::Upload, palette.text_muted, 12.0),
-                text("Importar (.txt/.csv)").size(11).font(FONT_UI_MEDIUM),
+                text("Importar (.txt/.csv)").size(12).font(FONT_UI_MEDIUM),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -663,7 +663,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         button(
             row![
                 icons::lucide(IconKind::Download, palette.text_muted, 12.0),
-                text("Exportar (.csv)").size(11).font(FONT_UI_MEDIUM),
+                text("Exportar (.csv)").size(12).font(FONT_UI_MEDIUM),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -678,7 +678,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         container(
             column![
                 text("Packs rápidos")
-                    .size(11)
+                    .size(13)
                     .font(FONT_UI_SEMIBOLD)
                     .color(palette.text_primary),
                 packs_row.wrap(),
@@ -694,14 +694,14 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     // Tarjeta 3: Alta manual + Badges removibles
     let kind_toggle = container(
         row![
-            button(text("Web").size(11).font(FONT_UI_MEDIUM))
+            button(text("Web").size(12).font(FONT_UI_MEDIUM))
                 .padding([5, 9])
                 .style(segmented_pill_style(
                     palette,
                     app.new_rule_kind == RuleKind::Domain,
                 ))
                 .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
-            button(text("App").size(11).font(FONT_UI_MEDIUM))
+            button(text("App").size(12).font(FONT_UI_MEDIUM))
                 .padding([5, 9])
                 .style(segmented_pill_style(
                     palette,
@@ -728,7 +728,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         .on_submit(Message::AddRule)
         .font(FONT_UI)
         .padding([6, 10])
-        .size(12)
+        .size(13)
         .style(shadcn_input_style(palette)),
         button(
             container(icons::lucide(IconKind::Plus, palette.accent_fg, 14.0))
@@ -760,7 +760,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     let badges_area: Element<'a, Message> = if filtered.is_empty() {
         container(
             text("Sin entradas en esta lista.")
-                .size(11)
+                .size(12)
                 .font(FONT_UI)
                 .color(palette.text_muted),
         )
@@ -778,11 +778,11 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
                 button(
                     row![
                         text(kind_prefix)
-                            .size(10)
+                            .size(11)
                             .font(FONT_UI_SEMIBOLD)
                             .color(palette.text_muted),
                         text(rule.pattern.as_str())
-                            .size(11)
+                            .size(12)
                             .font(FONT_UI_MEDIUM)
                             .color(palette.text_primary),
                         icons::lucide(IconKind::X, palette.text_muted, 11.0),
@@ -856,13 +856,13 @@ fn web_blocker_service_card<'a>(
 
     let mut row_content = row![column![
         text("Servicio de bloqueo web (sin UAC)")
-            .size(12)
+            .size(13)
             .font(FONT_UI_SEMIBOLD)
             .color(palette.text_primary),
         row![
             dot,
             text(status_text)
-                .size(11)
+                .size(12)
                 .font(FONT_UI)
                 .color(palette.text_muted),
         ]
@@ -878,20 +878,20 @@ fn web_blocker_service_card<'a>(
         if app.service_action_in_progress {
             row_content = row_content.push(
                 text("Procesando...")
-                    .size(11)
+                    .size(12)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_muted),
             );
         } else if app.service_status == ServiceStatus::Active {
             row_content = row_content.push(
-                button(text("Desinstalar").size(11).font(FONT_UI_MEDIUM))
+                button(text("Desinstalar").size(12).font(FONT_UI_MEDIUM))
                     .padding([5, 9])
                     .style(ghost_button_style(palette))
                     .on_press(Message::UninstallWebBlockerService),
             );
         } else {
             row_content = row_content.push(
-                button(text("Activar servicio").size(11).font(FONT_UI_SEMIBOLD))
+                button(text("Activar servicio").size(12).font(FONT_UI_SEMIBOLD))
                     .padding([6, 11])
                     .style(primary_button_style(palette, 6.0, None))
                     .on_press(Message::InstallWebBlockerService),
@@ -914,7 +914,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     let swatches_card = container(
         column![
             text("Tema")
-                .size(12)
+                .size(13)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary),
             row![
@@ -939,12 +939,12 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         column![
             row![
                 text("Anclaje en pantalla")
-                    .size(12)
+                    .size(13)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary),
                 Space::with_width(Length::Fill),
-                button(text("Auto").size(10).font(FONT_UI_SEMIBOLD))
-                    .padding([3, 8])
+                button(text("Auto").size(11).font(FONT_UI_SEMIBOLD))
+                    .padding([4, 9])
                     .style(segmented_pill_style(
                         palette,
                         app.config.bubble_anchor == BubbleAnchor::Auto,
@@ -972,7 +972,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     };
 
     let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
-        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
+        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
             .padding([5, 10])
             .style(primary_button_style(
                 palette,
@@ -982,7 +982,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             .on_press(Message::ToggleHotkeyCapture)
             .into()
     } else {
-        button(text(capture_btn_label).size(11).font(FONT_UI_SEMIBOLD))
+        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
             .padding([5, 10])
             .style(outline_button_style(palette, false))
             .on_press(Message::ToggleHotkeyCapture)
@@ -992,11 +992,11 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     let mut hotkey_block = column![row![
         column![
             text("Atajo Brain Dump")
-                .size(12)
+                .size(13)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary),
             text(app.config.brain_dump_hotkey.as_str())
-                .size(11)
+                .size(12)
                 .font(FONT_MONO_SEMIBOLD)
                 .color(palette.text_muted),
         ]
@@ -1009,7 +1009,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             } else {
                 "Editar"
             })
-            .size(11)
+            .size(12)
             .font(FONT_UI_MEDIUM),
         )
         .padding([5, 8])
@@ -1028,9 +1028,9 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                     .on_submit(Message::SaveHotkeyConfig)
                     .font(FONT_MONO_SEMIBOLD)
                     .padding([6, 10])
-                    .size(11)
+                    .size(12)
                     .style(shadcn_input_style(palette)),
-                button(text("Aplicar").size(11).font(FONT_UI_SEMIBOLD))
+                button(text("Aplicar").size(12).font(FONT_UI_SEMIBOLD))
                     .padding([6, 12])
                     .style(primary_button_style(palette, 6.0, None))
                     .on_press(Message::SaveHotkeyConfig),
@@ -1041,58 +1041,78 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     }
 
     let mut state_color_block = column![
-        text("Color de estados")
-            .size(12)
-            .font(FONT_UI_MEDIUM)
-            .color(palette.text_primary),
-        row![
-            state_palette_button("Estándar", StatePalette::Standard, app, palette,),
-            state_palette_button("Semáforo", StatePalette::TrafficLight, app, palette,),
-            state_palette_button("Monocromático", StatePalette::Monochrome, app, palette,),
-            state_palette_button("Rainbow", StatePalette::Rainbow, app, palette,),
-            state_palette_button("Personalizado", StatePalette::Custom, app, palette,),
-        ]
-        .spacing(6)
-        .wrap(),
-    ]
-    .spacing(8);
+        container(
+            text("Color de estados")
+                .size(13)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+        )
+        .padding([10, 12]),
+        hairline(palette),
+        state_palette_row(
+            "Estándar",
+            "Enfoque Teal · Flow Violeta · Descanso Esmeralda",
+            StatePalette::Standard,
+            app,
+            palette,
+        ),
+        hairline(palette),
+        state_palette_row(
+            "Monocromático",
+            "Escala neutra Zinc sin estímulos de color",
+            StatePalette::Monochrome,
+            app,
+            palette,
+        ),
+        hairline(palette),
+        state_palette_row(
+            "Personalizado",
+            "Define tus propios colores por estado",
+            StatePalette::Custom,
+            app,
+            palette,
+        ),
+    ];
 
     if app.config.state_palette == StatePalette::Custom {
-        state_color_block = state_color_block
-            .push(hairline(palette))
-            .push(custom_color_row(
+        let custom_rows = column![
+            custom_color_row(
                 "Enfoque",
                 StateColorSlot::Focus,
                 &app.config.custom_state_colors.focus,
                 rgb8(13, 148, 136),
                 palette,
-            ))
-            .push(custom_color_row(
+            ),
+            custom_color_row(
                 "Flow",
                 StateColorSlot::Flow,
                 &app.config.custom_state_colors.flow,
                 rgb8(124, 58, 237),
                 palette,
-            ))
-            .push(custom_color_row(
+            ),
+            custom_color_row(
                 "Descanso",
                 StateColorSlot::Break,
                 &app.config.custom_state_colors.break_color,
                 rgb8(16, 185, 129),
                 palette,
-            ))
-            .push(custom_color_row(
+            ),
+            custom_color_row(
                 "Pausa",
                 StateColorSlot::Paused,
                 &app.config.custom_state_colors.paused,
                 rgb8(217, 119, 6),
                 palette,
-            ));
+            ),
+        ]
+        .spacing(8);
+        state_color_block = state_color_block
+            .push(hairline(palette))
+            .push(container(custom_rows).padding([10, 12]));
     }
 
     let state_colors_card = container(state_color_block)
         .width(Length::Fill)
-        .padding([12, 12])
         .style(shadcn_card_style(palette, 10.0));
 
     let hotkey_card = container(hotkey_block)
@@ -1111,84 +1131,111 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     .into()
 }
 
-fn state_palette_button<'a>(
+fn state_palette_row<'a>(
     label: &'static str,
+    description: &'static str,
     choice: StatePalette,
     app: &'a HyperlockApp,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let selected = app.config.state_palette == choice;
-    let preview: Element<'a, Message> = if choice == StatePalette::Rainbow {
-        row![
-            mini_bar_segment(rgb8(236, 72, 153)),
-            mini_bar_segment(rgb8(139, 92, 246)),
-            mini_bar_segment(rgb8(59, 130, 246)),
-            mini_bar_segment(rgb8(16, 185, 129)),
-            mini_bar_segment(rgb8(245, 158, 11)),
-        ]
-        .width(Length::Fixed(48.0))
-        .height(Length::Fixed(6.0))
-        .into()
-    } else {
-        let (c1, c2, c3, c4) = resolve_palette_preview_colors(
-            choice,
-            palette.is_dark,
-            &app.config.custom_state_colors,
-        );
-        row![mini_dot(c1), mini_dot(c2), mini_dot(c3), mini_dot(c4)]
-            .spacing(3)
-            .align_y(Alignment::Center)
-            .into()
-    };
+    let (c1, c2, c3, c4) =
+        resolve_palette_preview_colors(choice, palette.is_dark, &app.config.custom_state_colors);
+
+    let radio = container(
+        container(Space::new(Length::Fixed(6.0), Length::Fixed(6.0))).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(if selected {
+                    palette.focus_accent
+                } else {
+                    Color::TRANSPARENT
+                })),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 3.0.into(),
+                },
+                ..Default::default()
+            }
+        }),
+    )
+    .width(Length::Fixed(14.0))
+    .height(Length::Fixed(14.0))
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .style(move |_| container::Style {
+        background: None,
+        border: Border {
+            color: if selected {
+                palette.focus_accent
+            } else {
+                palette.border
+            },
+            width: 1.5,
+            radius: 7.0.into(),
+        },
+        ..Default::default()
+    });
+
+    let dots = row![mini_dot(c1), mini_dot(c2), mini_dot(c3), mini_dot(c4)]
+        .spacing(5)
+        .align_y(Alignment::Center);
 
     button(
-        column![
-            preview,
-            text(label)
-                .size(10)
-                .font(if selected {
-                    FONT_UI_SEMIBOLD
-                } else {
-                    FONT_UI_MEDIUM
-                })
-                .color(if selected {
-                    palette.text_primary
-                } else {
-                    palette.text_muted
-                }),
+        row![
+            radio,
+            column![
+                text(label)
+                    .size(13)
+                    .font(if selected {
+                        FONT_UI_SEMIBOLD
+                    } else {
+                        FONT_UI_MEDIUM
+                    })
+                    .color(palette.text_primary),
+                text(description)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            dots,
         ]
-        .spacing(5)
-        .align_x(Alignment::Center),
+        .spacing(10)
+        .align_y(Alignment::Center),
     )
-    .padding([6, 10])
-    .style(outline_button_style(palette, selected))
+    .width(Length::Fill)
+    .padding([10, 12])
+    .style(move |_theme, status| {
+        let hovered = matches!(status, iced::widget::button::Status::Hovered);
+        iced::widget::button::Style {
+            background: if selected || hovered {
+                Some(Background::Color(palette.muted_bg))
+            } else {
+                Some(Background::Color(Color::TRANSPARENT))
+            },
+            text_color: palette.text_primary,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 0.0.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    })
     .on_press(Message::ConfigStatePaletteChanged(choice))
     .into()
 }
 
 fn mini_dot<'a>(color: Color) -> Element<'a, Message> {
-    container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0)))
+    container(Space::new(Length::Fixed(10.0), Length::Fixed(10.0)))
         .style(move |_| container::Style {
             background: Some(Background::Color(color)),
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: 4.0.into(),
-            },
-            ..Default::default()
-        })
-        .into()
-}
-
-fn mini_bar_segment<'a>(color: Color) -> Element<'a, Message> {
-    container(Space::new(Length::Fill, Length::Fixed(6.0)))
-        .width(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(color)),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 2.0.into(),
+                radius: 5.0.into(),
             },
             ..Default::default()
         })
@@ -1234,8 +1281,8 @@ fn custom_color_row<'a>(
         let active = value.trim().eq_ignore_ascii_case(hex);
         swatches = swatches.push(
             button(Space::new(Length::Fixed(14.0), Length::Fixed(14.0)))
-                .width(Length::Fixed(18.0))
-                .height(Length::Fixed(18.0))
+                .width(Length::Fixed(20.0))
+                .height(Length::Fixed(20.0))
                 .padding(2)
                 .style(move |_theme, _status| button::Style {
                     background: Some(Background::Color(swatch_color)),
@@ -1247,7 +1294,7 @@ fn custom_color_row<'a>(
                             palette.border
                         },
                         width: if active { 1.5 } else { 1.0 },
-                        radius: 9.0.into(),
+                        radius: 10.0.into(),
                     },
                     shadow: Shadow::default(),
                 })
@@ -1258,16 +1305,16 @@ fn custom_color_row<'a>(
     row![
         preview_dot,
         text(label)
-            .size(11)
+            .size(12)
             .font(FONT_UI_MEDIUM)
             .color(palette.text_primary)
-            .width(Length::Fixed(62.0)),
+            .width(Length::Fixed(68.0)),
         text_input("#RRGGBB", value)
             .on_input(move |s| Message::ConfigCustomColorChanged(slot, s))
             .font(FONT_MONO_SEMIBOLD)
-            .size(11)
-            .padding([4, 8])
-            .width(Length::Fixed(82.0))
+            .size(12)
+            .padding([5, 8])
+            .width(Length::Fixed(86.0))
             .style(shadcn_input_style(palette)),
         Space::with_width(Length::Fill),
         swatches,
@@ -1283,18 +1330,25 @@ fn custom_color_row<'a>(
 
 fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
     const LOGO_RAW: &[u8] = include_bytes!("../../assets/icon.svg");
+    const ABOUT_ICON_80_RGBA: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/about_icon_80.rgba"));
     let version = env!("CARGO_PKG_VERSION");
     let build_target = format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH);
 
     let logo_widget: Element<'a, Message> = if LOGO_RAW.starts_with(b"\x89PNG\r\n\x1a\n") {
-        image(image::Handle::from_bytes(LOGO_RAW))
-            .width(Length::Fixed(36.0))
-            .height(Length::Fixed(36.0))
-            .into()
+        image(image::Handle::from_rgba(
+            80,
+            80,
+            ABOUT_ICON_80_RGBA.to_vec(),
+        ))
+        .filter_method(image::FilterMethod::Linear)
+        .width(Length::Fixed(40.0))
+        .height(Length::Fixed(40.0))
+        .into()
     } else {
         svg(svg::Handle::from_memory(LOGO_RAW))
-            .width(Length::Fixed(36.0))
-            .height(Length::Fixed(36.0))
+            .width(Length::Fixed(40.0))
+            .height(Length::Fixed(40.0))
             .into()
     };
 
@@ -1305,12 +1359,12 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 column![
                     row![
                         text("Hyperlock")
-                            .size(15)
+                            .size(16)
                             .font(FONT_UI_SEMIBOLD)
                             .color(palette.text_primary),
                         container(
                             text(format!("v{version}"))
-                                .size(11)
+                                .size(12)
                                 .font(FONT_MONO_SEMIBOLD)
                                 .color(palette.text_primary),
                         )
@@ -1320,7 +1374,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                     .spacing(8)
                     .align_y(Alignment::Center),
                     text(format!("MIT · {REPO_SLUG} · {build_target}"))
-                        .size(11)
+                        .size(12)
                         .font(FONT_UI)
                         .color(palette.text_muted),
                 ]
@@ -1329,7 +1383,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 button(
                     row![
                         icons::lucide(IconKind::ExternalLink, palette.text_muted, 12.0),
-                        text("GitHub").size(11).font(FONT_UI_MEDIUM),
+                        text("GitHub").size(12).font(FONT_UI_MEDIUM),
                     ]
                     .spacing(5)
                     .align_y(Alignment::Center),
@@ -1338,14 +1392,14 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 .style(outline_button_style(palette, false))
                 .on_press(Message::OpenReleasesPage),
             ]
-            .spacing(10)
+            .spacing(12)
             .align_y(Alignment::Center),
         )
         .padding([12, 12]),
         hairline(palette),
         container(
             text("Rust nativo (Iced + wgpu) · Configurator & Tray residentes.")
-                .size(11)
+                .size(12)
                 .font(FONT_UI)
                 .color(palette.text_muted),
         )
@@ -1394,7 +1448,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         UpdateStatus::Checking => {
             update_actions = update_actions.push(
                 text("Verificando...")
-                    .size(11)
+                    .size(12)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_muted),
             );
@@ -1402,7 +1456,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         UpdateStatus::Downloading(_) => {
             update_actions = update_actions.push(
                 text("Descargando...")
-                    .size(11)
+                    .size(12)
                     .font(FONT_UI_MEDIUM)
                     .color(palette.focus_accent),
             );
@@ -1413,7 +1467,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                     button(
                         row![
                             icons::lucide(IconKind::Download, palette.accent_fg, 12.0),
-                            text("Descargar instalador").size(11).font(FONT_UI_SEMIBOLD),
+                            text("Descargar instalador").size(12).font(FONT_UI_SEMIBOLD),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
@@ -1424,7 +1478,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 );
             }
             update_actions = update_actions.push(
-                button(text("Ver release").size(11).font(FONT_UI_MEDIUM))
+                button(text("Ver release").size(12).font(FONT_UI_MEDIUM))
                     .padding([6, 10])
                     .style(outline_button_style(palette, false))
                     .on_press(Message::OpenReleasesPage),
@@ -1436,7 +1490,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 button(
                     row![
                         icons::lucide(IconKind::FolderOpen, palette.accent_fg, 12.0),
-                        text("Abrir archivo").size(11).font(FONT_UI_SEMIBOLD),
+                        text("Abrir archivo").size(12).font(FONT_UI_SEMIBOLD),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -1451,7 +1505,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 button(
                     row![
                         icons::lucide(IconKind::RefreshCw, palette.text_muted, 12.0),
-                        text("Buscar actualizaciones").size(11).font(FONT_UI_MEDIUM),
+                        text("Buscar actualizaciones").size(12).font(FONT_UI_MEDIUM),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -1466,10 +1520,10 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     let updates_card = container(
         column![
             text("Actualizaciones")
-                .size(12)
+                .size(13)
                 .font(FONT_UI_SEMIBOLD)
                 .color(palette.text_primary),
-            text(status_text).size(11).font(FONT_UI).color(status_color),
+            text(status_text).size(12).font(FONT_UI).color(status_color),
             update_actions,
         ]
         .spacing(8),
@@ -1481,7 +1535,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     let paths_card = container(
         column![
             text("Archivos locales")
-                .size(12)
+                .size(13)
                 .font(FONT_UI_SEMIBOLD)
                 .color(palette.text_primary),
             row![
@@ -1489,7 +1543,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                     row![
                         icons::lucide(IconKind::FolderOpen, palette.text_muted, 12.0),
                         text("Configuración (config.toml)")
-                            .size(11)
+                            .size(12)
                             .font(FONT_UI_MEDIUM),
                     ]
                     .spacing(6)
@@ -1501,7 +1555,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 button(
                     row![
                         icons::lucide(IconKind::FolderOpen, palette.text_muted, 12.0),
-                        text("Datos (hyperlock.db)").size(11).font(FONT_UI_MEDIUM),
+                        text("Datos (hyperlock.db)").size(12).font(FONT_UI_MEDIUM),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -1512,7 +1566,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 button(
                     row![
                         icons::lucide(IconKind::ExternalLink, palette.text_muted, 12.0),
-                        text("brain-dump.md").size(11).font(FONT_UI_MEDIUM),
+                        text("brain-dump.md").size(12).font(FONT_UI_MEDIUM),
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
@@ -1725,7 +1779,7 @@ impl canvas::Program<Message> for TimelineBar {
                     content: format!("{mins}"),
                     position: Point::new(x + w / 2.0, y + bar_h / 2.0 + 0.5),
                     color: Color::WHITE,
-                    size: 11.0.into(),
+                    size: 12.0.into(),
                     font: FONT_MONO_SEMIBOLD,
                     horizontal_alignment: Horizontal::Center,
                     vertical_alignment: Vertical::Center,
@@ -2012,7 +2066,7 @@ fn theme_swatch<'a>(
                 }),
             container(
                 text(label)
-                    .size(10)
+                    .size(12)
                     .font(if selected {
                         FONT_UI_SEMIBOLD
                     } else {
@@ -2038,7 +2092,7 @@ fn theme_swatch<'a>(
 
 fn section_heading<'a>(title: &'static str, palette: ThemePalette) -> Element<'a, Message> {
     text(title)
-        .size(11)
+        .size(12)
         .font(FONT_UI_SEMIBOLD)
         .color(palette.text_muted)
         .into()
@@ -2059,7 +2113,7 @@ fn switch_row<'a>(
     container(
         row![
             text(title)
-                .size(12)
+                .size(13)
                 .font(FONT_UI_MEDIUM)
                 .color(palette.text_primary)
                 .width(Length::Fill),

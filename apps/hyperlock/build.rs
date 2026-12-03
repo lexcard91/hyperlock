@@ -30,9 +30,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let ico_path = out_dir.join("hyperlock.ico");
     write_multi_res_ico(&main_src, &[16, 24, 32, 48, 64, 128, 256], &ico_path)?;
 
-    // 2. Window icon raw RGBA (64x64) for iced::window::icon::from_rgba
+    // 2. Window icon raw RGBA (64x64) and Configurator About icon (80x80 bicubic)
     let window_rgba = render_square_rgba(&main_src, 64)?;
     fs::write(out_dir.join("window_icon_64.rgba"), window_rgba)?;
+
+    let about_rgba = render_square_rgba(&main_src, 80)?;
+    fs::write(out_dir.join("about_icon_80.rgba"), about_rgba)?;
 
     // 3. System tray icon raw RGBA (32x32) from tray.svg if present, else icon.svg
     let tray_rgba = render_square_rgba(tray_src.as_ref().unwrap_or(&main_src), 32)?;

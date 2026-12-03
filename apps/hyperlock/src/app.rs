@@ -580,7 +580,7 @@ impl HyperlockApp {
                     }
                     TimelineSegment::ShortBreak => {
                         self.config.short_break_mins =
-                            apply_step(self.config.short_break_mins, sign * 5, 1, 60);
+                            step_short_break_mins(self.config.short_break_mins, dir);
                     }
                     TimelineSegment::LongBreak => {
                         self.config.long_break_mins =
@@ -2109,4 +2109,46 @@ fn apply_step(current: u64, delta: i64, min: u64, max: u64) -> u64 {
     let next = (current as i64).saturating_add(delta);
     let clamped = next.clamp(min as i64, max as i64);
     u64::try_from(clamped).unwrap_or(min)
+}
+
+fn step_short_break_mins(current: u64, dir: i32) -> u64 {
+    if dir >= 0 {
+        if current < 5 {
+            5
+        } else {
+            let next_mult = ((current / 5) + 1).saturating_mul(5);
+            next_mult.min(60)
+        }
+    } else if current <= 5 {
+        1
+    } else if current.is_multiple_of(5) {
+        current.saturating_sub(5).max(1)
+    } else {
+        (current / 5).saturating_mul(5).max(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_short_break_mins;
+
+    #[test]
+    fn short_break_stepping_snaps_to_1_5_10_15() {
+        let mut val = 1;
+        let mut up = Vec::new();
+        for _ in 0..5 {
+            val = step_short_break_mins(val, 1);
+            up.push(val);
+        }
+        assert_eq!(up, vec![5, 10, 15, 20, 25]);
+
+        let mut down = Vec::new();
+        for _ in 0..5 {
+            val = step_short_break_mins(val, -1);
+            down.push(val);
+        }
+        assert_eq!(down, vec![20, 15, 10, 5, 1]);
+        assert_eq!(step_short_break_mins(1, -1), 1);
+        assert_eq!(step_short_break_mins(60, 1), 60);
+    }
 }
