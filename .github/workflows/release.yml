@@ -369,10 +369,10 @@ jobs:
           body: |
             ### What's New in ${{ github.ref_name }}
 
-            - **Event-Driven Integrations (`EventSink` / `MultiEventSink`):** Parallel, non-blocking event dispatch from `TimerEngine` across adapters without affecting UI responsiveness or native `< 16 ms` startup.
-            - **Outgoing Webhooks:** Opt-in async HTTP `POST` webhooks under `[integrations.webhook]` with masked Bearer token support, event filters, 3-second timeouts, and an inline test button.
-            - **Bidirectional MQTT & Home Assistant Auto-Discovery:** Opt-in MQTT client with zero startup cost when disabled, LWT `availability` (`online`/`offline`), retained `phase` / `block_index` / `last_event` sensors, and remote buttons (`Start Focus`, `Start Flow`, `Extend Flow`, `Finish to Break`, `Skip Break`, `Stop`).
-            - **Settings → Integrations Tab:** Dedicated ES/EN configuration UI for Webhooks and MQTT with live connection status badge, URI-scheme host sanitization, and immediate reconnection on test or config update.
+            - **Linux / Kubuntu Startup Fix (`gtk::init` + GTK Tray Loop):** Initializes GTK3 on a dedicated tray thread (`gtk::main()`), preventing immediate startup panics on KDE Plasma / Ubuntu / Kubuntu and updating localized tray menu items safely across threads.
+            - **Wayland Global Hotkey Safety:** Verifies an active X11/XWayland `DISPLAY` connection before initializing `global-hotkey`, preventing crashes on pure Wayland sessions.
+            - **Updated `.deb` Runtime Dependencies:** Adds `libgtk-3-0t64 | libgtk-3-0`, `libayatana-appindicator3-1 | libappindicator3-1`, `libwayland-egl1`, `libwayland-cursor0`, `libxkbcommon-x11-0`, `libegl1`, and `libgl1 | libvulkan1` for out-of-the-box Kubuntu/Ubuntu compatibility.
+            - **Includes all `v0.3.0` integrations:** Outgoing HTTP `POST` Webhooks and bidirectional MQTT + Home Assistant Auto-Discovery under **Settings → Integrations**.
 
             ### Installation by OS
 
