@@ -62,21 +62,21 @@ Most focus timers were designed for people who never hyperfocus—and they break
 
 | Your Problem | How Hyperlock Solves It |
 | :--- | :--- |
-| **"An alarm killed my best hour of Flow."** | **Adaptive Flow Mode:** Pick *Ask*, *Break*, or *Auto-Flow* when focus ends. If you keep working for 3 minutes without clicking, Hyperlock quietly transitions into **Hyperfocus (`+ Flow`)** instead of breaking your train of thought—capped by a configurable safety Circuit Breaker. |
-| **"I bypass blockers the moment boredom hits."** | **3-Level Friction Curtain + UAC-Free Blocking:** Trying to open a blocked site/app or hit `Stop` triggers real effort: **L1** (10s pause + reason), **L2** (40-character unpasteable typing challenge), or **L3** (strict allowlist + 180s cooldown). On Windows, `HyperlockHelper` enforces web blocks cleanly without repeated UAC prompts. |
-| **"Time vanishes until hours are gone."** | **Cure Time Blindness:** A compact floating **Focus Bubble** (9 screen positions + scroll-wheel quick presets `5m / 15m / 25m / 45m / ∞ Flow`) with a peripheral `3 px` **`HorizonBar`** that shifts color through your session (`Standard` or `Heatmap`), letting you *feel* time passing at a glance. |
+| **"An alarm killed my best hour of Flow."** | **Adaptive Flow Mode + Soft Nudges:** Pick *Ask*, *Break*, or *Auto-Flow* when focus ends. Keep momentum with **Flowtime proportional breaks** (`1:5`, `1:4`, `1:3`), optional **soft inline Flow nudges** (`30m / 35m / 45m`), friction-free `Stop` once inside Flow, and **local Passive Reading detection** (RAM-only, zero camera or activity logs) so reading PDFs/docs never cuts Auto-Flow short—while pausing safely if you lock your PC. |
+| **"I bypass blockers the moment boredom hits."** | **3-Level Friction Curtain + UAC-Free Blocking:** Trying to open a blocked site/app or hit `Stop` during base focus triggers real effort: **L1** (10s pause + reason), **L2** (40-character unpasteable typing challenge), or **L3** (strict allowlist + 180s cooldown). On Windows, `HyperlockHelper` enforces web blocks cleanly without repeated UAC prompts. |
+| **"Time vanishes until hours are gone."** | **Cure Time Blindness:** Drag the floating **Focus Bubble** (`320 × 52 px`) freely across multi-monitor setups with **6-point magnetic edge snapping**, scroll-wheel presets (`5m / 15m / 25m / 45m / ∞ Flow`), and a peripheral `3 px` **`HorizonBar`** flush along the bottom edge that shifts color (`Standard` or `Heatmap`) so you *feel* time passing at a glance. |
 | **"Focus mode muted my music or meetings."** | **Silence Alerts, Keep Your Audio:** On Windows Core Audio, Hyperlock mutes *only* the **Windows System Sounds** session—leaving Spotify, music, and voice calls untouched—while playing subtle built-in completion chimes. |
 | **"Random thoughts hijack my focus."** | **2-Second Brain Dump (`Ctrl+Shift+Space`):** Capture intrusive thoughts straight to `~/Hyperlock/brain-dump.md` from anywhere without switching windows or losing momentum. |
-| **"My breaks aren't real breaks—or never end."** | **Strict Break Protection:** Detects global mouse/keyboard activity past a `15 s` grace period and resets the break timer so you actually step away—while keeping an emergency `Skip` button available when needed. |
+| **"My breaks aren't real breaks—or never end."** | **Configurable Strict Break Protection:** Choose between **Reset timer** (restarts the countdown on global input past `15 s`) or **Gentle reminder** (keeps your break countdown intact with a subtle amber notice so quick replies don't wipe out your rest), plus an emergency `Skip` button. |
 | **"I want my desk setup to react automatically."** | **Webhooks & Home Assistant Ready:** Send async HTTP `POST` webhooks or connect bidirectionally via **MQTT + Home Assistant Auto-Discovery** to turn desk lights red during focus, flash on break, or trigger/stop sessions from hardware buttons and automations. |
 
 ---
 
 ## Why Users Switch to Hyperlock
 
-- **Zero Guilt, Zero Cloud Lock-in:** No logins, no broken-streak shame, no telemetry. Your settings, session records, blocklists, and Brain Dump live locally on your computer.
+- **Zero Guilt, Zero Cloud Lock-in:** No logins, no broken-streak shame, no camera, no activity telemetry. Your settings, session records, blocklists, and Brain Dump live strictly on your device.
 - **Speaks Your Language:** Automatic OS language detection with instant switching between **English** and **Español** across every window and tray menu.
-- **Looks Native Everywhere:** Translucent glass aesthetics (`System`, `Light`, `Paper`, `Nord`, `Midnight`, `Dark`) with zero taskbar or Dock clutter.
+- **Looks Native Everywhere:** Translucent glass aesthetics (`System`, `Light`, `Paper`, `Nord`, `Midnight`, `Dark`) with consistent `8 px` pill geometry and zero taskbar or Dock clutter.
 - **Always Up to Date:** Built-in GitHub Releases checker notifies you and launches the native installer right from **Settings → About**.
 
 ---
@@ -120,11 +120,11 @@ Hyperlock is built as a **100% Native Rust** Cargo workspace (`edition = "2021"`
 
 | Crate / App | Responsibility |
 | :--- | :--- |
-| [`apps/hyperlock`](apps/hyperlock) | GPU UI in `iced` + `wgpu`, Focus Bubble, Settings, Friction Curtain, Brain Dump, Webhooks, MQTT (Home Assistant), ES/EN i18n, themes, and auto-updater. |
+| [`apps/hyperlock`](apps/hyperlock) | GPU UI in `iced` + `wgpu`, Focus Bubble (free drag + magnetic snap), Settings, Friction Curtain, Brain Dump, Webhooks, MQTT (Home Assistant), ES/EN i18n, themes, and auto-updater. |
 | [`apps/hyperlock-helper`](apps/hyperlock-helper) | Windows System Service (`HyperlockHelper`) and privileged CLI for UAC-free hosts blocking over Named Pipes. |
-| [`crates/hyperlock-core`](crates/hyperlock-core) | State machine (`TimerEngine`), decoupled `EventSink`/`MultiEventSink` contract, block chaining, strict break mode, `BlockerEngine`, and Brain Dump writer. |
-| [`crates/hyperlock-config`](crates/hyperlock-config) | Typed configuration (`config.toml`), `[integrations.webhook]` & `[integrations.mqtt]`, language/theme preferences, anchors, and local SQLite persistence (`rusqlite`). |
-| [`crates/hyperlock-platform`](crates/hyperlock-platform) | Native OS adapters (`PlatformProvider`) for Windows, macOS, and Linux: Core Audio, `chime.rs`, idle detection, window radar, and `ActiveLockGuard`. |
+| [`crates/hyperlock-core`](crates/hyperlock-core) | State machine (`TimerEngine`), Flowtime proportional breaks, extended-Flow nudges, configurable strict break modes, presence-aware `AutoFlow`, `EventSink`/`MultiEventSink`, `BlockerEngine`, and Brain Dump writer. |
+| [`crates/hyperlock-config`](crates/hyperlock-config) | Typed configuration (`config.toml`), `[integrations.webhook]` & `[integrations.mqtt]`, language/theme preferences, placement, and local SQLite persistence (`rusqlite`). |
+| [`crates/hyperlock-platform`](crates/hyperlock-platform) | Native OS adapters (`PlatformProvider`) for Windows, macOS, and Linux: multi-monitor work areas & `snap.rs`, local RAM-only `presence.rs`, Core Audio, `chime.rs`, idle detection, window radar, and `ActiveLockGuard`. |
 
 ```bash
 # Verify formatting & workspace tests
