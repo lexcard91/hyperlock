@@ -2048,7 +2048,10 @@ dependencies = [
 name = "hyperlock-helper"
 version = "0.1.1"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2061,6 +2064,8 @@ dependencies = [
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
  "raw-window-handle",
+ "serde",
+ "serde_json",
  "sysinfo",
  "windows 0.57.0",
  "windows-sys 0.59.0",

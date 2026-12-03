@@ -295,6 +295,26 @@ impl PlatformProvider for WindowsPlatform {
             Some((0, 120, 212))
         }
     }
+
+    fn web_blocker_service_status(&self) -> crate::ServiceStatus {
+        crate::pipe_client::win_pipe::query_web_blocker_service_status()
+    }
+
+    fn install_web_blocker_service(&self) -> Result<(), String> {
+        let helper_exe = crate::pipe_client::win_pipe::locate_sibling_helper_exe()?;
+        crate::pipe_client::win_pipe::run_elevated_shell_execute(
+            &helper_exe,
+            &["--install-service"],
+        )
+    }
+
+    fn uninstall_web_blocker_service(&self) -> Result<(), String> {
+        let helper_exe = crate::pipe_client::win_pipe::locate_sibling_helper_exe()?;
+        crate::pipe_client::win_pipe::run_elevated_shell_execute(
+            &helper_exe,
+            &["--uninstall-service"],
+        )
+    }
 }
 
 struct EnumWindowsState {

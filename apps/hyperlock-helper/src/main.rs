@@ -1,3 +1,7 @@
+mod pipe;
+#[cfg(target_os = "windows")]
+mod service;
+
 use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
@@ -28,12 +32,20 @@ pub enum HelperError {
 
     #[error("DNS cache flush failed: {0}")]
     DnsFlush(String),
+
+    #[cfg(target_os = "windows")]
+    #[error("Windows service error: {0}")]
+    Service(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CliCommand {
     Apply { domains: Vec<String> },
     Restore,
+    Status,
+    Service,
+    InstallService,
+    UninstallService,
     Help,
 }
 
@@ -55,7 +67,7 @@ fn run() -> Result<(), HelperError> {
     match cmd {
         CliCommand::Help => {
             println!(
-                "Usage:\n  hyperlock-helper apply --domains <domain1,domain2,...>\n  hyperlock-helper restore"
+                "Usage:\n  hyperlock-helper apply --domains <domain1,domain2,...>\n  hyperlock-helper restore\n  hyperlock-helper status\n  hyperlock-helper --service\n  hyperlock-helper --install-service\n  hyperlock-helper --uninstall-service"
             );
             Ok(())
         }
@@ -69,13 +81,69 @@ fn run() -> Result<(), HelperError> {
             flush_dns_cache()?;
             Ok(())
         }
+        CliCommand::Status => {
+            let hosts_active = fs::read_to_string(&hosts_path)
+                .map(|c| c.contains(START_MARKER))
+                .unwrap_or(false);
+            #[cfg(target_os = "windows")]
+            let svc_state = match service::query_service_running() {
+                Some(true) => "running",
+                Some(false) => "stopped",
+                None => "not_installed",
+            };
+            #[cfg(not(target_os = "windows"))]
+            let svc_state = "unsupported";
+            println!(
+                "{{\"version\":\"{}\",\"service\":\"{}\",\"hosts_active\":{}}}",
+                env!("CARGO_PKG_VERSION"),
+                svc_state,
+                hosts_active
+            );
+            Ok(())
+        }
+        CliCommand::Service => {
+            #[cfg(target_os = "windows")]
+            {
+                service::run_service_dispatcher()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err(HelperError::InvalidArgs(
+                    "'--service' is only supported on Windows".to_string(),
+                ))
+            }
+        }
+        CliCommand::InstallService => {
+            #[cfg(target_os = "windows")]
+            {
+                service::install_and_start_service()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err(HelperError::InvalidArgs(
+                    "'--install-service' is only supported on Windows".to_string(),
+                ))
+            }
+        }
+        CliCommand::UninstallService => {
+            #[cfg(target_os = "windows")]
+            {
+                service::uninstall_service()
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err(HelperError::InvalidArgs(
+                    "'--uninstall-service' is only supported on Windows".to_string(),
+                ))
+            }
+        }
     }
 }
 
 fn parse_cli_args(args: &[OsString]) -> Result<CliCommand, HelperError> {
     if args.is_empty() {
         return Err(HelperError::InvalidArgs(
-            "expected subcommand 'apply' or 'restore'".to_string(),
+            "expected subcommand 'apply', 'restore', 'status', or service flag".to_string(),
         ));
     }
 
@@ -85,6 +153,17 @@ fn parse_cli_args(args: &[OsString]) -> Result<CliCommand, HelperError> {
 
     match sub {
         "-h" | "--help" | "help" => Ok(CliCommand::Help),
+        "--service" => Ok(CliCommand::Service),
+        "--install-service" => Ok(CliCommand::InstallService),
+        "--uninstall-service" => Ok(CliCommand::UninstallService),
+        "status" => {
+            if args.len() > 1 {
+                return Err(HelperError::InvalidArgs(
+                    "'status' does not accept extra arguments".to_string(),
+                ));
+            }
+            Ok(CliCommand::Status)
+        }
         "restore" => {
             if args.len() > 1 {
                 return Err(HelperError::InvalidArgs(
@@ -141,6 +220,12 @@ fn parse_domains_csv(raw: &str) -> Result<Vec<String>, HelperError> {
 }
 
 pub fn sanitize_domain(raw: &str) -> Result<String, HelperError> {
+    if raw
+        .chars()
+        .any(|c| c.is_whitespace() || c == '#' || c.is_control())
+    {
+        return Err(HelperError::InvalidDomain(raw.to_string()));
+    }
     let mut value = raw.trim().to_ascii_lowercase();
     if let Some(stripped) = value.strip_prefix("https://") {
         value = stripped.to_string();
@@ -329,7 +414,12 @@ fn atomic_write_preserving_permissions(path: &Path, bytes: &[u8]) -> Result<(), 
 fn flush_dns_cache() -> Result<(), HelperError> {
     #[cfg(target_os = "windows")]
     {
-        let status = Command::new("ipconfig").arg("/flushdns").status()?;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let status = Command::new("ipconfig")
+            .arg("/flushdns")
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()?;
         if !status.success() {
             return Err(HelperError::DnsFlush(format!(
                 "ipconfig /flushdns exited with {status}"

@@ -59,20 +59,23 @@ hyperlock/
 │   │           ├── configurator.rs     # Configurador lateral (640x500, sidebar 164px)
 │   │           ├── friction.rs         # Cortina de Fricción (640x420, Niveles 1, 2 y 3)
 │   │           └── braindump.rs        # Píldora flotante de captura rápida (480x64)
-│   └── hyperlock-helper/               # Binario CLI privilegiado para /etc/hosts
+│   └── hyperlock-helper/               # Servicio Windows + CLI privilegiado para hosts
 │       ├── Cargo.toml
 │       └── src/
-│           └── main.rs
+│           ├── main.rs                 # CLI (apply/restore/status/--service/--install-service/--uninstall-service)
+│           ├── pipe.rs                 # Protocolo JSON Named Pipe y validación estricta de dominios
+│           └── service.rs              # SCM Windows (HyperlockHelper) + Named Pipe SDDL en %ProgramData%\Hyperlock
 ├── crates/
 │   ├── hyperlock-config/               # Persistencia SQLite y config.toml compatible hacia atrás
 │   ├── hyperlock-core/                 # Máquina de estados, bloqueo y braindump
 │   └── hyperlock-platform/             # Adaptadores nativos por SO
 │       ├── Cargo.toml
 │       └── src/
-│           ├── lib.rs                  # Trait PlatformProvider, OpenAppInfo, WorkArea y ActiveLockGuard
+│           ├── lib.rs                  # Trait PlatformProvider, ServiceStatus, OpenAppInfo, WorkArea
 │           ├── dnd.rs                  # Persistencia dnd-state.json y recuperación tras cierre forzado
-│           ├── guard.rs                # ActiveLockGuard con Drop, Mutex y ctrlc
-│           ├── windows.rs              # Core Audio (SystemSoundsSession), EnumWindows radar, Win32/DWM
+│           ├── guard.rs                # ActiveLockGuard con omisión de listas vacías, Drop, Mutex y ctrlc
+│           ├── pipe_client.rs          # Cliente Named Pipe \\.\pipe\hyperlock-helper y ShellExecuteExW
+│           ├── windows.rs              # Core Audio, EnumWindows radar, servicio Windows y Win32/DWM
 │           ├── macos.rs                # ActivationPolicy::Accessory + alert volume 0 + System Events radar
 │           └── linux.rs                # X11 _NET_CLIENT_LIST radar + Wayland D-Bus + zbus Inhibit
 ```
@@ -109,7 +112,7 @@ hyperlock/
    - *Rol estricto:* Cero controles operativos del temporizador. Footer: `"Restablecer"` a la izquierda e indicador `"Guardado automático"` / estado a la derecha.
    - *4 Paneles Laterales:*
      - **Enfoque:** Línea de tiempo proporcional interactiva (`Canvas`: `Enfoque`, `Descanso corto`, `Descanso largo`, `Flow máx.`) + switches minimalistas `36×20px` sin texto interno (`Flow automático`, `Mostrar segundos`).
-     - **Bloqueos:** Selector `Bloqueados (L1/L2)` | `Permitidos (L3)`; tarjeta **Apps abiertas ahora** (`Actualizar` en segundo plano vía `list_open_windows()` + `+ Bloquear`/`+ Permitir` en un clic); **Packs rápidos** (*Redes sociales*, *Video y streaming*, *Noticias*, *Juegos*); **Importar / Exportar** listas `.txt`/`.csv` vía diálogo nativo `rfd`; alta manual (`Web | App`) y *Badges* removibles.
+     - **Bloqueos:** Tarjeta superior **Servicio de bloqueo web (sin UAC)** con estado en vivo (`Activo` / `Inactivo` / `No instalado`) y activación/desinstalación con un único UAC (`ShellExecuteExW`); selector `Bloqueados (L1/L2)` | `Permitidos (L3)`; tarjeta **Apps abiertas ahora** (`Actualizar` en segundo plano vía `list_open_windows()` + `+ Bloquear`/`+ Permitir` en un clic); **Packs rápidos** (*Redes sociales*, *Video y streaming*, *Noticias*, *Juegos*); **Importar / Exportar** listas `.txt`/`.csv` vía diálogo nativo `rfd`; alta manual (`Web | App`) y *Badges* removibles.
      - **Apariencia:** 3 *swatches* vivos (`Sistema`, `Claro`, `Oscuro`), mapa visual del monitor (`Canvas` 4 esquinas + `Auto`) y captura de atajo (`"Capturar atajo"` / edición manual).
      - **Acerca de y Actualizaciones:** Versión actual (`CARGO_PKG_VERSION`), compilación/licencia, accesos directos al explorador (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`) y comprobador asíncrono de GitHub Releases (`https://api.github.com/repos/lexcard91/hyperlock/releases/latest` vía `ureq`, descarga de instalador para el SO y manejo neutro si es privado u offline).
 3. **Cortina de Fricción (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centrada):**
@@ -160,6 +163,14 @@ pub struct WorkArea {
     pub height: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServiceStatus {
+    Active,
+    InstalledStopped,
+    #[default]
+    NotInstalled,
+}
+
 pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
     fn list_open_windows(&self) -> Vec<OpenAppInfo>;
@@ -173,11 +184,15 @@ pub trait PlatformProvider: Send + Sync {
     fn apply_rounded_corners(&self, window: &dyn raw_window_handle::HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
     fn system_accent_color(&self) -> Option<(u8, u8, u8)>;
+    fn web_blocker_service_status(&self) -> ServiceStatus;
+    fn install_web_blocker_service(&self) -> Result<(), String>;
+    fn uninstall_web_blocker_service(&self) -> Result<(), String>;
 }
 ```
-- **Windows (`windows.rs` + `dnd.rs`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`.
+- **Windows (`windows.rs` + `dnd.rs` + `pipe_client.rs` + `hyperlock-helper`):** `active-win-pos-rs` + Win32 `GetForegroundWindow` / `ShowWindow(hwnd, SW_MINIMIZE)` + `SystemParametersInfoW(SPI_GETWORKAREA)` + `DwmSetWindowAttribute` (`DWMWCP_ROUND`) / `apply_acrylic` + `skip_taskbar: true`.
+  - **Bloqueo Web sin UAC (Servicio `HyperlockHelper` + Named Pipe `\\.\pipe\hyperlock-helper`):** `hyperlock-helper.exe --install-service` copia el binario a `C:\ProgramData\Hyperlock\hyperlock-helper.exe` y registra el servicio `SERVICE_AUTO_START` en el SCM (`--service`). El servidor crea el *pipe* con SDDL `D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` para permitir comunicación sin elevar desde `hyperlock.exe`, acepta JSON por línea (`ping`, `apply`, `restore`), valida estrictamente cada dominio (`[a-z0-9.-]`, sin espacios/`#`/saltos de línea, máx. 253) y restaura `hosts` + `ipconfig /flushdns` ante `SERVICE_CONTROL_STOP` / `SERVICE_CONTROL_SHUTDOWN`. El cliente omite toda llamada si no hay dominios web efectivos, usa el *pipe* con timeout de `1500 ms` y solo recurre a `ShellExecuteExW("runas")` si el servicio no está instalado.
   - **Silencio oficial vía Windows Core Audio (`IAudioSessionManager2` + `ISimpleAudioVolume`):** Inicializa COM (`CoInitializeEx(..., COINIT_MULTITHREADED)` tolerando `RPC_E_CHANGED_MODE`), accede a `IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eMultimedia)`, enumera sesiones vía `GetSessionEnumerator`, ubica la sesión de sonidos del sistema con `IAudioSessionControl2::IsSystemSoundsSession() == S_OK`, guarda `GetMute()` en memoria y `%LocalAppData%\hyperlock\dnd-state.json`, y ejecuta `SetMute(true)` sin alterar música ni llamadas. Al desactivar o en `recover_pending_dnd()` al arranque, restaura `SetMute(prev_muted)` y elimina `dnd-state.json`.
   - **Radar de apps abiertas (`list_open_windows`):** `EnumWindows` filtrando `IsWindowVisible`, títulos no vacíos, excluyendo `WS_EX_TOOLWINDOW` y el proceso actual, resolviendo el ejecutable con `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW` y deduplicando por app.
 - **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (oculto del Dock) + `active-win-pos-rs` + `NSScreen.visibleFrame` + AppleScript (`System Events` para ocultar ventana frontal y listar apps regulares abiertas) + silencio de notificaciones guardando/restaurando `alert volume` vía `osascript` (`set volume alert volume 0`).
 - **Linux (`linux.rs`):** `active-win-pos-rs` en X11 con respaldo D-Bus para Wayland (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar), y `zbus` hacia `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit`).
-- **`ActiveLockGuard`:** Serializa `activate`/`deactivate`, se ejecuta fuera del hilo de UI (`tokio::task::spawn_blocking`) con actualización optimista en las transiciones normales, y mantiene restauración síncrona en `Drop`, `Quit` y `ctrlc::set_handler`.
+- **`ActiveLockGuard`:** Omite el helper de `hosts` cuando la lista de dominios efectivos está vacía, serializa `activate`/`deactivate`, se ejecuta fuera del hilo de UI (`tokio::task::spawn_blocking`) con actualización optimista en las transiciones normales, y mantiene restauración síncrona en `Drop`, `Quit` y `ctrlc::set_handler`.

@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 
+use crate::pipe_client::effective_domains;
 use crate::{invoke_helper_elevated, PlatformProvider};
 
 pub trait HostsApplier: Send + Sync {
@@ -13,14 +14,47 @@ pub struct HelperHostsApplier;
 
 impl HostsApplier for HelperHostsApplier {
     fn apply(&self, domains: &[String]) -> Result<(), String> {
-        if domains.is_empty() {
+        let clean = effective_domains(domains);
+        if clean.is_empty() {
             return Ok(());
         }
-        let joined = domains.join(",");
+
+        #[cfg(target_os = "windows")]
+        {
+            use crate::pipe_client::{win_pipe, PipeRequest, PIPE_TIMEOUT_MS};
+            match win_pipe::send_pipe_request(
+                &PipeRequest::Apply {
+                    domains: clean.clone(),
+                },
+                PIPE_TIMEOUT_MS,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(pipe_err) => {
+                    eprintln!(
+                        "hyperlock: Named Pipe apply unavailable ({pipe_err}), falling back to elevated helper"
+                    );
+                }
+            }
+        }
+
+        let joined = clean.join(",");
         invoke_helper_elevated(&["apply", "--domains", &joined])
     }
 
     fn restore(&self) -> Result<(), String> {
+        #[cfg(target_os = "windows")]
+        {
+            use crate::pipe_client::{win_pipe, PipeRequest, PIPE_TIMEOUT_MS};
+            match win_pipe::send_pipe_request(&PipeRequest::Restore, PIPE_TIMEOUT_MS) {
+                Ok(_) => return Ok(()),
+                Err(pipe_err) => {
+                    eprintln!(
+                        "hyperlock: Named Pipe restore unavailable ({pipe_err}), falling back to elevated helper"
+                    );
+                }
+            }
+        }
+
         invoke_helper_elevated(&["restore"])
     }
 }
@@ -62,9 +96,10 @@ impl ActiveLockGuard {
         self.active.store(true, Ordering::SeqCst);
         let dnd_res = self.platform.set_do_not_disturb(true);
 
-        if !blocked_domains.is_empty() {
+        let clean_domains = effective_domains(blocked_domains);
+        if !clean_domains.is_empty() {
             self.hosts_modified.store(true, Ordering::SeqCst);
-            if let Err(err) = self.hosts_applier.apply(blocked_domains) {
+            if let Err(err) = self.hosts_applier.apply(&clean_domains) {
                 self.hosts_modified.store(false, Ordering::SeqCst);
                 let _ = self.platform.set_do_not_disturb(false);
                 self.active.store(false, Ordering::SeqCst);
@@ -316,5 +351,24 @@ mod tests {
         let calls = platform.calls.lock().expect("lock calls");
         assert_eq!(*calls, vec![true, false]);
         assert_eq!(*applier.restored_count.lock().expect("lock restored"), 1);
+    }
+
+    #[test]
+    fn empty_domains_skip_hosts_apply_and_restore() {
+        let platform = Arc::new(MockPlatform::default());
+        let applier = Arc::new(MockHostsApplier::default());
+
+        {
+            let guard = ActiveLockGuard::with_hosts_applier(platform.clone(), applier.clone());
+            guard
+                .activate(&["".to_string(), "   ".to_string()])
+                .expect("activate with no web domains");
+            guard.deactivate().expect("deactivate with no web domains");
+        }
+
+        assert!(applier.applied.lock().expect("lock applied").is_empty());
+        assert_eq!(*applier.restored_count.lock().expect("lock restored"), 0);
+        let dnd = platform.dnd_calls.lock().expect("lock dnd");
+        assert_eq!(*dnd, vec![true, false]);
     }
 }

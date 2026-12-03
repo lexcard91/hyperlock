@@ -24,7 +24,7 @@ use hyperlock_core::{
 };
 use hyperlock_platform::{
     default_platform_provider, open_path_in_os, open_url_in_os, ActiveLockGuard, OpenAppInfo,
-    PlatformProvider,
+    PlatformProvider, ServiceStatus,
 };
 
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
@@ -160,6 +160,10 @@ pub enum Message {
     OpenBrainDumpFile,
     OpenReleasesPage,
     OpenPathInOs(PathBuf),
+    ServiceStatusRefreshed(ServiceStatus),
+    InstallWebBlockerService,
+    UninstallWebBlockerService,
+    ServiceActionCompleted(Result<ServiceStatus, String>),
     LocksActivated(Result<(), String>),
     LocksDeactivated(Result<(), String>),
     WindowPrepared,
@@ -223,6 +227,8 @@ pub struct HyperlockApp {
 
     pub open_windows: Vec<OpenAppInfo>,
     pub refreshing_open_windows: bool,
+    pub service_status: ServiceStatus,
+    pub service_action_in_progress: bool,
     pub update_status: UpdateStatus,
 }
 
@@ -317,12 +323,15 @@ impl HyperlockApp {
             new_rule_pattern: String::new(),
             open_windows: Vec::new(),
             refreshing_open_windows: false,
+            service_status: ServiceStatus::NotInstalled,
+            service_action_in_progress: false,
             update_status: UpdateStatus::Checking,
         };
 
         let open_task = app.open_bubble_window();
         let update_task = spawn_update_check();
-        (app, Task::batch([open_task, update_task]))
+        let service_task = spawn_service_status_check(Arc::clone(&app.platform));
+        (app, Task::batch([open_task, update_task, service_task]))
     }
 
     pub fn idle_clock_label(&self) -> String {
@@ -404,8 +413,12 @@ impl HyperlockApp {
                 if tab != ConfigTab::Appearance {
                     self.capturing_hotkey = false;
                 }
-                if tab == ConfigTab::Blocks && self.open_windows.is_empty() {
-                    return self.spawn_refresh_open_windows();
+                if tab == ConfigTab::Blocks {
+                    let mut tasks = vec![spawn_service_status_check(Arc::clone(&self.platform))];
+                    if self.open_windows.is_empty() {
+                        tasks.push(self.spawn_refresh_open_windows());
+                    }
+                    return Task::batch(tasks);
                 }
                 Task::none()
             }
@@ -837,10 +850,78 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
+            Message::ServiceStatusRefreshed(status) => {
+                self.service_status = status;
+                Task::none()
+            }
+            Message::InstallWebBlockerService => {
+                self.service_action_in_progress = true;
+                let platform = Arc::clone(&self.platform);
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || {
+                            platform.install_web_blocker_service()?;
+                            Ok(platform.web_blocker_service_status())
+                        })
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(e) => Err(format!("Error instalando servicio: {e}")),
+                        }
+                    },
+                    Message::ServiceActionCompleted,
+                )
+            }
+            Message::UninstallWebBlockerService => {
+                self.service_action_in_progress = true;
+                let platform = Arc::clone(&self.platform);
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || {
+                            platform.uninstall_web_blocker_service()?;
+                            Ok(platform.web_blocker_service_status())
+                        })
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(e) => Err(format!("Error desinstalando servicio: {e}")),
+                        }
+                    },
+                    Message::ServiceActionCompleted,
+                )
+            }
+            Message::ServiceActionCompleted(res) => {
+                self.service_action_in_progress = false;
+                match res {
+                    Ok(status) => {
+                        self.service_status = status;
+                        let msg = if status == ServiceStatus::Active {
+                            "Servicio web activado (sin UAC)"
+                        } else {
+                            "Servicio web desinstalado"
+                        };
+                        self.set_status_banner(msg);
+                        Task::none()
+                    }
+                    Err(err) => {
+                        self.set_status_banner(err);
+                        spawn_service_status_check(Arc::clone(&self.platform))
+                    }
+                }
+            }
             Message::LocksActivated(res) => {
                 if let Err(err) = res {
                     eprintln!("[hyperlock] lock_guard.activate failed: {err}");
-                    self.set_status_banner(format!("Aviso de sistema: {err}"));
+                    if cfg!(target_os = "windows")
+                        && !self.blocker.blacklisted_domains().is_empty()
+                        && self.service_status != ServiceStatus::Active
+                    {
+                        self.set_status_banner(
+                            "Activa el servicio web en Configuración → Bloqueos para evitar UAC",
+                        );
+                    } else {
+                        self.set_status_banner(format!("Aviso de sistema: {err}"));
+                    }
                 } else {
                     self.status_banner = None;
                     self.banner_expires_at = None;
@@ -1504,7 +1585,11 @@ impl HyperlockApp {
         if let Some(id) = self.configurator_window {
             let focus = window::gain_focus(id);
             if self.config_tab == ConfigTab::Blocks {
-                return Task::batch([focus, self.spawn_refresh_open_windows()]);
+                return Task::batch([
+                    focus,
+                    self.spawn_refresh_open_windows(),
+                    spawn_service_status_check(Arc::clone(&self.platform)),
+                ]);
             }
             return focus;
         }
@@ -1525,6 +1610,7 @@ impl HyperlockApp {
         ];
         if self.config_tab == ConfigTab::Blocks {
             tasks.push(self.spawn_refresh_open_windows());
+            tasks.push(spawn_service_status_check(Arc::clone(&self.platform)));
         }
         Task::batch(tasks)
     }
@@ -1589,6 +1675,17 @@ fn spawn_update_check() -> Task<Message> {
             }
         },
         Message::UpdatesChecked,
+    )
+}
+
+fn spawn_service_status_check(platform: Arc<dyn PlatformProvider>) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || platform.web_blocker_service_status())
+                .await
+                .unwrap_or_default()
+        },
+        Message::ServiceStatusRefreshed,
     )
 }
 

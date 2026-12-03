@@ -9,6 +9,7 @@ use iced::{
 
 use hyperlock_config::{BubbleAnchor, ThemePreference};
 use hyperlock_core::{RuleKind, RuleMode};
+use hyperlock_platform::ServiceStatus;
 
 use crate::app::{ConfigTab, HyperlockApp, Message, TimelineSegment};
 use crate::rules_io::QuickPack;
@@ -366,6 +367,8 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
 // -----------------------------------------------------------------------------
 
 fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let service_card = web_blocker_service_card(app, palette);
+
     let mode_toggle = container(
         row![
             button(
@@ -678,8 +681,104 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     ])
     .style(shadcn_card_style(palette, 10.0));
 
-    column![mode_toggle, radar_card, packs_io_card, rules_card]
-        .spacing(12)
+    column![
+        service_card,
+        mode_toggle,
+        radar_card,
+        packs_io_card,
+        rules_card
+    ]
+    .spacing(12)
+    .into()
+}
+
+fn web_blocker_service_card<'a>(
+    app: &'a HyperlockApp,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let (dot_color, status_text): (Color, &'static str) = if cfg!(not(target_os = "windows")) {
+        (
+            palette.text_muted,
+            "Solo requerido en Windows (este sistema usa privilegios nativos).",
+        )
+    } else {
+        match app.service_status {
+            ServiceStatus::Active => (
+                palette.break_accent,
+                "Activo · Bloqueo web instantáneo sin ventanas de administrador",
+            ),
+            ServiceStatus::InstalledStopped => (
+                palette.paused_accent,
+                "Inactivo · Servicio instalado pero detenido",
+            ),
+            ServiceStatus::NotInstalled => (
+                palette.text_muted,
+                "No instalado · Actívalo una vez para evitar avisos UAC",
+            ),
+        }
+    };
+
+    let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_| {
+        container::Style {
+            background: Some(Background::Color(dot_color)),
+            border: Border {
+                radius: 4.0.into(),
+                color: Color::TRANSPARENT,
+                width: 0.0,
+            },
+            ..Default::default()
+        }
+    });
+
+    let mut row_content = row![column![
+        text("Servicio de bloqueo web (sin UAC)")
+            .size(12)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_primary),
+        row![
+            dot,
+            text(status_text)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(4)
+    .width(Length::Fill),]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    if cfg!(target_os = "windows") {
+        if app.service_action_in_progress {
+            row_content = row_content.push(
+                text("Procesando...")
+                    .size(11)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_muted),
+            );
+        } else if app.service_status == ServiceStatus::Active {
+            row_content = row_content.push(
+                button(text("Desinstalar").size(11).font(FONT_UI_MEDIUM))
+                    .padding([5, 9])
+                    .style(ghost_button_style(palette))
+                    .on_press(Message::UninstallWebBlockerService),
+            );
+        } else {
+            row_content = row_content.push(
+                button(text("Activar servicio").size(11).font(FONT_UI_SEMIBOLD))
+                    .padding([6, 11])
+                    .style(primary_button_style(palette, 6.0, None))
+                    .on_press(Message::InstallWebBlockerService),
+            );
+        }
+    }
+
+    container(row_content)
+        .width(Length::Fill)
+        .padding([10, 12])
+        .style(shadcn_card_style(palette, 10.0))
         .into()
 }
 

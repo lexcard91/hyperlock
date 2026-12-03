@@ -1,5 +1,6 @@
 pub mod dnd;
 pub mod guard;
+mod pipe_client;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -36,6 +37,14 @@ pub struct WorkArea {
     pub height: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServiceStatus {
+    Active,
+    InstalledStopped,
+    #[default]
+    NotInstalled,
+}
+
 pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
     fn list_open_windows(&self) -> Vec<OpenAppInfo>;
@@ -49,6 +58,15 @@ pub trait PlatformProvider: Send + Sync {
     fn apply_rounded_corners(&self, window: &dyn HasWindowHandle) -> Result<(), String>;
     fn primary_work_area(&self) -> Option<WorkArea>;
     fn system_accent_color(&self) -> Option<(u8, u8, u8)>;
+    fn web_blocker_service_status(&self) -> ServiceStatus {
+        ServiceStatus::NotInstalled
+    }
+    fn install_web_blocker_service(&self) -> Result<(), String> {
+        Err("web blocker service is only supported on Windows".to_string())
+    }
+    fn uninstall_web_blocker_service(&self) -> Result<(), String> {
+        Err("web blocker service is only supported on Windows".to_string())
+    }
 }
 
 pub fn open_path_in_os(path: &std::path::Path) -> Result<(), String> {
@@ -251,31 +269,8 @@ pub fn invoke_helper_elevated(args: &[&str]) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        let arg_list = args
-            .iter()
-            .map(|a| format!("'{}'", a.replace('\'', "''")))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let ps_cmd = if arg_list.is_empty() {
-            format!(
-                "Start-Process -FilePath '{}' -Verb RunAs -Wait",
-                helper_str.replace('\'', "''")
-            )
-        } else {
-            format!(
-                "Start-Process -FilePath '{}' -ArgumentList @({arg_list}) -Verb RunAs -Wait",
-                helper_str.replace('\'', "''")
-            )
-        };
-        let status = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps_cmd])
-            .status()
-            .map_err(|e| format!("failed to launch elevated powershell: {e}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(format!("elevated hyperlock-helper exited with {status}"))
-        }
+        let _ = &helper_str;
+        crate::pipe_client::win_pipe::run_elevated_shell_execute(&helper, args)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
