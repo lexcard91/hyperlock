@@ -8,8 +8,26 @@ use crate::{LockLevel, TimerState};
 
 const STRICT_BREAK_IDLE_THRESHOLD_MS: u64 = 1000;
 const STRICT_BREAK_RESET_COOLDOWN_SECS: u64 = 5;
+const STRICT_BREAK_REMINDER_COOLDOWN_SECS: u64 = 20;
 const AWAITING_DECISION_AUTO_FLOW_SECS: u64 = 180;
 const AWAITING_DECISION_ACTIVE_INPUT_MS: u64 = 15_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserPresence {
+    #[default]
+    Active,
+    PassiveReading,
+    Away,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrictBreakBehavior {
+    #[default]
+    ResetTimer,
+    GentleReminder,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BreakKind {
@@ -36,6 +54,13 @@ pub struct TimerConfig {
     pub strict_break_mode: bool,
     pub strict_break_grace_secs: u64,
     pub long_break_interval: u32,
+    pub proportional_break_enabled: bool,
+    pub flowtime_break_divisor: u32,
+    pub max_proportional_break_minutes: u32,
+    pub flow_nudge_enabled: bool,
+    pub flow_nudge_minutes: u32,
+    pub strict_break_behavior: StrictBreakBehavior,
+    pub passive_reading_auto_flow: bool,
 }
 
 impl Default for TimerConfig {
@@ -49,6 +74,13 @@ impl Default for TimerConfig {
             strict_break_mode: false,
             strict_break_grace_secs: 15,
             long_break_interval: 4,
+            proportional_break_enabled: false,
+            flowtime_break_divisor: 5,
+            max_proportional_break_minutes: 30,
+            flow_nudge_enabled: true,
+            flow_nudge_minutes: 35,
+            strict_break_behavior: StrictBreakBehavior::ResetTimer,
+            passive_reading_auto_flow: true,
         }
     }
 }
@@ -68,6 +100,10 @@ pub enum TimerCommand {
     Tick {
         idle_duration_ms: Option<u64>,
     },
+    TickWithPresence {
+        idle_duration_ms: Option<u64>,
+        presence: UserPresence,
+    },
     Pause,
     Resume,
     FinishToBreak,
@@ -81,9 +117,12 @@ pub enum TimerEvent {
     StartedFocus,
     FocusCompleted { next_break: BreakKind },
     EnteredFlowExtension,
+    ExtendedFlowNudge { elapsed_flow_minutes: u32 },
     CircuitBreakerReached,
     EnteredBreak(BreakKind),
     StrictBreakReset,
+    StrictBreakReminder,
+    FlowPausedByAway,
     BreakCompleted,
     ReturnedToIdle,
 }
@@ -98,6 +137,7 @@ pub struct TimerEngine {
     focus_block_counted_this_session: bool,
     session_focus_secs: u64,
     session_flow_secs: u64,
+    last_flow_nudge_elapsed_secs: u64,
     break_elapsed_secs: u64,
     break_reset_cooldown_secs: u64,
     awaiting_decision_elapsed_secs: u64,
@@ -118,6 +158,10 @@ impl fmt::Debug for TimerEngine {
             )
             .field("session_focus_secs", &self.session_focus_secs)
             .field("session_flow_secs", &self.session_flow_secs)
+            .field(
+                "last_flow_nudge_elapsed_secs",
+                &self.last_flow_nudge_elapsed_secs,
+            )
             .field("break_elapsed_secs", &self.break_elapsed_secs)
             .field(
                 "awaiting_decision_elapsed_secs",
@@ -138,6 +182,7 @@ impl TimerEngine {
             focus_block_counted_this_session: false,
             session_focus_secs: 0,
             session_flow_secs: 0,
+            last_flow_nudge_elapsed_secs: 0,
             break_elapsed_secs: 0,
             break_reset_cooldown_secs: 0,
             awaiting_decision_elapsed_secs: 0,
@@ -231,11 +276,64 @@ impl TimerEngine {
         self.session_flow_secs
     }
 
-    pub fn break_duration_mins(&self, kind: BreakKind) -> u64 {
-        match kind {
-            BreakKind::Short => self.config.short_break_mins.max(1),
-            BreakKind::Long => self.config.long_break_mins.max(1),
+    pub fn compute_break_duration_secs(&self, kind: BreakKind) -> u64 {
+        let short_break_secs = self.config.short_break_mins.max(1).saturating_mul(60);
+        let long_break_secs = self.config.long_break_mins.max(1).saturating_mul(60);
+        if !self.config.proportional_break_enabled {
+            return match kind {
+                BreakKind::Short => short_break_secs,
+                BreakKind::Long => long_break_secs,
+            };
         }
+
+        let total_worked_secs = self
+            .session_focus_secs
+            .saturating_add(self.session_flow_secs);
+        let divisor = u64::from(self.config.flowtime_break_divisor.max(1));
+        let scaled = total_worked_secs / divisor;
+        let max_prop_secs =
+            u64::from(self.config.max_proportional_break_minutes.max(1)).saturating_mul(60);
+
+        match kind {
+            BreakKind::Short => {
+                let min_floor = short_break_secs.min(180);
+                scaled.max(min_floor).min(max_prop_secs.max(min_floor))
+            }
+            BreakKind::Long => scaled
+                .max(long_break_secs)
+                .min(max_prop_secs.max(long_break_secs)),
+        }
+    }
+
+    pub fn preview_next_break_secs(&self) -> u64 {
+        match self.state {
+            TimerState::AwaitingDecision { next_break } => {
+                self.compute_break_duration_secs(next_break)
+            }
+            TimerState::ShortBreak { total_secs, .. }
+            | TimerState::LongBreak { total_secs, .. } => total_secs,
+            TimerState::Idle
+            | TimerState::Focus { .. }
+            | TimerState::FlowExtension { .. }
+            | TimerState::CircuitBreaker { .. } => {
+                let kind = if self.focus_block_counted_this_session {
+                    self.next_break_kind()
+                } else {
+                    let hypothetical = self.completed_focus_blocks.saturating_add(1);
+                    let interval = self.config.long_break_interval.max(1);
+                    if hypothetical.is_multiple_of(interval) {
+                        BreakKind::Long
+                    } else {
+                        BreakKind::Short
+                    }
+                };
+                self.compute_break_duration_secs(kind)
+            }
+        }
+    }
+
+    pub fn break_duration_mins(&self, kind: BreakKind) -> u64 {
+        self.compute_break_duration_secs(kind).div_ceil(60).max(1)
     }
 
     pub fn next_break_kind(&self) -> BreakKind {
@@ -338,6 +436,7 @@ impl TimerEngine {
                 self.focus_block_counted_this_session = false;
                 self.session_focus_secs = 0;
                 self.session_flow_secs = 0;
+                self.last_flow_nudge_elapsed_secs = 0;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
                 self.awaiting_decision_elapsed_secs = 0;
@@ -363,6 +462,7 @@ impl TimerEngine {
                 self.focus_block_counted_this_session = false;
                 self.session_focus_secs = 0;
                 self.session_flow_secs = 0;
+                self.last_flow_nudge_elapsed_secs = 0;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
                 self.awaiting_decision_elapsed_secs = 0;
@@ -446,9 +546,13 @@ impl TimerEngine {
                 TimerState::AwaitingDecision { next_break } => {
                     self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
+                    if !self.focus_block_counted_this_session {
+                        self.completed_focus_blocks = self.completed_focus_blocks.saturating_add(1);
+                        self.focus_block_counted_this_session = true;
+                    }
+                    let duration_sec = self.compute_break_duration_secs(next_break);
                     self.enter_break(next_break);
                     let block_idx = self.active_cycle_block_index();
-                    let duration_sec = self.break_duration_mins(next_break).saturating_mul(60);
                     self.emit_event(
                         HyperlockEvent::BreakStarted,
                         phase_for_break(next_break),
@@ -465,9 +569,9 @@ impl TimerEngine {
                         self.focus_block_counted_this_session = true;
                     }
                     let next_break = self.next_break_kind();
+                    let duration_sec = self.compute_break_duration_secs(next_break);
                     self.enter_break(next_break);
                     let block_idx = self.active_cycle_block_index();
-                    let duration_sec = self.break_duration_mins(next_break).saturating_mul(60);
                     self.emit_event(
                         HyperlockEvent::BreakStarted,
                         phase_for_break(next_break),
@@ -486,6 +590,7 @@ impl TimerEngine {
                         .saturating_add(self.session_flow_secs);
                     self.paused = false;
                     self.focus_block_counted_this_session = false;
+                    self.last_flow_nudge_elapsed_secs = 0;
                     self.break_elapsed_secs = 0;
                     self.break_reset_cooldown_secs = 0;
                     self.awaiting_decision_elapsed_secs = 0;
@@ -510,6 +615,7 @@ impl TimerEngine {
                     .saturating_add(self.session_flow_secs);
                 self.paused = false;
                 self.focus_block_counted_this_session = false;
+                self.last_flow_nudge_elapsed_secs = 0;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
                 self.awaiting_decision_elapsed_secs = 0;
@@ -526,12 +632,25 @@ impl TimerEngine {
                 if self.paused {
                     return None;
                 }
-                self.on_tick(idle_duration_ms)
+                self.on_tick(idle_duration_ms, UserPresence::Active)
+            }
+            TimerCommand::TickWithPresence {
+                idle_duration_ms,
+                presence,
+            } => {
+                if self.paused {
+                    return None;
+                }
+                self.on_tick(idle_duration_ms, presence)
             }
         }
     }
 
-    fn on_tick(&mut self, idle_duration_ms: Option<u64>) -> Option<TimerEvent> {
+    fn on_tick(
+        &mut self,
+        idle_duration_ms: Option<u64>,
+        presence: UserPresence,
+    ) -> Option<TimerEvent> {
         match self.state {
             TimerState::Idle => None,
             TimerState::AwaitingDecision { .. } => {
@@ -586,9 +705,8 @@ impl TimerEngine {
                             self.state = TimerState::AwaitingDecision { next_break };
                         }
                         EndOfFocusMode::AutoBreak => {
+                            let break_secs = self.compute_break_duration_secs(next_break);
                             self.enter_break(next_break);
-                            let break_secs =
-                                self.break_duration_mins(next_break).saturating_mul(60);
                             self.emit_event(
                                 HyperlockEvent::BreakStarted,
                                 phase_for_break(next_break),
@@ -597,14 +715,21 @@ impl TimerEngine {
                             );
                         }
                         EndOfFocusMode::AutoFlow => {
-                            self.enter_flow_extension();
-                            let max_secs = self.config.max_flow_extension_mins.saturating_mul(60);
-                            self.emit_event(
-                                HyperlockEvent::FlowEntered,
-                                TimerPhase::Flow,
-                                Some(block_idx),
-                                max_secs,
-                            );
+                            if self.config.passive_reading_auto_flow
+                                && presence == UserPresence::Away
+                            {
+                                self.state = TimerState::AwaitingDecision { next_break };
+                            } else {
+                                self.enter_flow_extension();
+                                let max_secs =
+                                    self.config.max_flow_extension_mins.saturating_mul(60);
+                                self.emit_event(
+                                    HyperlockEvent::FlowEntered,
+                                    TimerPhase::Flow,
+                                    Some(block_idx),
+                                    max_secs,
+                                );
+                            }
                         }
                     }
                     Some(TimerEvent::FocusCompleted { next_break })
@@ -620,6 +745,12 @@ impl TimerEngine {
                 elapsed_extra_secs,
                 max_extension_secs,
             } => {
+                if self.config.passive_reading_auto_flow && presence == UserPresence::Away {
+                    let next_break = self.next_break_kind();
+                    self.awaiting_decision_elapsed_secs = 0;
+                    self.state = TimerState::AwaitingDecision { next_break };
+                    return Some(TimerEvent::FlowPausedByAway);
+                }
                 self.session_flow_secs = self.session_flow_secs.saturating_add(1);
                 let next_elapsed = elapsed_extra_secs.saturating_add(1);
                 if next_elapsed >= max_extension_secs {
@@ -632,6 +763,21 @@ impl TimerEngine {
                         elapsed_extra_secs: next_elapsed,
                         max_extension_secs,
                     };
+                    if self.config.flow_nudge_enabled && self.config.flow_nudge_minutes > 0 {
+                        let interval_secs =
+                            u64::from(self.config.flow_nudge_minutes).saturating_mul(60);
+                        if interval_secs > 0
+                            && next_elapsed.saturating_sub(self.last_flow_nudge_elapsed_secs)
+                                >= interval_secs
+                        {
+                            self.last_flow_nudge_elapsed_secs = next_elapsed;
+                            let elapsed_flow_minutes =
+                                u32::try_from(next_elapsed / 60).unwrap_or(u32::MAX);
+                            return Some(TimerEvent::ExtendedFlowNudge {
+                                elapsed_flow_minutes,
+                            });
+                        }
+                    }
                     None
                 }
             }
@@ -668,32 +814,41 @@ impl TimerEngine {
             TimerPhase::ShortBreak
         };
 
+        let mut emit_reminder = false;
         if self.config.strict_break_mode
             && self.break_elapsed_secs > self.config.strict_break_grace_secs
         {
             if self.break_reset_cooldown_secs > 0 {
                 self.break_reset_cooldown_secs = self.break_reset_cooldown_secs.saturating_sub(1);
             } else if matches!(idle_duration_ms, Some(ms) if ms < STRICT_BREAK_IDLE_THRESHOLD_MS) {
-                self.break_reset_cooldown_secs = STRICT_BREAK_RESET_COOLDOWN_SECS;
-                self.state = if is_long {
-                    TimerState::LongBreak {
-                        remaining_secs: total_secs,
-                        total_secs,
+                match self.config.strict_break_behavior {
+                    StrictBreakBehavior::ResetTimer => {
+                        self.break_reset_cooldown_secs = STRICT_BREAK_RESET_COOLDOWN_SECS;
+                        self.state = if is_long {
+                            TimerState::LongBreak {
+                                remaining_secs: total_secs,
+                                total_secs,
+                            }
+                        } else {
+                            TimerState::ShortBreak {
+                                remaining_secs: total_secs,
+                                total_secs,
+                            }
+                        };
+                        let block_idx = self.active_cycle_block_index();
+                        self.emit_event(
+                            HyperlockEvent::StrictBreakReset,
+                            break_phase,
+                            Some(block_idx),
+                            total_secs,
+                        );
+                        return Some(TimerEvent::StrictBreakReset);
                     }
-                } else {
-                    TimerState::ShortBreak {
-                        remaining_secs: total_secs,
-                        total_secs,
+                    StrictBreakBehavior::GentleReminder => {
+                        self.break_reset_cooldown_secs = STRICT_BREAK_REMINDER_COOLDOWN_SECS;
+                        emit_reminder = true;
                     }
-                };
-                let block_idx = self.active_cycle_block_index();
-                self.emit_event(
-                    HyperlockEvent::StrictBreakReset,
-                    break_phase,
-                    Some(block_idx),
-                    total_secs,
-                );
-                return Some(TimerEvent::StrictBreakReset);
+                }
             }
         }
 
@@ -701,6 +856,7 @@ impl TimerEngine {
         if next_remaining == 0 {
             let block_idx = self.active_cycle_block_index();
             self.focus_block_counted_this_session = false;
+            self.last_flow_nudge_elapsed_secs = 0;
             self.break_elapsed_secs = 0;
             self.break_reset_cooldown_secs = 0;
             self.state = TimerState::Idle;
@@ -723,12 +879,17 @@ impl TimerEngine {
                     total_secs,
                 }
             };
-            None
+            if emit_reminder {
+                Some(TimerEvent::StrictBreakReminder)
+            } else {
+                None
+            }
         }
     }
 
     fn enter_flow_extension(&mut self) {
         let max_extension_secs = self.config.max_flow_extension_mins.saturating_mul(60);
+        self.last_flow_nudge_elapsed_secs = 0;
         self.state = TimerState::FlowExtension {
             elapsed_extra_secs: 0,
             max_extension_secs,
@@ -738,8 +899,7 @@ impl TimerEngine {
     fn enter_break(&mut self, kind: BreakKind) {
         self.break_elapsed_secs = 0;
         self.break_reset_cooldown_secs = 0;
-        let mins = self.break_duration_mins(kind);
-        let total_secs = mins.saturating_mul(60);
+        let total_secs = self.compute_break_duration_secs(kind);
         self.state = match kind {
             BreakKind::Short => TimerState::ShortBreak {
                 remaining_secs: total_secs,
@@ -1036,6 +1196,7 @@ mod tests {
             strict_break_mode: true,
             strict_break_grace_secs: 15,
             long_break_interval: 4,
+            ..TimerConfig::default()
         };
         let mut engine = TimerEngine::new(cfg, LockLevel::Level1);
         engine.handle(TimerCommand::Start {
@@ -1320,6 +1481,7 @@ mod tests {
             strict_break_mode: true,
             strict_break_grace_secs: 2,
             long_break_interval: 4,
+            ..TimerConfig::default()
         };
         let mut engine = TimerEngine::new(cfg, LockLevel::Level1).with_event_sink(sink.clone());
 
@@ -1404,5 +1566,345 @@ mod tests {
         );
         assert_eq!(auto_recorded[0].block_index, Some(2));
         assert_eq!(auto_recorded[3].phase, TimerPhase::ShortBreak);
+    }
+
+    #[test]
+    fn proportional_break_scales_across_ratios_cap_and_long_break() {
+        let base_cfg = TimerConfig {
+            focus_duration_mins: 50,
+            short_break_mins: 5,
+            long_break_mins: 15,
+            max_flow_extension_mins: 180,
+            proportional_break_enabled: true,
+            max_proportional_break_minutes: 30,
+            flow_nudge_enabled: false,
+            ..TimerConfig::default()
+        };
+
+        // 1:5 on 50m focus -> 10m break (600s)
+        let mut e5 = TimerEngine::new(
+            TimerConfig {
+                flowtime_break_divisor: 5,
+                ..base_cfg.clone()
+            },
+            LockLevel::Level1,
+        );
+        e5.handle(TimerCommand::Start {
+            focus_mins: 50,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut e5, 50 * 60);
+        assert_eq!(e5.preview_next_break_secs(), 10 * 60);
+        assert_eq!(e5.compute_break_duration_secs(BreakKind::Short), 10 * 60);
+
+        // 1:4 on 40m focus -> 10m; add 20m flow (total 60m) -> 15m (900s)
+        let mut e4 = TimerEngine::new(
+            TimerConfig {
+                focus_duration_mins: 40,
+                flowtime_break_divisor: 4,
+                ..base_cfg.clone()
+            },
+            LockLevel::Level1,
+        );
+        e4.handle(TimerCommand::Start {
+            focus_mins: 40,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut e4, 40 * 60);
+        e4.handle(TimerCommand::ContinueFlow);
+        run_ticks(&mut e4, 20 * 60);
+        assert_eq!(e4.preview_next_break_secs(), 15 * 60);
+
+        // 1:3 on 120m worked -> 40m raw, capped at max_proportional_break_minutes (30m)
+        let mut e3 = TimerEngine::new(
+            TimerConfig {
+                focus_duration_mins: 60,
+                flowtime_break_divisor: 3,
+                ..base_cfg.clone()
+            },
+            LockLevel::Level1,
+        );
+        e3.handle(TimerCommand::Start {
+            focus_mins: 60,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut e3, 60 * 60);
+        e3.handle(TimerCommand::ContinueFlow);
+        run_ticks(&mut e3, 60 * 60);
+        assert_eq!(e3.compute_break_duration_secs(BreakKind::Short), 30 * 60);
+
+        // LongBreak preserves at least long_break_mins (15m) even when scaled is tiny (e.g. 5m focus -> 1m)
+        let mut e_long = TimerEngine::new(
+            TimerConfig {
+                focus_duration_mins: 5,
+                short_break_mins: 5,
+                long_break_mins: 15,
+                flowtime_break_divisor: 5,
+                long_break_interval: 1,
+                ..base_cfg
+            },
+            LockLevel::Level1,
+        );
+        e_long.handle(TimerCommand::Start {
+            focus_mins: 5,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut e_long, 5 * 60);
+        assert_eq!(e_long.compute_break_duration_secs(BreakKind::Long), 15 * 60);
+        assert_eq!(e_long.preview_next_break_secs(), 15 * 60);
+    }
+
+    #[test]
+    fn extended_flow_nudge_emits_at_interval_without_stopping_clock() {
+        let cfg = TimerConfig {
+            focus_duration_mins: 1,
+            max_flow_extension_mins: 90,
+            flow_nudge_enabled: true,
+            flow_nudge_minutes: 35,
+            end_of_focus: EndOfFocusMode::AutoFlow,
+            ..TimerConfig::default()
+        };
+        let mut engine = TimerEngine::new(cfg, LockLevel::Level1);
+        engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut engine, 60);
+        assert!(matches!(engine.state(), TimerState::FlowExtension { .. }));
+
+        // Advance 34m 59s -> no nudge yet
+        for _ in 0..(35 * 60 - 1) {
+            assert_eq!(
+                engine.handle(TimerCommand::TickWithPresence {
+                    idle_duration_ms: Some(100),
+                    presence: UserPresence::Active,
+                }),
+                None
+            );
+        }
+        // At 35m exact -> ExtendedFlowNudge { elapsed_flow_minutes: 35 } and timer keeps running!
+        assert_eq!(
+            engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(100),
+                presence: UserPresence::Active,
+            }),
+            Some(TimerEvent::ExtendedFlowNudge {
+                elapsed_flow_minutes: 35,
+            })
+        );
+        assert_eq!(
+            engine.state(),
+            &TimerState::FlowExtension {
+                elapsed_extra_secs: 35 * 60,
+                max_extension_secs: 90 * 60,
+            }
+        );
+
+        // Repeats once after another 35m (at 70m) if user keeps going
+        for _ in 0..(35 * 60 - 1) {
+            assert_eq!(
+                engine.handle(TimerCommand::TickWithPresence {
+                    idle_duration_ms: Some(100),
+                    presence: UserPresence::Active,
+                }),
+                None
+            );
+        }
+        assert_eq!(
+            engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(100),
+                presence: UserPresence::Active,
+            }),
+            Some(TimerEvent::ExtendedFlowNudge {
+                elapsed_flow_minutes: 70,
+            })
+        );
+    }
+
+    #[test]
+    fn strict_break_gentle_reminder_preserves_remaining_time_and_respects_cooldown() {
+        let base_cfg = TimerConfig {
+            focus_duration_mins: 1,
+            short_break_mins: 1,
+            end_of_focus: EndOfFocusMode::AutoBreak,
+            strict_break_mode: true,
+            strict_break_grace_secs: 5,
+            ..TimerConfig::default()
+        };
+
+        // 1. ResetTimer behavior resets timer back to 60s
+        let mut reset_engine = TimerEngine::new(
+            TimerConfig {
+                strict_break_behavior: StrictBreakBehavior::ResetTimer,
+                ..base_cfg.clone()
+            },
+            LockLevel::Level1,
+        );
+        reset_engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut reset_engine, 60);
+        for _ in 0..5 {
+            reset_engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(5_000),
+            });
+        }
+        assert_eq!(
+            reset_engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(100),
+            }),
+            Some(TimerEvent::StrictBreakReset)
+        );
+        assert_eq!(
+            reset_engine.state(),
+            &TimerState::ShortBreak {
+                remaining_secs: 60,
+                total_secs: 60,
+            }
+        );
+
+        // 2. GentleReminder keeps timer counting down and enforces 20s cooldown
+        let mut gentle_engine = TimerEngine::new(
+            TimerConfig {
+                strict_break_behavior: StrictBreakBehavior::GentleReminder,
+                ..base_cfg
+            },
+            LockLevel::Level1,
+        );
+        gentle_engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+        run_ticks(&mut gentle_engine, 60);
+        for _ in 0..5 {
+            gentle_engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(5_000),
+            });
+        }
+        assert_eq!(
+            gentle_engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(100),
+            }),
+            Some(TimerEvent::StrictBreakReminder)
+        );
+        assert_eq!(
+            gentle_engine.state(),
+            &TimerState::ShortBreak {
+                remaining_secs: 54,
+                total_secs: 60,
+            }
+        );
+
+        // Next 20s of active input must NOT spam StrictBreakReminder
+        for _ in 0..20 {
+            assert_eq!(
+                gentle_engine.handle(TimerCommand::Tick {
+                    idle_duration_ms: Some(100),
+                }),
+                None
+            );
+        }
+        assert_eq!(
+            gentle_engine.state(),
+            &TimerState::ShortBreak {
+                remaining_secs: 34,
+                total_secs: 60,
+            }
+        );
+        // 21st second after reminder -> emits GentleReminder again without resetting clock
+        assert_eq!(
+            gentle_engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(100),
+            }),
+            Some(TimerEvent::StrictBreakReminder)
+        );
+        assert_eq!(
+            gentle_engine.state(),
+            &TimerState::ShortBreak {
+                remaining_secs: 33,
+                total_secs: 60,
+            }
+        );
+    }
+
+    #[test]
+    fn auto_flow_enters_flow_on_passive_reading_and_pauses_to_awaiting_on_away() {
+        let cfg = TimerConfig {
+            focus_duration_mins: 1,
+            max_flow_extension_mins: 30,
+            end_of_focus: EndOfFocusMode::AutoFlow,
+            passive_reading_auto_flow: true,
+            ..TimerConfig::default()
+        };
+
+        // PassiveReading at Focus completion -> enters FlowExtension normally
+        let mut reading_engine = TimerEngine::new(cfg.clone(), LockLevel::Level1);
+        reading_engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+        for _ in 0..59 {
+            reading_engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(180_000),
+                presence: UserPresence::PassiveReading,
+            });
+        }
+        assert_eq!(
+            reading_engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(180_000),
+                presence: UserPresence::PassiveReading,
+            }),
+            Some(TimerEvent::FocusCompleted {
+                next_break: BreakKind::Short,
+            })
+        );
+        assert!(matches!(
+            reading_engine.state(),
+            TimerState::FlowExtension { .. }
+        ));
+
+        // Transitioning to Away while already in FlowExtension -> pauses cleanly to AwaitingDecision
+        assert_eq!(
+            reading_engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(600_000),
+                presence: UserPresence::Away,
+            }),
+            Some(TimerEvent::FlowPausedByAway)
+        );
+        assert_eq!(
+            reading_engine.state(),
+            &TimerState::AwaitingDecision {
+                next_break: BreakKind::Short,
+            }
+        );
+
+        // Away at Focus completion with AutoFlow -> stops safely in AwaitingDecision instead of phantom Flow
+        let mut away_engine = TimerEngine::new(cfg, LockLevel::Level1);
+        away_engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+        for _ in 0..59 {
+            away_engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(600_000),
+                presence: UserPresence::Away,
+            });
+        }
+        assert_eq!(
+            away_engine.handle(TimerCommand::TickWithPresence {
+                idle_duration_ms: Some(600_000),
+                presence: UserPresence::Away,
+            }),
+            Some(TimerEvent::FocusCompleted {
+                next_break: BreakKind::Short,
+            })
+        );
+        assert_eq!(
+            away_engine.state(),
+            &TimerState::AwaitingDecision {
+                next_break: BreakKind::Short,
+            }
+        );
     }
 }

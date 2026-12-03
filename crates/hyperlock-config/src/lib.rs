@@ -10,7 +10,8 @@ pub use db::{
 pub use settings::{
     default_config_path, parse_hex_rgb, sanitize_device_id, validate_webhook_url, AppConfig,
     BubbleAnchor, BubblePlacement, CustomStateColors, EndOfFocusAction, IntegrationsConfig,
-    LanguagePreference, MqttConfig, StatePalette, ThemePreference, WebhookConfig,
+    LanguagePreference, MqttConfig, StatePalette, StrictBreakBehavior, ThemePreference,
+    WebhookConfig,
 };
 
 #[derive(Debug, Error)]

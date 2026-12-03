@@ -2,6 +2,7 @@ pub mod chime;
 pub mod dnd;
 pub mod guard;
 mod pipe_client;
+pub mod presence;
 pub mod snap;
 
 #[cfg(target_os = "linux")]
@@ -20,6 +21,7 @@ pub use chime::ChimeKind;
 pub use guard::{
     has_orphaned_hosts_block, recover_orphaned_hosts_if_present, ActiveLockGuard, HostsApplier,
 };
+pub use presence::{classify_presence, UserPresence};
 pub use snap::{
     anchor_point_in_monitor, resolve_bubble_placement, resolve_startup_position,
     select_target_monitor, SnapResolution,
@@ -78,6 +80,12 @@ pub enum ServiceStatus {
 pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
     fn idle_duration_ms(&self) -> Option<u64>;
+    fn is_session_locked(&self) -> Option<bool> {
+        None
+    }
+    fn active_foreground_app(&self) -> Option<String> {
+        None
+    }
     fn list_open_windows(&self) -> Vec<OpenAppInfo>;
     fn minimize_active_window(&self) -> Result<(), String>;
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;

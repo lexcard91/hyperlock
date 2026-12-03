@@ -346,13 +346,15 @@ pub fn glass_shell_style(
 }
 
 /// Carcasa del Focus Bubble con contraste progresivo según el nivel de bloqueo,
-/// iluminación suave Esmeralda/Teal en espera de decisión o Ámbar en reinicio estricto.
+/// iluminación suave Esmeralda/Teal en espera de decisión, pulso Violeta en Flow largo
+/// o Ámbar en reinicio/recordatorio de descanso estricto.
 pub fn bubble_shell_style(
     palette: ThemePalette,
     radius: f32,
     lock_level: LockLevel,
     awaiting_decision: bool,
     strict_reset_active: bool,
+    flow_nudge_pulse: Option<bool>,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
         let (border_color, border_width) = if strict_reset_active {
@@ -368,6 +370,14 @@ pub fn bubble_shell_style(
                 Color {
                     a: 0.78,
                     ..palette.break_accent
+                },
+                1.5,
+            )
+        } else if let Some(high) = flow_nudge_pulse {
+            (
+                Color {
+                    a: if high { 0.90 } else { 0.52 },
+                    ..palette.flow_accent
                 },
                 1.5,
             )

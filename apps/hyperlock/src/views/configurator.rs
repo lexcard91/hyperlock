@@ -10,7 +10,7 @@ use iced::{
 
 use hyperlock_config::{
     parse_hex_rgb, validate_webhook_url, BubbleAnchor, BubblePlacement, EndOfFocusAction,
-    LanguagePreference, StatePalette, ThemePreference,
+    LanguagePreference, StatePalette, StrictBreakBehavior, ThemePreference,
 };
 use hyperlock_core::{HyperlockEvent, RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
@@ -20,8 +20,8 @@ use crate::app::{
 };
 use crate::i18n::{
     event_label, fmt_about_available, fmt_about_downloaded_in, fmt_about_downloading,
-    fmt_about_install_tag, fmt_about_up_to_date, fmt_sidebar_downloading, fmt_sidebar_ready,
-    fmt_sidebar_version, strings, Lang,
+    fmt_about_install_tag, fmt_about_up_to_date, fmt_proportional_preview, fmt_sidebar_downloading,
+    fmt_sidebar_ready, fmt_sidebar_version, strings, Lang,
 };
 use crate::mqtt::MqttConnectionState;
 use crate::rules_io::QuickPack;
@@ -409,7 +409,8 @@ fn sidebar_update_callout<'a>(
 // -----------------------------------------------------------------------------
 
 fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
-    let s = strings(app.lang());
+    let lang = app.lang();
+    let s = strings(lang);
     let selected = app.selected_timeline_segment;
     let (seg_label, seg_mins, seg_color) = match selected {
         TimelineSegment::Focus => (
@@ -571,6 +572,67 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     )
     .padding([9, 12]);
 
+    let preview_focus_mins = app.config.focus_duration_mins.max(1);
+    let preview_divisor = u64::from(app.config.flowtime_break_divisor.max(1));
+    let preview_short_secs = app.config.short_break_mins.max(1).saturating_mul(60);
+    let preview_floor = preview_short_secs.min(180);
+    let preview_cap =
+        u64::from(app.config.max_proportional_break_minutes.max(1)).saturating_mul(60);
+    let preview_break_secs = ((preview_focus_mins.saturating_mul(60)) / preview_divisor)
+        .max(preview_floor)
+        .min(preview_cap.max(preview_floor));
+    let preview_break_mins = preview_break_secs.div_ceil(60).max(1);
+
+    let proportional_break_row = container(
+        row![
+            column![
+                text(s.lbl_proportional_break)
+                    .size(13)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                text(s.desc_proportional_break)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(
+                app.config.proportional_break_enabled,
+                Message::ConfigToggleProportionalBreak,
+                palette,
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 12]);
+
+    let flow_nudge_row = container(
+        row![
+            column![
+                text(s.lbl_flow_nudge)
+                    .size(13)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                text(s.desc_flow_nudge)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(
+                app.config.flow_nudge_enabled,
+                Message::ConfigToggleFlowNudge,
+                palette,
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 12]);
+
     let strict_break_row = container(
         row![
             column![
@@ -596,28 +658,181 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     )
     .padding([9, 12]);
 
-    let switches_card = container(column![
-        end_of_focus_row,
-        hairline(palette),
-        strict_break_row,
-        hairline(palette),
-        sound_row,
-        hairline(palette),
-        switch_row(
-            s.lbl_completion_notif,
-            app.config.completion_notification_enabled,
-            Message::ConfigToggleCompletionNotification,
-            palette,
-        ),
-        hairline(palette),
-        switch_row(
-            s.lbl_show_seconds,
-            app.config.show_seconds,
-            Message::ToggleShowSeconds,
-            palette,
-        ),
-    ])
-    .style(shadcn_card_style(palette, 10.0));
+    let mut switch_rows: Vec<Element<'_, Message>> = vec![end_of_focus_row.into()];
+
+    if app.config.end_of_focus == EndOfFocusAction::AutoFlow {
+        let passive_reading_row = container(
+            row![
+                column![
+                    text(s.lbl_passive_reading)
+                        .size(13)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    text(s.desc_passive_reading)
+                        .size(12)
+                        .font(FONT_UI)
+                        .color(palette.text_muted),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                minimal_switch(
+                    app.config.passive_reading_auto_flow,
+                    Message::ConfigTogglePassiveReadingAutoFlow,
+                    palette,
+                ),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([9, 12]);
+        switch_rows.push(hairline(palette));
+        switch_rows.push(passive_reading_row.into());
+    }
+
+    switch_rows.push(hairline(palette));
+    switch_rows.push(proportional_break_row.into());
+    if app.config.proportional_break_enabled {
+        let ratio_row = container(
+            row![
+                text(fmt_proportional_preview(
+                    lang,
+                    preview_focus_mins,
+                    preview_break_mins,
+                ))
+                .size(12)
+                .font(FONT_UI)
+                .color(palette.text_muted)
+                .width(Length::Fill),
+                container(
+                    row![
+                        focus_segment_pill(
+                            "1:5",
+                            app.config.flowtime_break_divisor == 5,
+                            Message::ConfigFlowtimeDivisorChanged(5),
+                            palette,
+                        ),
+                        focus_segment_pill(
+                            "1:4",
+                            app.config.flowtime_break_divisor == 4,
+                            Message::ConfigFlowtimeDivisorChanged(4),
+                            palette,
+                        ),
+                        focus_segment_pill(
+                            "1:3",
+                            app.config.flowtime_break_divisor == 3,
+                            Message::ConfigFlowtimeDivisorChanged(3),
+                            palette,
+                        ),
+                    ]
+                    .spacing(2),
+                )
+                .padding(2)
+                .style(capsule_style(palette, 8.0)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12]);
+        switch_rows.push(ratio_row.into());
+    }
+
+    switch_rows.push(hairline(palette));
+    switch_rows.push(flow_nudge_row.into());
+    if app.config.flow_nudge_enabled {
+        let nudge_row = container(
+            row![
+                Space::with_width(Length::Fill),
+                container(
+                    row![
+                        focus_segment_pill(
+                            "30m",
+                            app.config.flow_nudge_minutes == 30,
+                            Message::ConfigFlowNudgeMinutesChanged(30),
+                            palette,
+                        ),
+                        focus_segment_pill(
+                            "35m",
+                            app.config.flow_nudge_minutes == 35,
+                            Message::ConfigFlowNudgeMinutesChanged(35),
+                            palette,
+                        ),
+                        focus_segment_pill(
+                            "45m",
+                            app.config.flow_nudge_minutes == 45,
+                            Message::ConfigFlowNudgeMinutesChanged(45),
+                            palette,
+                        ),
+                    ]
+                    .spacing(2),
+                )
+                .padding(2)
+                .style(capsule_style(palette, 8.0)),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 12]);
+        switch_rows.push(nudge_row.into());
+    }
+
+    switch_rows.push(hairline(palette));
+    switch_rows.push(strict_break_row.into());
+    if app.config.strict_break_mode {
+        let behavior_row = container(
+            row![
+                text(s.lbl_strict_break_behavior)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted)
+                    .width(Length::Fill),
+                container(
+                    row![
+                        focus_segment_pill(
+                            s.strict_reset_opt,
+                            app.config.strict_break_behavior == StrictBreakBehavior::ResetTimer,
+                            Message::ConfigStrictBreakBehaviorChanged(
+                                StrictBreakBehavior::ResetTimer,
+                            ),
+                            palette,
+                        ),
+                        focus_segment_pill(
+                            s.strict_reminder_opt,
+                            app.config.strict_break_behavior == StrictBreakBehavior::GentleReminder,
+                            Message::ConfigStrictBreakBehaviorChanged(
+                                StrictBreakBehavior::GentleReminder,
+                            ),
+                            palette,
+                        ),
+                    ]
+                    .spacing(2),
+                )
+                .padding(2)
+                .style(capsule_style(palette, 8.0)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 12]);
+        switch_rows.push(behavior_row.into());
+    }
+
+    switch_rows.push(hairline(palette));
+    switch_rows.push(sound_row.into());
+    switch_rows.push(hairline(palette));
+    switch_rows.push(switch_row(
+        s.lbl_completion_notif,
+        app.config.completion_notification_enabled,
+        Message::ConfigToggleCompletionNotification,
+        palette,
+    ));
+    switch_rows.push(hairline(palette));
+    switch_rows.push(switch_row(
+        s.lbl_show_seconds,
+        app.config.show_seconds,
+        Message::ToggleShowSeconds,
+        palette,
+    ));
+
+    let switches_card = container(column(switch_rows)).style(shadcn_card_style(palette, 10.0));
 
     let is_pomodoro = app.config.is_pomodoro_preset();
     let pomodoro_reset_btn = button(
@@ -655,13 +870,12 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     .into()
 }
 
-fn end_of_focus_option<'a>(
+fn focus_segment_pill<'a>(
     label: &'static str,
-    action: EndOfFocusAction,
-    active: EndOfFocusAction,
+    selected: bool,
+    on_press: Message,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let selected = action == active;
     button(
         text(label)
             .size(12)
@@ -678,8 +892,23 @@ fn end_of_focus_option<'a>(
     )
     .padding([4, 9])
     .style(segmented_pill_style(palette, selected))
-    .on_press(Message::ConfigEndOfFocusChanged(action))
+    .on_press(on_press)
     .into()
+}
+
+fn end_of_focus_option<'a>(
+    label: &'static str,
+    action: EndOfFocusAction,
+    active: EndOfFocusAction,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = action == active;
+    focus_segment_pill(
+        label,
+        selected,
+        Message::ConfigEndOfFocusChanged(action),
+        palette,
+    )
 }
 
 // -----------------------------------------------------------------------------

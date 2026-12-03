@@ -68,6 +68,91 @@ impl PlatformProvider for MacOsPlatform {
         }
     }
 
+    fn is_session_locked(&self) -> Option<bool> {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
+        }
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn CFStringCreateWithCString(
+                alloc: *const std::ffi::c_void,
+                c_str: *const std::ffi::c_char,
+                encoding: u32,
+            ) -> *const std::ffi::c_void;
+            fn CFDictionaryGetValueIfPresent(
+                dict: *const std::ffi::c_void,
+                key: *const std::ffi::c_void,
+                value: *mut *const std::ffi::c_void,
+            ) -> bool;
+            fn CFGetTypeID(cf: *const std::ffi::c_void) -> usize;
+            fn CFBooleanGetTypeID() -> usize;
+            fn CFBooleanGetValue(boolean: *const std::ffi::c_void) -> bool;
+            fn CFRelease(cf: *const std::ffi::c_void);
+        }
+        const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+        const LOCK_KEY: &[u8] = b"CGSSessionScreenIsLocked\0";
+
+        // SAFETY: `CGSessionCopyCurrentDictionary` returns an owned CFDictionaryRef or null.
+        let dict = unsafe { CGSessionCopyCurrentDictionary() };
+        if dict.is_null() {
+            return None;
+        }
+        // SAFETY: `LOCK_KEY` is NUL-terminated UTF-8.
+        let key = unsafe {
+            CFStringCreateWithCString(
+                std::ptr::null(),
+                LOCK_KEY.as_ptr().cast(),
+                K_CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if key.is_null() {
+            // SAFETY: `dict` is non-null owned CF object.
+            unsafe { CFRelease(dict) };
+            return None;
+        }
+
+        let mut val: *const std::ffi::c_void = std::ptr::null();
+        // SAFETY: `dict` and `key` are valid non-null CF objects.
+        let found = unsafe { CFDictionaryGetValueIfPresent(dict, key, &raw mut val) };
+        let result = if found && !val.is_null() {
+            // SAFETY: validate type ID before reading `CFBooleanGetValue`.
+            if unsafe { CFGetTypeID(val) == CFBooleanGetTypeID() } {
+                // SAFETY: verified `val` is a CFBoolean.
+                Some(unsafe { CFBooleanGetValue(val) })
+            } else {
+                Some(false)
+            }
+        } else {
+            Some(false)
+        };
+
+        // SAFETY: release owned CF key and dictionary references.
+        unsafe {
+            CFRelease(key);
+            CFRelease(dict);
+        }
+        result
+    }
+
+    fn active_foreground_app(&self) -> Option<String> {
+        let win = active_win_pos_rs::get_active_window().ok()?;
+        let pid = u32::try_from(win.process_id).unwrap_or(0);
+        let raw_name = if pid > 0 {
+            lookup_process_name(pid).unwrap_or(win.app_name)
+        } else {
+            win.app_name
+        };
+        let base = raw_name
+            .trim()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&raw_name)
+            .trim()
+            .to_ascii_lowercase();
+        (!base.is_empty()).then_some(base)
+    }
+
     fn list_open_windows(&self) -> Vec<OpenAppInfo> {
         let script = r#"var se = Application("System Events"); se.processes.whose({backgroundOnly: false})().map(function(p){ var t=""; try{ if(p.windows.length>0) t=p.windows[0].name(); }catch(e){} return p.name()+"||"+t; }).join("\n")"#;
         let Ok(out) = Command::new("osascript")

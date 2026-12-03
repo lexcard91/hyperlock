@@ -59,6 +59,7 @@ pub struct Strings {
     pub bubble_settings_tip: &'static str,
     pub bubble_settings_update_tip: &'static str,
     pub bubble_strict_reset: &'static str,
+    pub bubble_strict_reminder: &'static str,
     // Configurator shell & sidebar
     pub cfg_header_title: &'static str,
     pub tab_focus: &'static str,
@@ -86,8 +87,17 @@ pub struct Strings {
     pub end_ask: &'static str,
     pub end_break: &'static str,
     pub end_flow: &'static str,
+    pub lbl_proportional_break: &'static str,
+    pub desc_proportional_break: &'static str,
+    pub lbl_flow_nudge: &'static str,
+    pub desc_flow_nudge: &'static str,
     pub lbl_strict_break: &'static str,
     pub desc_strict_break: &'static str,
+    pub lbl_strict_break_behavior: &'static str,
+    pub strict_reset_opt: &'static str,
+    pub strict_reminder_opt: &'static str,
+    pub lbl_passive_reading: &'static str,
+    pub desc_passive_reading: &'static str,
     pub lbl_completion_sound: &'static str,
     pub lbl_completion_notif: &'static str,
     pub lbl_show_seconds: &'static str,
@@ -299,6 +309,7 @@ static STRINGS_ES: Strings = Strings {
     bubble_settings_tip: "Ajustes",
     bubble_settings_update_tip: "Ajustes · Actualización disponible",
     bubble_strict_reset: "Descanso reiniciado",
+    bubble_strict_reminder: "Estás en descanso",
     cfg_header_title: "Configuración",
     tab_focus: "Enfoque",
     tab_blocks: "Bloqueos",
@@ -324,8 +335,17 @@ static STRINGS_ES: Strings = Strings {
     end_ask: "Preguntar",
     end_break: "Descanso",
     end_flow: "Flow",
+    lbl_proportional_break: "Descanso proporcional (Flowtime)",
+    desc_proportional_break: "Escala el descanso según el tiempo total en enfoque + Flow",
+    lbl_flow_nudge: "Aviso suave en Flow largo",
+    desc_flow_nudge: "Muestra un aviso discreto para descansar tras un Flow prolongado",
     lbl_strict_break: "Descanso estricto",
-    desc_strict_break: "Reinicia el descanso si usas el mouse o teclado tras 15 s",
+    desc_strict_break: "Actúa si usas el mouse o teclado tras 15 s de descanso",
+    lbl_strict_break_behavior: "Al detectar actividad",
+    strict_reset_opt: "Reiniciar reloj",
+    strict_reminder_opt: "Recordatorio suave",
+    lbl_passive_reading: "Lectura pasiva en Auto-Flow",
+    desc_passive_reading: "Mantiene el Flow si estás leyendo sin mover el mouse; pausa si bloqueas el PC",
     lbl_completion_sound: "Sonido al finalizar",
     lbl_completion_notif: "Notificación al finalizar",
     lbl_show_seconds: "Mostrar segundos",
@@ -530,6 +550,7 @@ static STRINGS_EN: Strings = Strings {
     bubble_settings_tip: "Settings",
     bubble_settings_update_tip: "Settings · Update available",
     bubble_strict_reset: "Break reset",
+    bubble_strict_reminder: "On break",
     cfg_header_title: "Settings",
     tab_focus: "Focus",
     tab_blocks: "Blocking",
@@ -555,8 +576,17 @@ static STRINGS_EN: Strings = Strings {
     end_ask: "Ask",
     end_break: "Break",
     end_flow: "Flow",
+    lbl_proportional_break: "Proportional break (Flowtime)",
+    desc_proportional_break: "Scales breaks proportionally to total Focus + Flow time",
+    lbl_flow_nudge: "Soft nudge in extended Flow",
+    desc_flow_nudge: "Shows a gentle inline break prompt after long Flow stretches",
     lbl_strict_break: "Strict break mode",
-    desc_strict_break: "Resets the break timer if mouse or keyboard activity occurs after 15 s",
+    desc_strict_break: "Handles mouse or keyboard activity past 15 s during break",
+    lbl_strict_break_behavior: "When activity is detected",
+    strict_reset_opt: "Reset timer",
+    strict_reminder_opt: "Gentle reminder",
+    lbl_passive_reading: "Passive reading in Auto-Flow",
+    desc_passive_reading: "Keeps Flow running while reading without input; pauses when PC locks",
     lbl_completion_sound: "Completion sound",
     lbl_completion_notif: "Completion notification",
     lbl_show_seconds: "Show seconds",
@@ -762,6 +792,20 @@ pub fn fmt_decision_break(lang: Lang, mins: u64) -> String {
     match lang {
         Lang::Es => format!("Descanso {mins}m"),
         Lang::En => format!("Break {mins}m"),
+    }
+}
+
+pub fn fmt_flow_nudge_pill(lang: Lang, mins: u32) -> String {
+    match lang {
+        Lang::Es => format!("+{mins}m · ¿Descanso?"),
+        Lang::En => format!("+{mins}m · Break?"),
+    }
+}
+
+pub fn fmt_proportional_preview(lang: Lang, focus_mins: u64, break_mins: u64) -> String {
+    match lang {
+        Lang::Es => format!("{focus_mins}m enfoque → {break_mins}m descanso"),
+        Lang::En => format!("{focus_mins}m focus → {break_mins}m break"),
     }
 }
 

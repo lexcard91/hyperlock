@@ -14,7 +14,8 @@ use uuid::Uuid;
 use hyperlock_config::{
     default_config_path, default_db_path, validate_webhook_url, AppConfig, BlockRuleRecord,
     BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference, ListMode,
-    NewBlockRule, NewFrictionLog, RuleType, SessionRecord, StatePalette, ThemePreference,
+    NewBlockRule, NewFrictionLog, RuleType, SessionRecord, StatePalette, StrictBreakBehavior,
+    ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -22,13 +23,14 @@ use hyperlock_core::blocker::{
 use hyperlock_core::{
     append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, EndOfFocusMode,
     EventPayload, EventSink, HyperlockEvent, LockLevel, MultiEventSink, RuleKind, RuleMode,
-    TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
+    StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
+    TimerEvent, TimerState,
 };
 use hyperlock_platform::{
-    anchor_point_in_monitor, default_platform_provider, open_path_in_os, open_url_in_os,
-    recover_orphaned_hosts_if_present, resolve_bubble_placement, resolve_startup_position,
-    select_target_monitor, ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider,
-    ServiceStatus,
+    anchor_point_in_monitor, classify_presence, default_platform_provider, open_path_in_os,
+    open_url_in_os, recover_orphaned_hosts_if_present, resolve_bubble_placement,
+    resolve_startup_position, select_target_monitor, ActiveLockGuard, ChimeKind, OpenAppInfo,
+    PlatformProvider, ServiceStatus, UserPresence,
 };
 
 use crate::diagnostics::{
@@ -165,7 +167,13 @@ pub enum Message {
     StepSelectedTimelineSegment(i32),
     ResetTimelineToPomodoro,
     ConfigEndOfFocusChanged(EndOfFocusAction),
+    ConfigToggleProportionalBreak,
+    ConfigFlowtimeDivisorChanged(u32),
+    ConfigToggleFlowNudge,
+    ConfigFlowNudgeMinutesChanged(u32),
     ConfigToggleStrictBreakMode,
+    ConfigStrictBreakBehaviorChanged(StrictBreakBehavior),
+    ConfigTogglePassiveReadingAutoFlow,
     ConfigToggleCompletionSound,
     ConfigToggleCompletionNotification,
     PreviewCompletionChime,
@@ -236,6 +244,7 @@ pub enum Message {
     BubbleScaleFactorChanged(f32),
     DragSettleCheck(u64),
     SnapAnimationStep(u64, u8),
+    PresenceSampled(UserPresence),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -319,6 +328,12 @@ pub struct HyperlockApp {
     pub auto_install_on_download: bool,
     pub rainbow_tick: u64,
     pub strict_break_notice_until: Option<Instant>,
+    pub strict_reminder_notice_until: Option<Instant>,
+    pub flow_nudge_notice_until: Option<Instant>,
+    pub flow_nudge_minutes_shown: u32,
+    pub last_presence: UserPresence,
+    pub presence_poll_in_flight: bool,
+    pub last_presence_poll_at: Option<Instant>,
     pub tray_handles: Option<TrayMenuHandles>,
     pub event_sink: Arc<MultiEventSink>,
     pub webhook_sink: Arc<WebhookSink>,
@@ -450,6 +465,12 @@ impl HyperlockApp {
             auto_install_on_download: false,
             rainbow_tick: 0,
             strict_break_notice_until: None,
+            strict_reminder_notice_until: None,
+            flow_nudge_notice_until: None,
+            flow_nudge_minutes_shown: 0,
+            last_presence: UserPresence::Active,
+            presence_poll_in_flight: false,
+            last_presence_poll_at: None,
             tray_handles,
             event_sink,
             webhook_sink,
@@ -476,6 +497,18 @@ impl HyperlockApp {
 
     pub fn is_strict_break_notice_active(&self) -> bool {
         self.strict_break_notice_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false)
+    }
+
+    pub fn is_strict_reminder_notice_active(&self) -> bool {
+        self.strict_reminder_notice_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false)
+    }
+
+    pub fn is_flow_nudge_notice_active(&self) -> bool {
+        self.flow_nudge_notice_until
             .map(|until| Instant::now() < until)
             .unwrap_or(false)
     }
@@ -627,6 +660,9 @@ impl HyperlockApp {
                 {
                     self.bubble_hovered = false;
                     self.strict_break_notice_until = None;
+                    self.strict_reminder_notice_until = None;
+                    self.flow_nudge_notice_until = None;
+                    self.last_presence = UserPresence::Active;
                     return self.release_locks_and_close_friction();
                 }
                 Task::none()
@@ -640,6 +676,9 @@ impl HyperlockApp {
                 if let Some(TimerEvent::ReturnedToIdle) = self.timer.handle(TimerCommand::SkipBreak)
                 {
                     self.strict_break_notice_until = None;
+                    self.strict_reminder_notice_until = None;
+                    self.flow_nudge_notice_until = None;
+                    self.last_presence = UserPresence::Active;
                     return self.finish_active_session();
                 }
                 Task::none()
@@ -730,9 +769,48 @@ impl HyperlockApp {
                 self.sync_config_to_timer();
                 Task::none()
             }
+            Message::ConfigToggleProportionalBreak => {
+                self.config.proportional_break_enabled = !self.config.proportional_break_enabled;
+                self.sync_config_to_timer();
+                Task::none()
+            }
+            Message::ConfigFlowtimeDivisorChanged(divisor) => {
+                self.config.flowtime_break_divisor = divisor.clamp(3, 5);
+                self.sync_config_to_timer();
+                Task::none()
+            }
+            Message::ConfigToggleFlowNudge => {
+                self.config.flow_nudge_enabled = !self.config.flow_nudge_enabled;
+                if !self.config.flow_nudge_enabled {
+                    self.flow_nudge_notice_until = None;
+                }
+                self.sync_config_to_timer();
+                Task::none()
+            }
+            Message::ConfigFlowNudgeMinutesChanged(mins) => {
+                self.config.flow_nudge_minutes = mins.clamp(1, 180);
+                self.sync_config_to_timer();
+                Task::none()
+            }
             Message::ConfigToggleStrictBreakMode => {
                 self.config.strict_break_mode = !self.config.strict_break_mode;
                 self.strict_break_notice_until = None;
+                self.strict_reminder_notice_until = None;
+                self.sync_config_to_timer();
+                Task::none()
+            }
+            Message::ConfigStrictBreakBehaviorChanged(behavior) => {
+                self.config.strict_break_behavior = behavior;
+                self.strict_break_notice_until = None;
+                self.strict_reminder_notice_until = None;
+                self.sync_config_to_timer();
+                Task::none()
+            }
+            Message::ConfigTogglePassiveReadingAutoFlow => {
+                self.config.passive_reading_auto_flow = !self.config.passive_reading_auto_flow;
+                if !self.config.passive_reading_auto_flow {
+                    self.last_presence = UserPresence::Active;
+                }
                 self.sync_config_to_timer();
                 Task::none()
             }
@@ -1531,6 +1609,11 @@ impl HyperlockApp {
             Message::SnapAnimationStep(anim_id, step) => {
                 self.handle_snap_animation_step(anim_id, step)
             }
+            Message::PresenceSampled(presence) => {
+                self.presence_poll_in_flight = false;
+                self.last_presence = presence;
+                Task::none()
+            }
         }
     }
 
@@ -1849,6 +1932,9 @@ impl HyperlockApp {
             return Task::none();
         }
         self.strict_break_notice_until = None;
+        self.strict_reminder_notice_until = None;
+        self.flow_nudge_notice_until = None;
+        self.last_presence = UserPresence::Active;
         self.timer.handle(TimerCommand::Stop);
         self.finish_active_session()
     }
@@ -1877,10 +1963,16 @@ impl HyperlockApp {
                     Some(TimerEvent::EnteredBreak(_)) => {
                         self.bubble_hovered = false;
                         self.strict_break_notice_until = None;
+                        self.strict_reminder_notice_until = None;
+                        self.flow_nudge_notice_until = None;
+                        self.last_presence = UserPresence::Active;
                         self.release_locks_and_close_friction()
                     }
                     Some(TimerEvent::ReturnedToIdle) => {
                         self.strict_break_notice_until = None;
+                        self.strict_reminder_notice_until = None;
+                        self.flow_nudge_notice_until = None;
+                        self.last_presence = UserPresence::Active;
                         self.finish_active_session()
                     }
                     _ => {
@@ -1971,12 +2063,56 @@ impl HyperlockApp {
             }
         }
 
+        if let Some(until) = self.strict_reminder_notice_until {
+            if Instant::now() >= until {
+                self.strict_reminder_notice_until = None;
+            }
+        }
+
+        if let Some(until) = self.flow_nudge_notice_until {
+            if Instant::now() >= until {
+                self.flow_nudge_notice_until = None;
+            }
+        }
+
         if !matches!(self.timer.state(), TimerState::Idle) && !self.timer.is_paused() {
             self.rainbow_tick = self.rainbow_tick.wrapping_add(1);
         }
 
         if self.friction_window.is_some() {
             self.friction.elapsed_secs = self.friction.elapsed_secs.saturating_add(1);
+        }
+
+        let in_last_min_of_focus = matches!(
+            self.timer.state(),
+            TimerState::Focus { remaining_secs, .. } if *remaining_secs <= 65
+        );
+        let in_flow_ext = matches!(self.timer.state(), TimerState::FlowExtension { .. });
+        let should_refresh_presence = !self.timer.is_paused()
+            && self.config.passive_reading_auto_flow
+            && (in_last_min_of_focus || in_flow_ext);
+
+        let mut presence_task = Task::none();
+        if should_refresh_presence
+            && !self.presence_poll_in_flight
+            && self
+                .last_presence_poll_at
+                .map(|t| t.elapsed() >= Duration::from_secs(5))
+                .unwrap_or(true)
+        {
+            self.presence_poll_in_flight = true;
+            self.last_presence_poll_at = Some(Instant::now());
+            let extra_apps: Vec<String> = self
+                .rules
+                .iter()
+                .filter(|r| r.kind == RuleKind::App && r.mode == RuleMode::Allowlist)
+                .map(|r| r.pattern.clone())
+                .collect();
+            presence_task = spawn_presence_poll(
+                Arc::clone(&self.platform),
+                self.config.passive_reading_max_idle_minutes,
+                extra_apps,
+            );
         }
 
         let should_poll_idle = !self.timer.is_paused()
@@ -1994,7 +2130,16 @@ impl HyperlockApp {
             None
         };
 
-        let event = self.timer.handle(TimerCommand::Tick { idle_duration_ms });
+        let presence = if self.config.passive_reading_auto_flow {
+            self.last_presence
+        } else {
+            UserPresence::Active
+        };
+
+        let event = self.timer.handle(TimerCommand::TickWithPresence {
+            idle_duration_ms,
+            presence,
+        });
 
         if let Some(session_id) = &self.active_session_id {
             let total_secs = self.timer.session_focus_secs() + self.timer.session_flow_secs();
@@ -2007,8 +2152,9 @@ impl HyperlockApp {
             }
         }
 
-        match event {
-            Some(TimerEvent::FocusCompleted { next_break }) => {
+        let event_task = match event {
+            Some(TimerEvent::FocusCompleted { next_break: _ }) => {
+                self.flow_nudge_notice_until = None;
                 let lang = self.lang();
                 let s = strings(lang);
                 let chime = self
@@ -2016,7 +2162,7 @@ impl HyperlockApp {
                     .completion_sound_enabled
                     .then_some(ChimeKind::FocusComplete);
                 let notification = if self.config.completion_notification_enabled {
-                    let mins = self.timer.break_duration_mins(next_break);
+                    let mins = self.timer.preview_next_break_secs().div_ceil(60).max(1);
                     Some((
                         s.notif_focus_done_title.to_string(),
                         fmt_focus_done_body(lang, self.config.end_of_focus, mins),
@@ -2041,6 +2187,7 @@ impl HyperlockApp {
             }
             Some(TimerEvent::EnteredFlowExtension) => {
                 self.bubble_hovered = false;
+                self.flow_nudge_notice_until = None;
                 if self.config.completion_notification_enabled {
                     let lang = self.lang();
                     let (title, body) = match lang {
@@ -2055,15 +2202,34 @@ impl HyperlockApp {
                                 .to_string(),
                         ),
                     };
-                    return spawn_completion_alert(
-                        Arc::clone(&self.platform),
-                        None,
-                        Some((title, body)),
-                    );
+                    return Task::batch([
+                        presence_task,
+                        spawn_completion_alert(
+                            Arc::clone(&self.platform),
+                            None,
+                            Some((title, body)),
+                        ),
+                    ]);
                 }
                 Task::none()
             }
+            Some(TimerEvent::ExtendedFlowNudge {
+                elapsed_flow_minutes,
+            }) => {
+                self.flow_nudge_minutes_shown = elapsed_flow_minutes;
+                self.flow_nudge_notice_until = Some(Instant::now() + Duration::from_secs(10));
+                Task::none()
+            }
+            Some(TimerEvent::FlowPausedByAway) => {
+                self.flow_nudge_notice_until = None;
+                if !self.bubble_visible {
+                    self.open_bubble_window()
+                } else {
+                    Task::none()
+                }
+            }
             Some(TimerEvent::CircuitBreakerReached) => {
+                self.flow_nudge_notice_until = None;
                 let s = strings(self.lang());
                 let chime = self
                     .config
@@ -2084,11 +2250,34 @@ impl HyperlockApp {
                 Task::batch(tasks)
             }
             Some(TimerEvent::StrictBreakReset) => {
+                self.strict_reminder_notice_until = None;
                 self.strict_break_notice_until = Some(Instant::now() + Duration::from_secs(3));
                 Task::none()
             }
+            Some(TimerEvent::StrictBreakReminder) => {
+                self.strict_break_notice_until = None;
+                self.strict_reminder_notice_until = Some(Instant::now() + Duration::from_secs(4));
+                if self.config.completion_notification_enabled {
+                    let (title, body) = match self.lang() {
+                        Lang::Es => (
+                            "Estás en descanso".to_string(),
+                            "Tu descanso sigue corriendo; respira y descansa la vista.".to_string(),
+                        ),
+                        Lang::En => (
+                            "You are on a break".to_string(),
+                            "Your break timer is still running; take a breather.".to_string(),
+                        ),
+                    };
+                    spawn_completion_alert(Arc::clone(&self.platform), None, Some((title, body)))
+                } else {
+                    Task::none()
+                }
+            }
             Some(TimerEvent::BreakCompleted) => {
                 self.strict_break_notice_until = None;
+                self.strict_reminder_notice_until = None;
+                self.flow_nudge_notice_until = None;
+                self.last_presence = UserPresence::Active;
                 let s = strings(self.lang());
                 let chime = self
                     .config
@@ -2105,13 +2294,22 @@ impl HyperlockApp {
                     self.finish_active_session(),
                 ])
             }
-            Some(TimerEvent::EnteredBreak(_)) => self.release_locks_and_close_friction(),
+            Some(TimerEvent::EnteredBreak(_)) => {
+                self.flow_nudge_notice_until = None;
+                self.last_presence = UserPresence::Active;
+                self.release_locks_and_close_friction()
+            }
             Some(TimerEvent::ReturnedToIdle) => {
                 self.strict_break_notice_until = None;
+                self.strict_reminder_notice_until = None;
+                self.flow_nudge_notice_until = None;
+                self.last_presence = UserPresence::Active;
                 self.finish_active_session()
             }
             _ => Task::none(),
-        }
+        };
+
+        Task::batch([presence_task, event_task])
     }
 
     fn on_window_watch_tick(&mut self) -> Task<Message> {
@@ -2800,6 +2998,32 @@ fn spawn_completion_alert(
     )
 }
 
+fn spawn_presence_poll(
+    platform: Arc<dyn PlatformProvider>,
+    max_reading_idle_mins: u32,
+    extra_allowed_apps: Vec<String>,
+) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let idle_ms = platform.idle_duration_ms();
+                let session_locked = platform.is_session_locked();
+                let foreground_app = platform.active_foreground_app();
+                classify_presence(
+                    idle_ms,
+                    session_locked,
+                    foreground_app.as_deref(),
+                    max_reading_idle_mins,
+                    &extra_allowed_apps,
+                )
+            })
+            .await
+            .unwrap_or(UserPresence::Active)
+        },
+        Message::PresenceSampled,
+    )
+}
+
 fn is_modifier_only_key(key: &keyboard::Key) -> bool {
     matches!(
         key,
@@ -2977,6 +3201,16 @@ fn timer_config_from_app(cfg: &AppConfig) -> TimerConfig {
         strict_break_mode: cfg.strict_break_mode,
         strict_break_grace_secs: cfg.strict_break_grace_secs,
         long_break_interval: 4,
+        proportional_break_enabled: cfg.proportional_break_enabled,
+        flowtime_break_divisor: cfg.flowtime_break_divisor,
+        max_proportional_break_minutes: cfg.max_proportional_break_minutes,
+        flow_nudge_enabled: cfg.flow_nudge_enabled,
+        flow_nudge_minutes: cfg.flow_nudge_minutes,
+        strict_break_behavior: match cfg.strict_break_behavior {
+            StrictBreakBehavior::ResetTimer => CoreStrictBreakBehavior::ResetTimer,
+            StrictBreakBehavior::GentleReminder => CoreStrictBreakBehavior::GentleReminder,
+        },
+        passive_reading_auto_flow: cfg.passive_reading_auto_flow,
     }
 }
 

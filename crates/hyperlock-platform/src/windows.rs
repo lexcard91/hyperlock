@@ -27,6 +27,11 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ,
     RRF_RT_REG_DWORD,
 };
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+    WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK,
+};
+use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -169,6 +174,94 @@ impl PlatformProvider for WindowsPlatform {
         // SAFETY: `GetTickCount` returns the 32-bit ms counter matching `LASTINPUTINFO::dwTime`.
         let now_ticks = unsafe { GetTickCount() };
         Some(u64::from(now_ticks.wrapping_sub(lii.dwTime)))
+    }
+
+    fn is_session_locked(&self) -> Option<bool> {
+        let mut buffer: windows_sys::core::PWSTR = std::ptr::null_mut();
+        let mut bytes_returned: u32 = 0;
+        // SAFETY: `WTSQuerySessionInformationW` writes an allocated buffer pointer to `buffer` when returning non-zero.
+        let ok = unsafe {
+            WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTSSessionInfoEx,
+                &raw mut buffer,
+                &raw mut bytes_returned,
+            )
+        };
+        if ok != 0 && !buffer.is_null() {
+            let mut resolved: Option<bool> = None;
+            if usize::try_from(bytes_returned).unwrap_or(0) >= size_of::<WTSINFOEXW>() {
+                // SAFETY: `buffer` is aligned and at least `size_of::<WTSINFOEXW>()` bytes returned by WTS.
+                let info = unsafe { *(buffer as *const WTSINFOEXW) };
+                if info.Level == 1 {
+                    // SAFETY: `WTSInfoExLevel1` is valid when `info.Level == 1`.
+                    let flags = unsafe { info.Data.WTSInfoExLevel1.SessionFlags } as u32;
+                    if flags == WTS_SESSIONSTATE_LOCK {
+                        resolved = Some(true);
+                    } else if flags == WTS_SESSIONSTATE_UNLOCK {
+                        resolved = Some(false);
+                    }
+                }
+            }
+            // SAFETY: `buffer` was allocated by `WTSQuerySessionInformationW` and is non-null.
+            unsafe { WTSFreeMemory(buffer.cast()) };
+            if resolved.is_some() {
+                return resolved;
+            }
+        }
+
+        // Safe fallback when WTS reports unknown state: check whether interactive desktop switch access succeeds.
+        // SAFETY: `OpenInputDesktop` and `CloseDesktop` are standard user32 calls.
+        let hdesk = unsafe { OpenInputDesktop(0, 0, 0x0100) };
+        if hdesk.is_null() {
+            Some(true)
+        } else {
+            // SAFETY: `hdesk` is a valid non-null handle returned by `OpenInputDesktop`.
+            unsafe {
+                let _ = CloseDesktop(hdesk);
+            }
+            Some(false)
+        }
+    }
+
+    fn active_foreground_app(&self) -> Option<String> {
+        // SAFETY: `GetForegroundWindow` returns null or the current foreground HWND.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        // SAFETY: `hwnd` is non-null and `pid` is a valid stack local.
+        unsafe {
+            let _ = GetWindowThreadProcessId(hwnd, &raw mut pid);
+        }
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: `OpenProcess` with limited query rights is safe for querying process image name.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if !handle.is_null() {
+            let mut buf = [0u16; 1024];
+            let mut len = u32::try_from(buf.len()).unwrap_or(1024);
+            // SAFETY: `buf` is mutable with capacity `len` for `QueryFullProcessImageNameW`.
+            let ok =
+                unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &raw mut len) };
+            // SAFETY: `handle` is non-null and no longer used after close.
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            if ok != 0 && len > 0 {
+                let path_str = String::from_utf16_lossy(&buf[..len as usize]);
+                if let Some(base) = Path::new(&path_str).file_name() {
+                    let clean = base.to_string_lossy().trim().to_ascii_lowercase();
+                    if !clean.is_empty() {
+                        return Some(clean);
+                    }
+                }
+            }
+        }
+        lookup_process_name(pid).map(|name| name.trim().to_ascii_lowercase())
     }
 
     fn list_open_windows(&self) -> Vec<OpenAppInfo> {

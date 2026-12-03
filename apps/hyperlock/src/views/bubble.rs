@@ -23,13 +23,25 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let level = app.timer.lock_level();
     let awaiting_decision = matches!(app.timer.state(), TimerState::AwaitingDecision { .. });
     let strict_reset_active = app.is_strict_break_notice_active();
+    let strict_reminder_active = app.is_strict_reminder_notice_active();
+    let strict_amber_active = strict_reset_active || strict_reminder_active;
+    let flow_nudge_active = app.is_flow_nudge_notice_active()
+        && matches!(app.timer.state(), TimerState::FlowExtension { .. });
+    let flow_nudge_pulse = flow_nudge_active.then_some(app.rainbow_tick.is_multiple_of(2));
 
     let body = match app.timer.state() {
         TimerState::Idle => idle_pill_view(app, window_id, palette),
         TimerState::AwaitingDecision { next_break } => {
             awaiting_decision_pill_view(app, window_id, *next_break, palette)
         }
-        _ => active_pill_view(app, window_id, strict_reset_active, palette),
+        _ => active_pill_view(
+            app,
+            window_id,
+            strict_reset_active,
+            strict_reminder_active,
+            flow_nudge_active,
+            palette,
+        ),
     };
 
     mouse_area(
@@ -41,7 +53,8 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 8.0,
                 level,
                 awaiting_decision,
-                strict_reset_active,
+                strict_amber_active,
+                flow_nudge_pulse,
             )),
     )
     .on_press(Message::DragWindow(window_id))
@@ -56,7 +69,7 @@ fn awaiting_decision_pill_view<'a>(
 ) -> Element<'a, Message> {
     let lang = app.lang();
     let s = crate::i18n::strings(lang);
-    let break_mins = app.timer.break_duration_mins(next_break);
+    let break_mins = app.timer.preview_next_break_secs().div_ceil(60).max(1);
     let break_label = crate::i18n::fmt_decision_break(lang, break_mins);
     let (break_color, horizon_phase) = match next_break {
         BreakKind::Short => (palette.break_accent, HorizonPhase::ShortBreak),
@@ -291,10 +304,13 @@ fn active_pill_view<'a>(
     app: &'a HyperlockApp,
     window_id: window::Id,
     strict_reset_active: bool,
+    strict_reminder_active: bool,
+    flow_nudge_active: bool,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let state = app.timer.state();
     let paused = app.timer.is_paused();
+    let strict_amber_active = strict_reset_active || strict_reminder_active;
     let is_break = matches!(
         state,
         TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
@@ -302,7 +318,7 @@ fn active_pill_view<'a>(
     let is_flow = matches!(state, TimerState::FlowExtension { .. });
     let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
-    let (dot_color, phase) = if strict_reset_active {
+    let (dot_color, phase) = if strict_amber_active {
         (palette.paused_accent, HorizonPhase::Paused)
     } else if paused {
         (palette.paused_accent, HorizonPhase::Paused)
@@ -333,7 +349,16 @@ fn active_pill_view<'a>(
                 },
                 TimerState::ShortBreak { .. } => palette.break_accent,
                 TimerState::LongBreak { .. } => palette.long_break_accent,
-                TimerState::FlowExtension { .. } => palette.flow_accent,
+                TimerState::FlowExtension { .. } => {
+                    if flow_nudge_active && !app.rainbow_tick.is_multiple_of(2) {
+                        Color {
+                            a: 0.45,
+                            ..palette.flow_accent
+                        }
+                    } else {
+                        palette.flow_accent
+                    }
+                }
                 TimerState::CircuitBreaker { .. } => palette.paused_accent,
             }
         };
@@ -356,7 +381,7 @@ fn active_pill_view<'a>(
     let leading_icon = if is_break {
         icons::lucide(
             IconKind::Coffee,
-            if strict_reset_active {
+            if strict_amber_active {
                 palette.paused_accent
             } else if matches!(state, TimerState::LongBreak { .. }) {
                 palette.long_break_accent
@@ -374,14 +399,15 @@ fn active_pill_view<'a>(
         icons::lucide(level_icon, palette.text_muted, 14.0)
     };
 
-    let clock_color = if is_circuit_breaker || paused || strict_reset_active {
+    let clock_color = if is_circuit_breaker || paused || strict_amber_active {
         palette.paused_accent
     } else {
         palette.text_primary
     };
     let clock_text = app.timer.format_clock(app.config.show_seconds);
 
-    let s = crate::i18n::strings(app.lang());
+    let lang = app.lang();
+    let s = crate::i18n::strings(lang);
 
     let top_row: Element<'a, Message> = if app.bubble_hovered {
         let compact_clock = text(clock_text)
@@ -540,6 +566,50 @@ fn active_pill_view<'a>(
 
         row![dot, leading_icon, reset_badge, drag_gap, large_clock]
             .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+    } else if strict_reminder_active {
+        let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
+            .on_press(Message::DragWindow(window_id));
+
+        let reminder_badge = text(s.bubble_strict_reminder)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.paused_accent);
+
+        let large_clock = text(clock_text)
+            .size(17)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(clock_color);
+
+        row![dot, leading_icon, reminder_badge, drag_gap, large_clock]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
+    } else if flow_nudge_active {
+        let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
+            .on_press(Message::DragWindow(window_id));
+
+        let nudge_btn = button(
+            text(crate::i18n::fmt_flow_nudge_pill(
+                lang,
+                app.flow_nudge_minutes_shown,
+            ))
+            .size(11)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.flow_accent),
+        )
+        .padding([2, 6])
+        .style(ghost_button_style(palette))
+        .on_press(Message::FinishToBreak);
+
+        let large_clock = text(clock_text)
+            .size(16)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(clock_color);
+
+        row![dot, leading_icon, nudge_btn, drag_gap, large_clock]
+            .spacing(5)
             .align_y(Alignment::Center)
             .into()
     } else {

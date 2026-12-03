@@ -211,6 +211,50 @@ impl PlatformProvider for LinuxPlatform {
         Some(u64::from(reply.ms_since_user_input))
     }
 
+    fn is_session_locked(&self) -> Option<bool> {
+        let conn = zbus::blocking::Connection::session().ok()?;
+        for (dest, path, iface) in [
+            (
+                "org.freedesktop.ScreenSaver",
+                "/org/freedesktop/ScreenSaver",
+                "org.freedesktop.ScreenSaver",
+            ),
+            (
+                "org.gnome.ScreenSaver",
+                "/org/gnome/ScreenSaver",
+                "org.gnome.ScreenSaver",
+            ),
+        ] {
+            if let Ok(proxy) = zbus::blocking::Proxy::new(&conn, dest, path, iface) {
+                if let Ok(active) = proxy.call::<_, _, bool>("GetActive", &()) {
+                    return Some(active);
+                }
+            }
+        }
+        None
+    }
+
+    fn active_foreground_app(&self) -> Option<String> {
+        let raw_name = if let Ok(win) = active_win_pos_rs::get_active_window() {
+            let pid = u32::try_from(win.process_id).unwrap_or(0);
+            if pid > 0 {
+                lookup_process_name(pid).unwrap_or(win.app_name)
+            } else {
+                win.app_name
+            }
+        } else {
+            Self::get_active_window_wayland_dbus()?.app_name
+        };
+        let base = raw_name
+            .trim()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&raw_name)
+            .trim()
+            .to_ascii_lowercase();
+        (!base.is_empty()).then_some(base)
+    }
+
     fn list_open_windows(&self) -> Vec<OpenAppInfo> {
         let mut apps = Self::list_open_windows_x11().unwrap_or_default();
         if apps.is_empty() {

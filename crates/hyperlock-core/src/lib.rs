@@ -14,7 +14,10 @@ pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
 pub use events::{
     EventPayload, EventSink, HyperlockEvent, MultiEventSink, NoopEventSink, TimerPhase,
 };
-pub use timer::{BreakKind, EndOfFocusMode, TimerCommand, TimerConfig, TimerEngine, TimerEvent};
+pub use timer::{
+    BreakKind, EndOfFocusMode, StrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
+    TimerEvent, UserPresence,
+};
 
 #[derive(Debug, Error)]
 pub enum CoreError {

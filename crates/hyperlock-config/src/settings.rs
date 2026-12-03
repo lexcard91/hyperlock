@@ -389,12 +389,36 @@ const fn default_strict_break_grace_secs() -> u64 {
     15
 }
 
+const fn default_flowtime_break_divisor() -> u32 {
+    5
+}
+
+const fn default_max_proportional_break_minutes() -> u32 {
+    30
+}
+
+const fn default_flow_nudge_minutes() -> u32 {
+    35
+}
+
+const fn default_passive_reading_max_idle_minutes() -> u32 {
+    10
+}
+
 const fn default_snap_threshold_px() -> f32 {
     48.0
 }
 
 const fn default_edge_margin_px() -> f32 {
     16.0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrictBreakBehavior {
+    #[default]
+    ResetTimer,
+    GentleReminder,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -412,6 +436,20 @@ pub struct AppConfig {
     pub strict_break_mode: bool,
     #[serde(default = "default_strict_break_grace_secs")]
     pub strict_break_grace_secs: u64,
+    pub proportional_break_enabled: bool,
+    #[serde(default = "default_flowtime_break_divisor")]
+    pub flowtime_break_divisor: u32,
+    #[serde(default = "default_max_proportional_break_minutes")]
+    pub max_proportional_break_minutes: u32,
+    #[serde(default = "default_true")]
+    pub flow_nudge_enabled: bool,
+    #[serde(default = "default_flow_nudge_minutes")]
+    pub flow_nudge_minutes: u32,
+    pub strict_break_behavior: StrictBreakBehavior,
+    #[serde(default = "default_true")]
+    pub passive_reading_auto_flow: bool,
+    #[serde(default = "default_passive_reading_max_idle_minutes")]
+    pub passive_reading_max_idle_minutes: u32,
     pub show_seconds: bool,
     pub default_lock_level: u8,
     pub brain_dump_hotkey: String,
@@ -443,6 +481,14 @@ impl Default for AppConfig {
             completion_notification_enabled: true,
             strict_break_mode: false,
             strict_break_grace_secs: default_strict_break_grace_secs(),
+            proportional_break_enabled: false,
+            flowtime_break_divisor: default_flowtime_break_divisor(),
+            max_proportional_break_minutes: default_max_proportional_break_minutes(),
+            flow_nudge_enabled: true,
+            flow_nudge_minutes: default_flow_nudge_minutes(),
+            strict_break_behavior: StrictBreakBehavior::ResetTimer,
+            passive_reading_auto_flow: true,
+            passive_reading_max_idle_minutes: default_passive_reading_max_idle_minutes(),
             show_seconds: false,
             default_lock_level: 1,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
@@ -489,6 +535,14 @@ impl AppConfig {
             self.long_break_mins = 1;
         }
         self.strict_break_grace_secs = self.strict_break_grace_secs.clamp(3, 120);
+        self.flowtime_break_divisor = if self.flowtime_break_divisor == 0 {
+            default_flowtime_break_divisor()
+        } else {
+            self.flowtime_break_divisor.clamp(3, 5)
+        };
+        self.max_proportional_break_minutes = self.max_proportional_break_minutes.clamp(5, 120);
+        self.flow_nudge_minutes = self.flow_nudge_minutes.clamp(1, 180);
+        self.passive_reading_max_idle_minutes = self.passive_reading_max_idle_minutes.clamp(1, 60);
         self.default_lock_level = self.default_lock_level.clamp(1, 3);
         if self.brain_dump_hotkey.trim().is_empty() {
             self.brain_dump_hotkey = "Control+Shift+Space".to_string();
@@ -617,6 +671,14 @@ mod tests {
         assert!(cfg.completion_notification_enabled);
         assert!(!cfg.strict_break_mode);
         assert_eq!(cfg.strict_break_grace_secs, 15);
+        assert!(!cfg.proportional_break_enabled);
+        assert_eq!(cfg.flowtime_break_divisor, 5);
+        assert_eq!(cfg.max_proportional_break_minutes, 30);
+        assert!(cfg.flow_nudge_enabled);
+        assert_eq!(cfg.flow_nudge_minutes, 35);
+        assert_eq!(cfg.strict_break_behavior, StrictBreakBehavior::ResetTimer);
+        assert!(cfg.passive_reading_auto_flow);
+        assert_eq!(cfg.passive_reading_max_idle_minutes, 10);
         assert!(!cfg.show_seconds);
         assert_eq!(cfg.default_lock_level, 1);
         assert_eq!(cfg.brain_dump_hotkey, "Control+Shift+Space");
@@ -644,6 +706,14 @@ mod tests {
             completion_notification_enabled: false,
             strict_break_mode: true,
             strict_break_grace_secs: 20,
+            proportional_break_enabled: true,
+            flowtime_break_divisor: 4,
+            max_proportional_break_minutes: 45,
+            flow_nudge_enabled: false,
+            flow_nudge_minutes: 45,
+            strict_break_behavior: StrictBreakBehavior::GentleReminder,
+            passive_reading_auto_flow: false,
+            passive_reading_max_idle_minutes: 15,
             show_seconds: true,
             default_lock_level: 3,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
@@ -942,6 +1012,17 @@ bubble_anchor = "middle_left"
         assert!(legacy.magnetic_snap);
         assert!((legacy.snap_threshold_px - 48.0).abs() < f32::EPSILON);
         assert!((legacy.edge_margin_px - 16.0).abs() < f32::EPSILON);
+        assert!(!legacy.proportional_break_enabled);
+        assert_eq!(legacy.flowtime_break_divisor, 5);
+        assert_eq!(legacy.max_proportional_break_minutes, 30);
+        assert!(legacy.flow_nudge_enabled);
+        assert_eq!(legacy.flow_nudge_minutes, 35);
+        assert_eq!(
+            legacy.strict_break_behavior,
+            StrictBreakBehavior::ResetTimer
+        );
+        assert!(legacy.passive_reading_auto_flow);
+        assert_eq!(legacy.passive_reading_max_idle_minutes, 10);
 
         let dir =
             std::env::temp_dir().join(format!("hyperlock_legacy_migrate_{}", uuid::Uuid::new_v4()));
