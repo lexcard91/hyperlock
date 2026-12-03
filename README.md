@@ -28,11 +28,11 @@
 ## Vista previa
 
 <div align="center">
-  <p><strong>Focus Bubble en acción (Idle · Enfoque · Decisión · Hiperfoco · Descanso estricto)</strong></p>
-  <img src="docs/images/focus-bubble-demo.gif" alt="Demostración animada del Focus Bubble de Hyperlock" width="760" />
+  <p><strong>Focus Bubble unificado (320 × 52 px · Always-On-Top opcional)</strong></p>
+  <img src="docs/images/focus-bubble.png" alt="Focus Bubble real de Hyperlock (320x52)" width="360" />
   <br /><br />
-  <p><strong>Configurador translúcido, selector visual de 9 anclajes, paleta Heatmap y Cortina de Fricción</strong></p>
-  <img src="docs/images/configurator-preview.png" alt="Configurador translúcido, 9 anclajes de pantalla y niveles de fricción en Hyperlock" width="880" />
+  <p><strong>Configurador (Línea de tiempo proporcional · Heatmap · Descanso estricto)</strong></p>
+  <img src="docs/images/configurator.png" alt="Configuración de Hyperlock en vivo" width="640" />
 </div>
 
 ---
