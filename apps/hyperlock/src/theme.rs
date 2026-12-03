@@ -75,58 +75,65 @@ pub fn resolve_palette_preview_colors(
     is_dark: bool,
     custom: &CustomStateColors,
 ) -> (Color, Color, Color, Color) {
+    // Orden alineado con la Línea de Tiempo: (Focus, Descanso corto, Descanso largo, Flow/Hiperfoco)
     match state_palette {
         StatePalette::Standard => (
-            rgb8(13, 148, 136), // Teal #0D9488
-            rgb8(124, 58, 237), // Violet #7C3AED
-            rgb8(16, 185, 129), // Emerald #10B981
-            rgb8(217, 119, 6),  // Amber #D97706
+            rgb8(13, 148, 136), // Teal Focus #0D9488
+            rgb8(16, 185, 129), // Emerald Descanso corto #10B981
+            rgb8(52, 211, 153), // Emerald claro Descanso largo #34D399
+            rgb8(124, 58, 237), // Violeta Flow/Hiperfoco #7C3AED
         ),
         StatePalette::Heatmap => (
             rgb8(239, 68, 68),  // Rojo Focus #EF4444
-            rgb8(249, 115, 22), // Naranja Flow #F97316
-            rgb8(234, 179, 8),  // Amarillo Pausa corta #EAB308
-            rgb8(34, 197, 94),  // Verde Pausa larga #22C55E
+            rgb8(249, 115, 22), // Naranja Descanso corto #F97316
+            rgb8(234, 179, 8),  // Amarillo Descanso largo #EAB308
+            rgb8(34, 197, 94),  // Verde Hiperfoco #22C55E
         ),
         StatePalette::TrafficLight => (
             rgb8(239, 68, 68),  // Red #EF4444
-            rgb8(245, 158, 11), // Amber #F59E0B
             rgb8(34, 197, 94),  // Green #22C55E
+            rgb8(74, 222, 128), // Green light #4ADE80
             rgb8(245, 158, 11), // Amber #F59E0B
         ),
         StatePalette::Monochrome => {
             if is_dark {
                 (
-                    rgb8(250, 250, 250), // #FAFAFA
-                    rgb8(212, 212, 216), // #D4D4D8
-                    rgb8(161, 161, 170), // #A1A1AA
-                    rgb8(113, 113, 122), // #71717A
+                    rgb8(250, 250, 250), // #FAFAFA Focus
+                    rgb8(161, 161, 170), // #A1A1AA Descanso corto
+                    rgb8(113, 113, 122), // #71717A Descanso largo
+                    rgb8(212, 212, 216), // #D4D4D8 Flow/Hiperfoco
                 )
             } else {
                 (
-                    rgb8(24, 24, 27),    // #18181B
-                    rgb8(82, 82, 91),    // #52525B
-                    rgb8(113, 113, 122), // #71717A
-                    rgb8(161, 161, 170), // #A1A1AA
+                    rgb8(24, 24, 27),    // #18181B Focus
+                    rgb8(113, 113, 122), // #71717A Descanso corto
+                    rgb8(161, 161, 170), // #A1A1AA Descanso largo
+                    rgb8(63, 63, 70),    // #3F3F46 Flow/Hiperfoco
                 )
             }
         }
         StatePalette::Rainbow => (
             rgb8(236, 72, 153), // #EC4899
-            rgb8(139, 92, 246), // #8B5CF6
             rgb8(16, 185, 129), // #10B981
-            rgb8(245, 158, 11), // #F59E0B
+            rgb8(59, 130, 246), // #3B82F6
+            rgb8(139, 92, 246), // #8B5CF6
         ),
         StatePalette::Custom => {
             let (fr, fg, fb) = custom.resolve_focus_rgb();
-            let (flr, flg, flb) = custom.resolve_flow_rgb();
             let (br, bg, bb) = custom.resolve_break_rgb();
             let (pr, pg, pb) = custom.resolve_paused_rgb();
+            let (flr, flg, flb) = custom.resolve_flow_rgb();
+            let short_break = rgb8(br, bg, bb);
+            let long_break = Color {
+                a: 0.65,
+                ..short_break
+            };
+            let _ = (pr, pg, pb);
             (
                 rgb8(fr, fg, fb),
+                short_break,
+                long_break,
                 rgb8(flr, flg, flb),
-                rgb8(br, bg, bb),
-                rgb8(pr, pg, pb),
             )
         }
     }
@@ -178,21 +185,16 @@ impl ThemePalette {
             ThemePreference::Dark | ThemePreference::Midnight | ThemePreference::Nord
         );
 
-        let (focus_accent, flow_accent, break_accent, fourth_color) =
+        let (focus_accent, break_accent, long_break_accent, flow_accent) =
             resolve_palette_preview_colors(state_palette, is_dark, custom);
-        let (long_break_accent, paused_accent) = match state_palette {
-            StatePalette::Heatmap => (
-                fourth_color,       // Verde #22C55E para pausa larga
-                rgb8(245, 158, 11), // Ámbar #F59E0B para pausado / circuit breaker
-            ),
-            StatePalette::Monochrome => (fourth_color, fourth_color),
-            _ => (
-                Color {
-                    a: 0.60,
-                    ..break_accent
-                },
-                fourth_color,
-            ),
+        let paused_accent = match state_palette {
+            StatePalette::Monochrome => long_break_accent,
+            StatePalette::Custom => {
+                let (pr, pg, pb) = custom.resolve_paused_rgb();
+                rgb8(pr, pg, pb)
+            }
+            StatePalette::Heatmap => rgb8(245, 158, 11),
+            _ => rgb8(217, 119, 6),
         };
         let friction_accent = rgb8(220, 38, 38); // #DC2626 Red
 

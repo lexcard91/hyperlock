@@ -186,17 +186,23 @@ fn idle_pill_view<'a>(
     let right_drag =
         mouse_area(Space::new(Length::Fill, Length::Fill)).on_press(Message::DragWindow(window_id));
 
+    let play_bg = palette.focus_accent;
+    let play_fg = contrast_fg(play_bg);
     let play_btn = button(
-        container(icons::lucide(IconKind::Play, palette.accent_fg, 13.0))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
+        container(
+            canvas(PlayTriangleCanvas { color: play_fg })
+                .width(Length::Fixed(14.0))
+                .height(Length::Fixed(14.0)),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center),
     )
     .width(Length::Fixed(30.0))
     .height(Length::Fixed(30.0))
     .padding(0)
-    .style(primary_button_style(palette, 15.0, None))
+    .style(primary_button_style(palette, 15.0, Some(play_bg)))
     .on_press(Message::StartSession);
 
     let pin_btn = icon_tooltip(
@@ -708,4 +714,34 @@ fn icon_tooltip<'a>(
     )
     .gap(4)
     .into()
+}
+
+struct PlayTriangleCanvas {
+    color: Color,
+}
+
+impl canvas::Program<Message> for PlayTriangleCanvas {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+        // Optically center equilateral play triangle inside circular button
+        let path = canvas::Path::new(|b| {
+            b.move_to(Point::new(w * 0.28, h * 0.16));
+            b.line_to(Point::new(w * 0.86, h * 0.50));
+            b.line_to(Point::new(w * 0.28, h * 0.84));
+            b.close();
+        });
+        frame.fill(&path, self.color);
+        vec![frame.into_geometry()]
+    }
 }

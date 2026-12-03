@@ -97,6 +97,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                     &app.friction.reason_input,
                 )
                 .on_input(Message::FrictionReasonChanged)
+                .on_submit(Message::FrictionConfirmBypass)
                 .font(FONT_UI)
                 .padding([10, 12])
                 .size(13)
@@ -115,6 +116,57 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                 "Escribe exactamente la secuencia de 40 caracteres:"
             };
 
+            let trimmed_attempt = app.friction.challenge_input.trim();
+            let mismatch_pos = trimmed_attempt
+                .chars()
+                .zip(app.friction.challenge.chars())
+                .position(|(a, e)| a != e)
+                .or_else(|| {
+                    if trimmed_attempt.chars().count() > app.friction.challenge.chars().count() {
+                        Some(app.friction.challenge.chars().count())
+                    } else {
+                        None
+                    }
+                });
+
+            let status_feedback = if unlocked {
+                text("Secuencia correcta (40/40). Ya puedes continuar.")
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.break_accent)
+            } else if let Some(pos) = mismatch_pos {
+                let expected_ch = app.friction.challenge.chars().nth(pos).unwrap_or('?');
+                let typed_ch = trimmed_attempt.chars().nth(pos).unwrap_or('?');
+                text(format!(
+                    "{}/40 · No coincide en #{}: esperado '{expected_ch}', escribiste '{typed_ch}'",
+                    app.friction.challenge_input.chars().count(),
+                    pos + 1
+                ))
+                .size(12)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.friction_accent)
+            } else {
+                text(format!(
+                    "{}/40",
+                    app.friction.challenge_input.chars().count()
+                ))
+                .size(12)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.text_muted)
+            };
+
+            let mut challenge_input =
+                text_input("Escribe el reto aquí...", &app.friction.challenge_input)
+                    .on_input(Message::FrictionChallengeChanged)
+                    .on_paste(|_| Message::FrictionChallengePasteBlocked)
+                    .font(FONT_MONO)
+                    .padding([10, 12])
+                    .size(13)
+                    .style(shadcn_input_style(palette));
+            if unlocked {
+                challenge_input = challenge_input.on_submit(Message::FrictionConfirmBypass);
+            }
+
             let body = column![
                 text(paste_warning).size(12).font(FONT_UI).color(
                     if app.friction.paste_blocked_notice {
@@ -132,20 +184,8 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .padding([10, 12])
                 .style(capsule_style(palette, 8.0)),
-                text_input("Escribe el reto aquí...", &app.friction.challenge_input)
-                    .on_input(Message::FrictionChallengeChanged)
-                    .on_paste(|_| Message::FrictionChallengePasteBlocked)
-                    .font(FONT_MONO)
-                    .padding([10, 12])
-                    .size(13)
-                    .style(shadcn_input_style(palette)),
-                text(format!(
-                    "{}/40",
-                    app.friction.challenge_input.chars().count()
-                ))
-                .size(11)
-                .font(FONT_MONO_SEMIBOLD)
-                .color(palette.text_muted),
+                challenge_input,
+                status_feedback,
             ]
             .spacing(8)
             .into();
@@ -184,17 +224,24 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
         }
     };
 
-    let mut unlock_btn = button(
-        container(text("Continuar").size(13).font(FONT_UI_MEDIUM))
+    let base_unlock_btn = button(
+        container(text("Continuar").size(13).font(FONT_UI_SEMIBOLD))
             .width(Length::Fill)
             .center_x(Length::Fill),
     )
     .width(Length::FillPortion(1))
-    .padding([11, 14])
-    .style(outline_button_style(palette, false));
-    if can_unlock {
-        unlock_btn = unlock_btn.on_press(Message::FrictionConfirmBypass);
-    }
+    .padding([11, 14]);
+    let unlock_btn = if can_unlock {
+        base_unlock_btn
+            .style(primary_button_style(
+                palette,
+                8.0,
+                Some(palette.focus_accent),
+            ))
+            .on_press(Message::FrictionConfirmBypass)
+    } else {
+        base_unlock_btn.style(outline_button_style(palette, false))
+    };
 
     let actions = row![
         button(

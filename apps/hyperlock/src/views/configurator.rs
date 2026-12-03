@@ -1100,14 +1100,14 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
             ]
             .spacing(8),
             row![
-                theme_swatch("Oscuro", ThemePreference::Dark, app.config.theme, palette),
+                theme_swatch("Nord", ThemePreference::Nord, app.config.theme, palette),
                 theme_swatch(
                     "Medianoche",
                     ThemePreference::Midnight,
                     app.config.theme,
                     palette,
                 ),
-                theme_swatch("Nord", ThemePreference::Nord, app.config.theme, palette),
+                theme_swatch("Oscuro", ThemePreference::Dark, app.config.theme, palette),
             ]
             .spacing(8),
         ]
@@ -1262,7 +1262,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         hairline(palette),
         state_palette_row(
             "Estándar",
-            "Enfoque Teal · Flow Violeta · Descanso Esmeralda",
+            "Teal Focus · Esmeralda Descanso · Violeta Hiperfoco",
             StatePalette::Standard,
             app,
             palette,
@@ -1270,7 +1270,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         hairline(palette),
         state_palette_row(
             "Heatmap",
-            "Rojo Focus · Naranja Flow · Amarillo Corto · Verde Largo",
+            "Rojo Focus · Naranja Corto · Amarillo Largo · Verde Hiperfoco",
             StatePalette::Heatmap,
             app,
             palette,
@@ -1303,17 +1303,17 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                 palette,
             ),
             custom_color_row(
-                "Flow",
-                StateColorSlot::Flow,
-                &app.config.custom_state_colors.flow,
-                rgb8(124, 58, 237),
-                palette,
-            ),
-            custom_color_row(
                 "Descanso",
                 StateColorSlot::Break,
                 &app.config.custom_state_colors.break_color,
                 rgb8(16, 185, 129),
+                palette,
+            ),
+            custom_color_row(
+                "Hiperfoco",
+                StateColorSlot::Flow,
+                &app.config.custom_state_colors.flow,
+                rgb8(124, 58, 237),
                 palette,
             ),
             custom_color_row(

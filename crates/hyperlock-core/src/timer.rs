@@ -4,6 +4,8 @@ use crate::{LockLevel, TimerState};
 
 const STRICT_BREAK_IDLE_THRESHOLD_MS: u64 = 1000;
 const STRICT_BREAK_RESET_COOLDOWN_SECS: u64 = 5;
+const AWAITING_DECISION_AUTO_FLOW_SECS: u64 = 180;
+const AWAITING_DECISION_ACTIVE_INPUT_MS: u64 = 15_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BreakKind {
@@ -94,6 +96,7 @@ pub struct TimerEngine {
     session_flow_secs: u64,
     break_elapsed_secs: u64,
     break_reset_cooldown_secs: u64,
+    awaiting_decision_elapsed_secs: u64,
 }
 
 impl TimerEngine {
@@ -109,6 +112,7 @@ impl TimerEngine {
             session_flow_secs: 0,
             break_elapsed_secs: 0,
             break_reset_cooldown_secs: 0,
+            awaiting_decision_elapsed_secs: 0,
         }
     }
 
@@ -257,6 +261,7 @@ impl TimerEngine {
                 self.session_flow_secs = 0;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
+                self.awaiting_decision_elapsed_secs = 0;
                 self.state = TimerState::Focus {
                     remaining_secs: total_secs,
                     total_secs,
@@ -274,6 +279,7 @@ impl TimerEngine {
                 self.session_flow_secs = 0;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
+                self.awaiting_decision_elapsed_secs = 0;
                 self.enter_flow_extension();
                 Some(TimerEvent::EnteredFlowExtension)
             }
@@ -328,6 +334,7 @@ impl TimerEngine {
             TimerCommand::ContinueFlow => match self.state {
                 TimerState::AwaitingDecision { .. } => {
                     self.paused = false;
+                    self.awaiting_decision_elapsed_secs = 0;
                     self.enter_flow_extension();
                     Some(TimerEvent::EnteredFlowExtension)
                 }
@@ -336,11 +343,13 @@ impl TimerEngine {
             TimerCommand::FinishToBreak => match self.state {
                 TimerState::AwaitingDecision { next_break } => {
                     self.paused = false;
+                    self.awaiting_decision_elapsed_secs = 0;
                     self.enter_break(next_break);
                     Some(TimerEvent::EnteredBreak(next_break))
                 }
                 TimerState::FlowExtension { .. } | TimerState::CircuitBreaker { .. } => {
                     self.paused = false;
+                    self.awaiting_decision_elapsed_secs = 0;
                     if !self.focus_block_counted_this_session {
                         self.completed_focus_blocks = self.completed_focus_blocks.saturating_add(1);
                         self.focus_block_counted_this_session = true;
@@ -357,6 +366,7 @@ impl TimerEngine {
                     self.focus_block_counted_this_session = false;
                     self.break_elapsed_secs = 0;
                     self.break_reset_cooldown_secs = 0;
+                    self.awaiting_decision_elapsed_secs = 0;
                     self.state = TimerState::Idle;
                     Some(TimerEvent::ReturnedToIdle)
                 }
@@ -370,6 +380,7 @@ impl TimerEngine {
                 self.focus_block_counted_this_session = false;
                 self.break_elapsed_secs = 0;
                 self.break_reset_cooldown_secs = 0;
+                self.awaiting_decision_elapsed_secs = 0;
                 self.state = TimerState::Idle;
                 Some(TimerEvent::ReturnedToIdle)
             }
@@ -384,7 +395,25 @@ impl TimerEngine {
 
     fn on_tick(&mut self, idle_duration_ms: Option<u64>) -> Option<TimerEvent> {
         match self.state {
-            TimerState::Idle | TimerState::AwaitingDecision { .. } => None,
+            TimerState::Idle => None,
+            TimerState::AwaitingDecision { .. } => {
+                self.awaiting_decision_elapsed_secs =
+                    self.awaiting_decision_elapsed_secs.saturating_add(1);
+                let has_recent_activity = matches!(
+                    idle_duration_ms,
+                    Some(ms) if ms < AWAITING_DECISION_ACTIVE_INPUT_MS
+                );
+                if self.config.end_of_focus == EndOfFocusMode::AskInPill
+                    && self.awaiting_decision_elapsed_secs >= AWAITING_DECISION_AUTO_FLOW_SECS
+                    && has_recent_activity
+                {
+                    self.awaiting_decision_elapsed_secs = 0;
+                    self.enter_flow_extension();
+                    Some(TimerEvent::EnteredFlowExtension)
+                } else {
+                    None
+                }
+            }
             TimerState::Focus {
                 remaining_secs,
                 total_secs,
@@ -398,6 +427,7 @@ impl TimerEngine {
                     self.focus_block_counted_this_session = true;
                     let next_break = self.next_break_kind();
                     self.paused = false;
+                    self.awaiting_decision_elapsed_secs = 0;
                     match self.config.end_of_focus {
                         EndOfFocusMode::AskInPill => {
                             self.state = TimerState::AwaitingDecision { next_break };
@@ -986,5 +1016,76 @@ mod tests {
         assert_eq!(LockLevel::try_from(2).ok(), Some(LockLevel::Level2));
         assert_eq!(LockLevel::try_from(3).ok(), Some(LockLevel::Level3));
         assert!(LockLevel::try_from(0).is_err());
+    }
+
+    #[test]
+    fn awaiting_decision_auto_enters_flow_after_three_minutes_with_activity() {
+        let cfg = TimerConfig {
+            focus_duration_mins: 1,
+            end_of_focus: EndOfFocusMode::AskInPill,
+            max_flow_extension_mins: 30,
+            ..TimerConfig::default()
+        };
+        let mut engine = TimerEngine::new(cfg, LockLevel::Level1);
+        engine.handle(TimerCommand::Start {
+            focus_mins: 1,
+            lock_level: LockLevel::Level1,
+        });
+
+        for _ in 0..59 {
+            assert_eq!(
+                engine.handle(TimerCommand::Tick {
+                    idle_duration_ms: Some(100),
+                }),
+                None
+            );
+        }
+        assert_eq!(
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(100),
+            }),
+            Some(TimerEvent::FocusCompleted {
+                next_break: BreakKind::Short,
+            })
+        );
+        assert!(matches!(
+            engine.state(),
+            TimerState::AwaitingDecision { .. }
+        ));
+
+        // Before 180s even with mouse activity -> stay in AwaitingDecision.
+        for _ in 0..179 {
+            assert_eq!(
+                engine.handle(TimerCommand::Tick {
+                    idle_duration_ms: Some(250),
+                }),
+                None
+            );
+        }
+        assert!(matches!(
+            engine.state(),
+            TimerState::AwaitingDecision { .. }
+        ));
+
+        // At >=180s while user is AFK (idle >= 15s) -> stay waiting.
+        assert_eq!(
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(20_000),
+            }),
+            None
+        );
+        assert!(matches!(
+            engine.state(),
+            TimerState::AwaitingDecision { .. }
+        ));
+
+        // Once mouse/keyboard activity resumes (< 15s) -> auto-enter FlowExtension!
+        assert_eq!(
+            engine.handle(TimerCommand::Tick {
+                idle_duration_ms: Some(500),
+            }),
+            Some(TimerEvent::EnteredFlowExtension)
+        );
+        assert!(matches!(engine.state(), TimerState::FlowExtension { .. }));
     }
 }

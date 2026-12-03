@@ -561,7 +561,7 @@ impl HyperlockApp {
             Message::FrictionChallengeChanged(val) => {
                 let prev_len = self.friction.challenge_input.chars().count();
                 let next_len = val.chars().count();
-                if next_len > prev_len + 1 {
+                if next_len > prev_len + 4 {
                     self.friction.paste_blocked_notice = true;
                 } else {
                     self.friction.paste_blocked_notice = false;
@@ -1431,12 +1431,16 @@ impl HyperlockApp {
             self.friction.elapsed_secs = self.friction.elapsed_secs.saturating_add(1);
         }
 
-        let idle_duration_ms = if self.config.strict_break_mode
-            && !self.timer.is_paused()
-            && matches!(
-                self.timer.state(),
-                TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
-            ) {
+        let should_poll_idle = !self.timer.is_paused()
+            && ((self.config.strict_break_mode
+                && matches!(
+                    self.timer.state(),
+                    TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
+                ))
+                || (self.config.end_of_focus == EndOfFocusAction::AskInPill
+                    && matches!(self.timer.state(), TimerState::AwaitingDecision { .. })));
+
+        let idle_duration_ms = if should_poll_idle {
             self.platform.idle_duration_ms()
         } else {
             None
@@ -1499,6 +1503,18 @@ impl HyperlockApp {
                     tasks.push(self.open_bubble_window());
                 }
                 Task::batch(tasks)
+            }
+            Some(TimerEvent::EnteredFlowExtension) => {
+                self.bubble_hovered = false;
+                if self.config.completion_notification_enabled {
+                    let notification = Some((
+                        "Continuando en Hiperfoco".to_string(),
+                        "Se detectó actividad tras 3 min sin respuesta; Flow extendido activo."
+                            .to_string(),
+                    ));
+                    return spawn_completion_alert(Arc::clone(&self.platform), None, notification);
+                }
+                Task::none()
             }
             Some(TimerEvent::CircuitBreakerReached) => {
                 let chime = self

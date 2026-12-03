@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 
-use rand::distributions::Alphanumeric;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +8,7 @@ use crate::LockLevel;
 pub const CHALLENGE_LEN: usize = 40;
 pub const L1_WAIT_SECS: u64 = 10;
 pub const L3_WAIT_SECS: u64 = 180;
+const CHALLENGE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuleKind {
@@ -181,14 +181,16 @@ pub fn generate_challenge() -> String {
 }
 
 pub fn generate_challenge_with_rng<R: Rng>(rng: &mut R) -> String {
-    rng.sample_iter(&Alphanumeric)
-        .take(CHALLENGE_LEN)
-        .map(char::from)
+    (0..CHALLENGE_LEN)
+        .map(|_| {
+            let idx = rng.gen_range(0..CHALLENGE_ALPHABET.len());
+            char::from(CHALLENGE_ALPHABET[idx])
+        })
         .collect()
 }
 
 pub fn verify_challenge(expected: &str, attempt: &str) -> bool {
-    expected.len() == CHALLENGE_LEN && expected == attempt
+    expected.len() == CHALLENGE_LEN && expected == attempt.trim()
 }
 
 pub fn can_unlock_level1(elapsed_wait_secs: u64, reason: &str) -> bool {
@@ -374,8 +376,10 @@ mod tests {
         let challenge = generate_challenge_with_rng(&mut rng);
         assert_eq!(challenge.len(), 40);
         assert!(challenge.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert!(!challenge.contains(['0', 'O', '1', 'I', 'l']));
 
         assert!(can_unlock_level2(&challenge, &challenge));
+        assert!(can_unlock_level2(&challenge, &format!(" {challenge} ")));
         assert!(!can_unlock_level2(&challenge, "wrong"));
         assert!(!can_unlock_level2("short", "short"));
 
