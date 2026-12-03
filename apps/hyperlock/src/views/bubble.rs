@@ -5,12 +5,13 @@ use iced::{
     Renderer, Shadow, Theme,
 };
 
+use hyperlock_config::StatePalette;
 use hyperlock_core::{LockLevel, TimerState};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    bubble_shell_style, capsule_style, ghost_button_style, header_icon_button_style,
-    primary_button_style, segmented_pill_style, tooltip_box_style, ThemePalette,
+    bubble_shell_style, capsule_style, contrast_fg, ghost_button_style, header_icon_button_style,
+    primary_button_style, rainbow_dot_color, segmented_pill_style, tooltip_box_style, ThemePalette,
     FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
@@ -20,19 +21,26 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let palette = app.palette;
     let level = app.timer.lock_level();
     let awaiting_decision = matches!(app.timer.state(), TimerState::AwaitingDecision { .. });
+    let strict_reset_active = app.is_strict_break_notice_active();
 
     let body = match app.timer.state() {
         TimerState::Idle => idle_pill_view(app, window_id, palette),
         TimerState::AwaitingDecision { next_break } => {
             awaiting_decision_pill_view(app, window_id, *next_break, palette)
         }
-        _ => active_pill_view(app, window_id, palette),
+        _ => active_pill_view(app, window_id, strict_reset_active, palette),
     };
 
     container(body)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(bubble_shell_style(palette, 26.0, level, awaiting_decision))
+        .style(bubble_shell_style(
+            palette,
+            26.0,
+            level,
+            awaiting_decision,
+            strict_reset_active,
+        ))
         .into()
 }
 
@@ -44,10 +52,16 @@ fn awaiting_decision_pill_view<'a>(
 ) -> Element<'a, Message> {
     let break_mins = app.timer.break_duration_mins(next_break);
     let break_label = format!("Descanso {break_mins}m");
+    let dot_color = if palette.state_palette == StatePalette::Rainbow {
+        rainbow_dot_color(app.rainbow_tick)
+    } else {
+        palette.break_accent
+    };
+    let btn_fg = contrast_fg(palette.focus_accent);
 
     let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_theme| {
         container::Style {
-            background: Some(Background::Color(palette.break_accent)),
+            background: Some(Background::Color(dot_color)),
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
@@ -60,7 +74,7 @@ fn awaiting_decision_pill_view<'a>(
 
     let break_btn = button(
         row![
-            icons::lucide(IconKind::Coffee, Color::WHITE, 12.0),
+            icons::lucide(IconKind::Coffee, btn_fg, 12.0),
             text(break_label).size(11).font(FONT_UI_SEMIBOLD),
         ]
         .spacing(5)
@@ -239,6 +253,7 @@ fn idle_pill_view<'a>(
 fn active_pill_view<'a>(
     app: &'a HyperlockApp,
     window_id: window::Id,
+    strict_reset_active: bool,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let state = app.timer.state();
@@ -250,21 +265,35 @@ fn active_pill_view<'a>(
     let is_flow = matches!(state, TimerState::FlowExtension { .. });
     let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
-    let (dot_color, phase) = if paused {
+    let (dot_color, phase) = if strict_reset_active {
+        (palette.paused_accent, HorizonPhase::Paused)
+    } else if paused {
         (palette.paused_accent, HorizonPhase::Paused)
     } else {
-        match state {
-            TimerState::Idle => (palette.text_muted, HorizonPhase::Focus),
-            TimerState::Focus { .. } => (palette.focus_accent, HorizonPhase::Focus),
-            TimerState::AwaitingDecision { .. } => (palette.break_accent, HorizonPhase::Break),
-            TimerState::FlowExtension { .. } => (palette.flow_accent, HorizonPhase::FlowExtension),
-            TimerState::CircuitBreaker { .. } => {
-                (palette.paused_accent, HorizonPhase::CircuitBreaker)
+        let base_phase = match state {
+            TimerState::Idle => HorizonPhase::Focus,
+            TimerState::Focus { .. } => HorizonPhase::Focus,
+            TimerState::AwaitingDecision { .. } => HorizonPhase::Break,
+            TimerState::FlowExtension { .. } => HorizonPhase::FlowExtension,
+            TimerState::CircuitBreaker { .. } => HorizonPhase::CircuitBreaker,
+            TimerState::ShortBreak { .. } | TimerState::LongBreak { .. } => HorizonPhase::Break,
+        };
+        let color = if palette.state_palette == StatePalette::Rainbow
+            && !matches!(state, TimerState::CircuitBreaker { .. } | TimerState::Idle)
+        {
+            rainbow_dot_color(app.rainbow_tick)
+        } else {
+            match state {
+                TimerState::Idle => palette.text_muted,
+                TimerState::Focus { .. } => palette.focus_accent,
+                TimerState::AwaitingDecision { .. }
+                | TimerState::ShortBreak { .. }
+                | TimerState::LongBreak { .. } => palette.break_accent,
+                TimerState::FlowExtension { .. } => palette.flow_accent,
+                TimerState::CircuitBreaker { .. } => palette.paused_accent,
             }
-            TimerState::ShortBreak { .. } | TimerState::LongBreak { .. } => {
-                (palette.break_accent, HorizonPhase::Break)
-            }
-        }
+        };
+        (color, base_phase)
     };
 
     let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_theme| {
@@ -281,7 +310,15 @@ fn active_pill_view<'a>(
     });
 
     let leading_icon = if is_break {
-        icons::lucide(IconKind::Coffee, palette.break_accent, 14.0)
+        icons::lucide(
+            IconKind::Coffee,
+            if strict_reset_active {
+                palette.paused_accent
+            } else {
+                palette.break_accent
+            },
+            14.0,
+        )
     } else {
         let level_icon = match app.timer.lock_level() {
             LockLevel::Level1 => IconKind::ShieldAlert,
@@ -291,7 +328,7 @@ fn active_pill_view<'a>(
         icons::lucide(level_icon, palette.text_muted, 14.0)
     };
 
-    let clock_color = if is_circuit_breaker || paused {
+    let clock_color = if is_circuit_breaker || paused || strict_reset_active {
         palette.paused_accent
     } else {
         palette.text_primary
@@ -312,10 +349,11 @@ fn active_pill_view<'a>(
             .align_y(Alignment::Center);
 
         if is_circuit_breaker {
+            let fg = contrast_fg(palette.paused_accent);
             controls = controls.push(
                 button(
                     row![
-                        icons::lucide(IconKind::Coffee, Color::WHITE, 12.0),
+                        icons::lucide(IconKind::Coffee, fg, 12.0),
                         text("Descanso").size(11).font(FONT_UI_SEMIBOLD),
                     ]
                     .spacing(4)
@@ -330,10 +368,11 @@ fn active_pill_view<'a>(
                 .on_press(Message::FinishToBreak),
             );
         } else if is_flow {
+            let fg = contrast_fg(palette.flow_accent);
             controls = controls.push(
                 button(
                     row![
-                        icons::lucide(IconKind::Coffee, Color::WHITE, 12.0),
+                        icons::lucide(IconKind::Coffee, fg, 12.0),
                         text("Descanso").size(11).font(FONT_UI_SEMIBOLD),
                     ]
                     .spacing(4)
@@ -437,6 +476,24 @@ fn active_pill_view<'a>(
         );
 
         controls.into()
+    } else if strict_reset_active {
+        let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
+            .on_press(Message::DragWindow(window_id));
+
+        let reset_badge = text("Descanso reiniciado")
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.paused_accent);
+
+        let large_clock = text(clock_text)
+            .size(17)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(clock_color);
+
+        row![dot, leading_icon, reset_badge, drag_gap, large_clock]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into()
     } else {
         let drag_gap = mouse_area(Space::new(Length::Fill, Length::Fill))
             .on_press(Message::DragWindow(window_id));

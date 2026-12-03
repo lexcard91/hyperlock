@@ -2,8 +2,10 @@ use iced::mouse;
 use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
+use hyperlock_config::StatePalette;
+
 use crate::app::Message;
-use crate::theme::ThemePalette;
+use crate::theme::{rgb8, ThemePalette};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
@@ -61,14 +63,34 @@ impl canvas::Program<Message> for HorizonBar {
             let fill_path =
                 canvas::Path::rectangle(Point::new(0.0, 0.0), Size::new(fill_width, bar_height));
 
-            let color: Color = match self.phase {
-                HorizonPhase::Focus => self.palette.focus_accent,
-                HorizonPhase::FlowExtension => self.palette.flow_accent,
-                HorizonPhase::Paused | HorizonPhase::CircuitBreaker => self.palette.paused_accent,
-                HorizonPhase::Break => self.palette.break_accent,
-            };
+            let use_rainbow = self.palette.state_palette == StatePalette::Rainbow
+                && !matches!(
+                    self.phase,
+                    HorizonPhase::Paused | HorizonPhase::CircuitBreaker
+                );
 
-            frame.fill(&fill_path, color);
+            if use_rainbow {
+                let gradient = canvas::gradient::Linear::new(
+                    Point::new(0.0, 0.0),
+                    Point::new(bounds.width.max(1.0), 0.0),
+                )
+                .add_stop(0.00, rgb8(236, 72, 153)) // #EC4899 Pink
+                .add_stop(0.25, rgb8(139, 92, 246)) // #8B5CF6 Violet
+                .add_stop(0.50, rgb8(59, 130, 246)) // #3B82F6 Blue
+                .add_stop(0.75, rgb8(16, 185, 129)) // #10B981 Emerald
+                .add_stop(1.00, rgb8(245, 158, 11)); // #F59E0B Amber
+                frame.fill(&fill_path, gradient);
+            } else {
+                let color: Color = match self.phase {
+                    HorizonPhase::Focus => self.palette.focus_accent,
+                    HorizonPhase::FlowExtension => self.palette.flow_accent,
+                    HorizonPhase::Paused | HorizonPhase::CircuitBreaker => {
+                        self.palette.paused_accent
+                    }
+                    HorizonPhase::Break => self.palette.break_accent,
+                };
+                frame.fill(&fill_path, color);
+            }
         }
 
         vec![frame.into_geometry()]

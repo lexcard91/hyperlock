@@ -198,6 +198,16 @@ impl PlatformProvider for LinuxPlatform {
         Self::get_active_window_wayland_dbus()
     }
 
+    fn idle_duration_ms(&self) -> Option<u64> {
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots.get(screen_num)?.root;
+        let reply = x11rb::protocol::screensaver::query_info(&conn, root)
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(u64::from(reply.ms_since_user_input))
+    }
+
     fn list_open_windows(&self) -> Vec<OpenAppInfo> {
         let mut apps = Self::list_open_windows_x11().unwrap_or_default();
         if apps.is_empty() {

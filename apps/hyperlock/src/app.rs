@@ -14,7 +14,7 @@ use uuid::Uuid;
 use hyperlock_config::{
     default_config_path, default_db_path, AppConfig, BlockRuleRecord, BubbleAnchor, Database,
     EndOfFocusAction, ListMode, NewBlockRule, NewFrictionLog, RuleType, SessionRecord,
-    ThemePreference,
+    StatePalette, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -106,6 +106,14 @@ pub enum ConfigTab {
     About,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateColorSlot {
+    Focus,
+    Flow,
+    Break,
+    Paused,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Subscription(SubscriptionEvent),
@@ -135,11 +143,14 @@ pub enum Message {
     SelectTimelineSegment(TimelineSegment),
     StepSelectedTimelineSegment(i32),
     ConfigEndOfFocusChanged(EndOfFocusAction),
+    ConfigToggleStrictBreakMode,
     ConfigToggleCompletionSound,
     ConfigToggleCompletionNotification,
     PreviewCompletionChime,
     CompletionAlertDispatched,
     ConfigThemeChanged(ThemePreference),
+    ConfigStatePaletteChanged(StatePalette),
+    ConfigCustomColorChanged(StateColorSlot, String),
     ConfigBubbleAnchorChanged(BubbleAnchor),
     ToggleHotkeyCapture,
     ToggleManualHotkeyEdit,
@@ -238,6 +249,8 @@ pub struct HyperlockApp {
     pub service_status: ServiceStatus,
     pub service_action_in_progress: bool,
     pub update_status: UpdateStatus,
+    pub rainbow_tick: u64,
+    pub strict_break_notice_until: Option<Instant>,
 }
 
 impl HyperlockApp {
@@ -279,7 +292,11 @@ impl HyperlockApp {
             eprintln!("[hyperlock] recover_pending_dnd failed: {err}");
             status_banner = Some(format!("Recuperación de silencio: {err}"));
         }
-        let palette = ThemePalette::resolve(config.theme);
+        let palette = ThemePalette::resolve(
+            config.theme,
+            config.state_palette,
+            &config.custom_state_colors,
+        );
 
         let lock_guard = Arc::new(ActiveLockGuard::new(platform.clone()));
         if let Err(err) = ActiveLockGuard::install_ctrlc_handler(&lock_guard) {
@@ -334,12 +351,20 @@ impl HyperlockApp {
             service_status: ServiceStatus::NotInstalled,
             service_action_in_progress: false,
             update_status: UpdateStatus::Checking,
+            rainbow_tick: 0,
+            strict_break_notice_until: None,
         };
 
         let open_task = app.open_bubble_window();
         let update_task = spawn_update_check();
         let service_task = spawn_service_status_check(Arc::clone(&app.platform));
         (app, Task::batch([open_task, update_task, service_task]))
+    }
+
+    pub fn is_strict_break_notice_active(&self) -> bool {
+        self.strict_break_notice_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false)
     }
 
     pub fn idle_clock_label(&self) -> String {
@@ -475,6 +500,7 @@ impl HyperlockApp {
                     };
                     return self.open_friction_window();
                 }
+                self.strict_break_notice_until = None;
                 self.timer.handle(TimerCommand::Stop);
                 self.finish_active_session()
             }
@@ -483,6 +509,7 @@ impl HyperlockApp {
                     self.timer.handle(TimerCommand::FinishToBreak)
                 {
                     self.bubble_hovered = false;
+                    self.strict_break_notice_until = None;
                     return self.release_locks_and_close_friction();
                 }
                 Task::none()
@@ -495,6 +522,7 @@ impl HyperlockApp {
             Message::SkipBreak => {
                 if let Some(TimerEvent::ReturnedToIdle) = self.timer.handle(TimerCommand::SkipBreak)
                 {
+                    self.strict_break_notice_until = None;
                     return self.finish_active_session();
                 }
                 Task::none()
@@ -571,6 +599,12 @@ impl HyperlockApp {
                 self.sync_config_to_timer();
                 Task::none()
             }
+            Message::ConfigToggleStrictBreakMode => {
+                self.config.strict_break_mode = !self.config.strict_break_mode;
+                self.strict_break_notice_until = None;
+                self.sync_config_to_timer();
+                Task::none()
+            }
             Message::ConfigToggleCompletionSound => {
                 self.config.completion_sound_enabled = !self.config.completion_sound_enabled;
                 let _ = self.config.save();
@@ -593,6 +627,23 @@ impl HyperlockApp {
                 let _ = self.config.save();
                 self.refresh_palette();
                 self.reapply_open_windows_vibrancy()
+            }
+            Message::ConfigStatePaletteChanged(pal) => {
+                self.config.state_palette = pal;
+                let _ = self.config.save();
+                self.refresh_palette();
+                Task::none()
+            }
+            Message::ConfigCustomColorChanged(slot, value) => {
+                match slot {
+                    StateColorSlot::Focus => self.config.custom_state_colors.focus = value,
+                    StateColorSlot::Flow => self.config.custom_state_colors.flow = value,
+                    StateColorSlot::Break => self.config.custom_state_colors.break_color = value,
+                    StateColorSlot::Paused => self.config.custom_state_colors.paused = value,
+                }
+                let _ = self.config.save();
+                self.refresh_palette();
+                Task::none()
             }
             Message::ConfigBubbleAnchorChanged(anchor) => {
                 self.config.bubble_anchor = anchor;
@@ -1198,7 +1249,11 @@ impl HyperlockApp {
     }
 
     fn refresh_palette(&mut self) {
-        self.palette = ThemePalette::resolve(self.config.theme);
+        self.palette = ThemePalette::resolve(
+            self.config.theme,
+            self.config.state_palette,
+            &self.config.custom_state_colors,
+        );
     }
 
     fn reapply_open_windows_vibrancy(&self) -> Task<Message> {
@@ -1289,11 +1344,32 @@ impl HyperlockApp {
             }
         }
 
+        if let Some(until) = self.strict_break_notice_until {
+            if Instant::now() >= until {
+                self.strict_break_notice_until = None;
+            }
+        }
+
+        if !matches!(self.timer.state(), TimerState::Idle) && !self.timer.is_paused() {
+            self.rainbow_tick = self.rainbow_tick.wrapping_add(1);
+        }
+
         if self.friction_window.is_some() {
             self.friction.elapsed_secs = self.friction.elapsed_secs.saturating_add(1);
         }
 
-        let event = self.timer.handle(TimerCommand::Tick);
+        let idle_duration_ms = if self.config.strict_break_mode
+            && !self.timer.is_paused()
+            && matches!(
+                self.timer.state(),
+                TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
+            ) {
+            self.platform.idle_duration_ms()
+        } else {
+            None
+        };
+
+        let event = self.timer.handle(TimerCommand::Tick { idle_duration_ms });
 
         if let Some(session_id) = &self.active_session_id {
             let total_secs = self.timer.session_focus_secs() + self.timer.session_flow_secs();
@@ -1372,7 +1448,12 @@ impl HyperlockApp {
                 }
                 Task::batch(tasks)
             }
+            Some(TimerEvent::StrictBreakReset) => {
+                self.strict_break_notice_until = Some(Instant::now() + Duration::from_secs(3));
+                Task::none()
+            }
             Some(TimerEvent::BreakCompleted) => {
+                self.strict_break_notice_until = None;
                 let chime = self
                     .config
                     .completion_sound_enabled
@@ -1389,7 +1470,10 @@ impl HyperlockApp {
                 ])
             }
             Some(TimerEvent::EnteredBreak(_)) => self.release_locks_and_close_friction(),
-            Some(TimerEvent::ReturnedToIdle) => self.finish_active_session(),
+            Some(TimerEvent::ReturnedToIdle) => {
+                self.strict_break_notice_until = None;
+                self.finish_active_session()
+            }
             _ => Task::none(),
         }
     }
@@ -1920,6 +2004,11 @@ fn hotkey_string_from_iced(key: &keyboard::Key, modifiers: keyboard::Modifiers) 
     candidate.parse::<HotKey>().ok().map(|_| candidate)
 }
 
+fn load_window_icon() -> Option<window::Icon> {
+    let rgba = include_bytes!(concat!(env!("OUT_DIR"), "/window_icon_64.rgba")).to_vec();
+    window::icon::from_rgba(rgba, 64, 64).ok()
+}
+
 fn resident_window_settings(
     size: Size,
     position: window::Position,
@@ -1933,6 +2022,7 @@ fn resident_window_settings(
         decorations: false,
         transparent: true,
         level,
+        icon: load_window_icon(),
         exit_on_close_request: true,
         ..Default::default()
     };
@@ -1992,6 +2082,8 @@ fn timer_config_from_app(cfg: &AppConfig) -> TimerConfig {
             EndOfFocusAction::AutoBreak => EndOfFocusMode::AutoBreak,
             EndOfFocusAction::AutoFlow => EndOfFocusMode::AutoFlow,
         },
+        strict_break_mode: cfg.strict_break_mode,
+        strict_break_grace_secs: cfg.strict_break_grace_secs,
         long_break_interval: 4,
     }
 }

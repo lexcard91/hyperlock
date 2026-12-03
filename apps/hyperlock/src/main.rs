@@ -69,7 +69,7 @@ fn init_tray_icon() -> Option<TrayIcon> {
         &item_quit,
     ]);
 
-    let icon = build_procedural_tray_icon()?;
+    let icon = load_tray_icon()?;
     match TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
@@ -106,23 +106,7 @@ fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
     (Some(manager), Some(hotkey))
 }
 
-fn build_procedural_tray_icon() -> Option<Icon> {
-    // 16x16 minimal dark rounded badge with phosphor amber core (#F59E0B).
-    let size = 16usize;
-    let mut rgba = Vec::with_capacity(size * size * 4);
-    for y in 0..size {
-        for x in 0..size {
-            let dx = x as f32 - 7.5;
-            let dy = y as f32 - 7.5;
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist <= 3.6 {
-                rgba.extend_from_slice(&[245, 158, 11, 255]);
-            } else if dist <= 7.0 {
-                rgba.extend_from_slice(&[18, 21, 27, 255]);
-            } else {
-                rgba.extend_from_slice(&[0, 0, 0, 0]);
-            }
-        }
-    }
-    Icon::from_rgba(rgba, size as u32, size as u32).ok()
+fn load_tray_icon() -> Option<Icon> {
+    let rgba = include_bytes!(concat!(env!("OUT_DIR"), "/tray_icon_32.rgba")).to_vec();
+    Icon::from_rgba(rgba, 32, 32).ok()
 }

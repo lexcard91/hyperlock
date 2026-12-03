@@ -1,24 +1,28 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
-    button, canvas, column, container, mouse_area, row, scrollable, text, text_input, Space,
+    button, canvas, column, container, image, mouse_area, row, scrollable, svg, text, text_input,
+    Space,
 };
 use iced::{
     event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
     Renderer, Shadow, Size, Theme,
 };
 
-use hyperlock_config::{BubbleAnchor, EndOfFocusAction, ThemePreference};
+use hyperlock_config::{
+    parse_hex_rgb, BubbleAnchor, EndOfFocusAction, StatePalette, ThemePreference,
+};
 use hyperlock_core::{RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
 
-use crate::app::{ConfigTab, HyperlockApp, Message, TimelineSegment};
+use crate::app::{ConfigTab, HyperlockApp, Message, StateColorSlot, TimelineSegment};
 use crate::rules_io::QuickPack;
 use crate::theme::{
     badge_button_style, capsule_style, ghost_button_style, glass_shell_style,
     hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
-    minimal_switch_knob_style, outline_button_style, primary_button_style, segmented_pill_style,
-    shadcn_card_style, shadcn_input_style, sidebar_nav_button_style, thin_scrollable_style,
-    ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    minimal_switch_knob_style, outline_button_style, primary_button_style,
+    resolve_palette_preview_colors, rgb8, segmented_pill_style, shadcn_card_style,
+    shadcn_input_style, sidebar_nav_button_style, thin_scrollable_style, ThemePalette,
+    FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::{UpdateStatus, REPO_SLUG};
@@ -395,8 +399,35 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     )
     .padding([9, 12]);
 
+    let strict_break_row = container(
+        row![
+            column![
+                text("Descanso estricto")
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                text("Reinicia el descanso si usas el mouse o teclado tras 15 s")
+                    .size(10)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(
+                app.config.strict_break_mode,
+                Message::ConfigToggleStrictBreakMode,
+                palette,
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([9, 12]);
+
     let switches_card = container(column![
         end_of_focus_row,
+        hairline(palette),
+        strict_break_row,
         hairline(palette),
         sound_row,
         hairline(palette),
@@ -1009,6 +1040,61 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         );
     }
 
+    let mut state_color_block = column![
+        text("Color de estados")
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        row![
+            state_palette_button("Estándar", StatePalette::Standard, app, palette,),
+            state_palette_button("Semáforo", StatePalette::TrafficLight, app, palette,),
+            state_palette_button("Monocromático", StatePalette::Monochrome, app, palette,),
+            state_palette_button("Rainbow", StatePalette::Rainbow, app, palette,),
+            state_palette_button("Personalizado", StatePalette::Custom, app, palette,),
+        ]
+        .spacing(6)
+        .wrap(),
+    ]
+    .spacing(8);
+
+    if app.config.state_palette == StatePalette::Custom {
+        state_color_block = state_color_block
+            .push(hairline(palette))
+            .push(custom_color_row(
+                "Enfoque",
+                StateColorSlot::Focus,
+                &app.config.custom_state_colors.focus,
+                rgb8(13, 148, 136),
+                palette,
+            ))
+            .push(custom_color_row(
+                "Flow",
+                StateColorSlot::Flow,
+                &app.config.custom_state_colors.flow,
+                rgb8(124, 58, 237),
+                palette,
+            ))
+            .push(custom_color_row(
+                "Descanso",
+                StateColorSlot::Break,
+                &app.config.custom_state_colors.break_color,
+                rgb8(16, 185, 129),
+                palette,
+            ))
+            .push(custom_color_row(
+                "Pausa",
+                StateColorSlot::Paused,
+                &app.config.custom_state_colors.paused,
+                rgb8(217, 119, 6),
+                palette,
+            ));
+    }
+
+    let state_colors_card = container(state_color_block)
+        .width(Length::Fill)
+        .padding([12, 12])
+        .style(shadcn_card_style(palette, 10.0));
+
     let hotkey_card = container(hotkey_block)
         .width(Length::Fill)
         .padding([12, 12])
@@ -1017,10 +1103,177 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     column![
         section_heading("Visual y posición", palette),
         swatches_card,
+        state_colors_card,
         anchor_card,
         hotkey_card,
     ]
     .spacing(10)
+    .into()
+}
+
+fn state_palette_button<'a>(
+    label: &'static str,
+    choice: StatePalette,
+    app: &'a HyperlockApp,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = app.config.state_palette == choice;
+    let preview: Element<'a, Message> = if choice == StatePalette::Rainbow {
+        row![
+            mini_bar_segment(rgb8(236, 72, 153)),
+            mini_bar_segment(rgb8(139, 92, 246)),
+            mini_bar_segment(rgb8(59, 130, 246)),
+            mini_bar_segment(rgb8(16, 185, 129)),
+            mini_bar_segment(rgb8(245, 158, 11)),
+        ]
+        .width(Length::Fixed(48.0))
+        .height(Length::Fixed(6.0))
+        .into()
+    } else {
+        let (c1, c2, c3, c4) = resolve_palette_preview_colors(
+            choice,
+            palette.is_dark,
+            &app.config.custom_state_colors,
+        );
+        row![mini_dot(c1), mini_dot(c2), mini_dot(c3), mini_dot(c4)]
+            .spacing(3)
+            .align_y(Alignment::Center)
+            .into()
+    };
+
+    button(
+        column![
+            preview,
+            text(label)
+                .size(10)
+                .font(if selected {
+                    FONT_UI_SEMIBOLD
+                } else {
+                    FONT_UI_MEDIUM
+                })
+                .color(if selected {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                }),
+        ]
+        .spacing(5)
+        .align_x(Alignment::Center),
+    )
+    .padding([6, 10])
+    .style(outline_button_style(palette, selected))
+    .on_press(Message::ConfigStatePaletteChanged(choice))
+    .into()
+}
+
+fn mini_dot<'a>(color: Color) -> Element<'a, Message> {
+    container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0)))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 4.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn mini_bar_segment<'a>(color: Color) -> Element<'a, Message> {
+    container(Space::new(Length::Fill, Length::Fixed(6.0)))
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 2.0.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
+fn custom_color_row<'a>(
+    label: &'static str,
+    slot: StateColorSlot,
+    value: &'a str,
+    fallback: Color,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    const QUICK_SWATCHES: [(&str, (u8, u8, u8)); 6] = [
+        ("#0D9488", (13, 148, 136)),
+        ("#3B82F6", (59, 130, 246)),
+        ("#8B5CF6", (139, 92, 246)),
+        ("#EC4899", (236, 72, 153)),
+        ("#10B981", (16, 185, 129)),
+        ("#F59E0B", (245, 158, 11)),
+    ];
+
+    let preview_color = parse_hex_rgb(value)
+        .map(|(r, g, b)| rgb8(r, g, b))
+        .unwrap_or(fallback);
+
+    let preview_dot =
+        container(Space::new(Length::Fixed(14.0), Length::Fixed(14.0))).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(preview_color)),
+                border: Border {
+                    color: palette.border,
+                    width: 1.0,
+                    radius: 7.0.into(),
+                },
+                ..Default::default()
+            }
+        });
+
+    let mut swatches = row![].spacing(4).align_y(Alignment::Center);
+    for (hex, (r, g, b)) in QUICK_SWATCHES {
+        let swatch_color = rgb8(r, g, b);
+        let active = value.trim().eq_ignore_ascii_case(hex);
+        swatches = swatches.push(
+            button(Space::new(Length::Fixed(14.0), Length::Fixed(14.0)))
+                .width(Length::Fixed(18.0))
+                .height(Length::Fixed(18.0))
+                .padding(2)
+                .style(move |_theme, _status| button::Style {
+                    background: Some(Background::Color(swatch_color)),
+                    text_color: Color::TRANSPARENT,
+                    border: Border {
+                        color: if active {
+                            palette.text_primary
+                        } else {
+                            palette.border
+                        },
+                        width: if active { 1.5 } else { 1.0 },
+                        radius: 9.0.into(),
+                    },
+                    shadow: Shadow::default(),
+                })
+                .on_press(Message::ConfigCustomColorChanged(slot, hex.to_string())),
+        );
+    }
+
+    row![
+        preview_dot,
+        text(label)
+            .size(11)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary)
+            .width(Length::Fixed(62.0)),
+        text_input("#RRGGBB", value)
+            .on_input(move |s| Message::ConfigCustomColorChanged(slot, s))
+            .font(FONT_MONO_SEMIBOLD)
+            .size(11)
+            .padding([4, 8])
+            .width(Length::Fixed(82.0))
+            .style(shadcn_input_style(palette)),
+        Space::with_width(Length::Fill),
+        swatches,
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
     .into()
 }
 
@@ -1029,12 +1282,26 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
 // -----------------------------------------------------------------------------
 
 fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    const LOGO_RAW: &[u8] = include_bytes!("../../assets/icon.svg");
     let version = env!("CARGO_PKG_VERSION");
     let build_target = format!("{} · {}", std::env::consts::OS, std::env::consts::ARCH);
+
+    let logo_widget: Element<'a, Message> = if LOGO_RAW.starts_with(b"\x89PNG\r\n\x1a\n") {
+        image(image::Handle::from_bytes(LOGO_RAW))
+            .width(Length::Fixed(36.0))
+            .height(Length::Fixed(36.0))
+            .into()
+    } else {
+        svg(svg::Handle::from_memory(LOGO_RAW))
+            .width(Length::Fixed(36.0))
+            .height(Length::Fixed(36.0))
+            .into()
+    };
 
     let identity_card = container(column![
         container(
             row![
+                logo_widget,
                 column![
                     row![
                         text("Hyperlock")
@@ -1071,7 +1338,7 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
                 .style(outline_button_style(palette, false))
                 .on_press(Message::OpenReleasesPage),
             ]
-            .spacing(8)
+            .spacing(10)
             .align_y(Alignment::Center),
         )
         .padding([12, 12]),

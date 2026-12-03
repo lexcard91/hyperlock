@@ -43,6 +43,28 @@ impl PlatformProvider for MacOsPlatform {
         })
     }
 
+    fn idle_duration_ms(&self) -> Option<u64> {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
+        }
+        const K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE: i32 = 0;
+        const K_CG_ANY_INPUT_EVENT_TYPE: u32 = u32::MAX;
+
+        // SAFETY: `CGEventSourceSecondsSinceLastEventType` takes plain integer constants and returns elapsed seconds.
+        let secs = unsafe {
+            CGEventSourceSecondsSinceLastEventType(
+                K_CG_EVENT_SOURCE_STATE_COMBINED_SESSION_STATE,
+                K_CG_ANY_INPUT_EVENT_TYPE,
+            )
+        };
+        if secs.is_finite() && secs >= 0.0 {
+            Some((secs * 1000.0).round() as u64)
+        } else {
+            None
+        }
+    }
+
     fn list_open_windows(&self) -> Vec<OpenAppInfo> {
         let script = r#"var se = Application("System Events"); se.processes.whose({backgroundOnly: false})().map(function(p){ var t=""; try{ if(p.windows.length>0) t=p.windows[0].name(); }catch(e){} return p.name()+"||"+t; }).join("\n")"#;
         let Ok(out) = Command::new("osascript")

@@ -180,6 +180,10 @@ mod tests {
             None
         }
 
+        fn idle_duration_ms(&self) -> Option<u64> {
+            None
+        }
+
         fn list_open_windows(&self) -> Vec<crate::OpenAppInfo> {
             Vec::new()
         }
@@ -301,6 +305,9 @@ mod tests {
 
     impl PlatformProvider for FailingEnableDndPlatform {
         fn get_active_window(&self) -> Option<ActiveWindowInfo> {
+            None
+        }
+        fn idle_duration_ms(&self) -> Option<u64> {
             None
         }
         fn list_open_windows(&self) -> Vec<crate::OpenAppInfo> {

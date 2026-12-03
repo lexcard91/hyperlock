@@ -24,9 +24,11 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ,
     RRF_RT_REG_DWORD,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SystemParametersInfoW, GWL_EXSTYLE,
@@ -144,6 +146,21 @@ impl PlatformProvider for WindowsPlatform {
             window_title: win.title,
             process_id: pid,
         })
+    }
+
+    fn idle_duration_ms(&self) -> Option<u64> {
+        let mut lii = LASTINPUTINFO {
+            cbSize: size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        // SAFETY: `lii.cbSize` is initialized to `size_of::<LASTINPUTINFO>()` as required by Win32.
+        let ok = unsafe { GetLastInputInfo(&raw mut lii) };
+        if ok == 0 {
+            return None;
+        }
+        // SAFETY: `GetTickCount` returns the 32-bit ms counter matching `LASTINPUTINFO::dwTime`.
+        let now_ticks = unsafe { GetTickCount() };
+        Some(u64::from(now_ticks.wrapping_sub(lii.dwTime)))
     }
 
     fn list_open_windows(&self) -> Vec<OpenAppInfo> {

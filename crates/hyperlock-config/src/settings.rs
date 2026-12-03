@@ -26,6 +26,67 @@ pub enum EndOfFocusAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum StatePalette {
+    #[default]
+    Standard,
+    TrafficLight,
+    Monochrome,
+    Rainbow,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomStateColors {
+    pub focus: String,
+    pub flow: String,
+    pub break_color: String,
+    pub paused: String,
+}
+
+impl Default for CustomStateColors {
+    fn default() -> Self {
+        Self {
+            focus: "#0D9488".to_string(),
+            flow: "#7C3AED".to_string(),
+            break_color: "#10B981".to_string(),
+            paused: "#D97706".to_string(),
+        }
+    }
+}
+
+impl CustomStateColors {
+    pub fn resolve_focus_rgb(&self) -> (u8, u8, u8) {
+        parse_hex_rgb(&self.focus).unwrap_or((13, 148, 136))
+    }
+
+    pub fn resolve_flow_rgb(&self) -> (u8, u8, u8) {
+        parse_hex_rgb(&self.flow).unwrap_or((124, 58, 237))
+    }
+
+    pub fn resolve_break_rgb(&self) -> (u8, u8, u8) {
+        parse_hex_rgb(&self.break_color).unwrap_or((16, 185, 129))
+    }
+
+    pub fn resolve_paused_rgb(&self) -> (u8, u8, u8) {
+        parse_hex_rgb(&self.paused).unwrap_or((217, 119, 6))
+    }
+}
+
+/// Parses `#RRGGBB` or `RRGGBB` safely without panicking on partial/invalid inputs.
+pub fn parse_hex_rgb(raw: &str) -> Option<(u8, u8, u8)> {
+    let hex = raw.trim().strip_prefix('#').unwrap_or_else(|| raw.trim());
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BubbleAnchor {
     #[default]
     Auto,
@@ -37,6 +98,10 @@ pub enum BubbleAnchor {
 
 const fn default_true() -> bool {
     true
+}
+
+const fn default_strict_break_grace_secs() -> u64 {
+    15
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -51,11 +116,16 @@ pub struct AppConfig {
     pub completion_sound_enabled: bool,
     #[serde(default = "default_true")]
     pub completion_notification_enabled: bool,
+    pub strict_break_mode: bool,
+    #[serde(default = "default_strict_break_grace_secs")]
+    pub strict_break_grace_secs: u64,
     pub show_seconds: bool,
     pub default_lock_level: u8,
     pub brain_dump_hotkey: String,
     pub bubble_anchor: BubbleAnchor,
     pub theme: ThemePreference,
+    pub state_palette: StatePalette,
+    pub custom_state_colors: CustomStateColors,
 }
 
 impl Default for AppConfig {
@@ -68,11 +138,15 @@ impl Default for AppConfig {
             end_of_focus: EndOfFocusAction::AskInPill,
             completion_sound_enabled: true,
             completion_notification_enabled: true,
+            strict_break_mode: false,
+            strict_break_grace_secs: default_strict_break_grace_secs(),
             show_seconds: false,
             default_lock_level: 1,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
             bubble_anchor: BubbleAnchor::Auto,
             theme: ThemePreference::System,
+            state_palette: StatePalette::Standard,
+            custom_state_colors: CustomStateColors::default(),
         }
     }
 }
@@ -89,6 +163,7 @@ impl AppConfig {
         if self.long_break_mins == 0 {
             self.long_break_mins = 1;
         }
+        self.strict_break_grace_secs = self.strict_break_grace_secs.clamp(3, 120);
         self.default_lock_level = self.default_lock_level.clamp(1, 3);
         if self.brain_dump_hotkey.trim().is_empty() {
             self.brain_dump_hotkey = "Control+Shift+Space".to_string();
@@ -170,9 +245,13 @@ mod tests {
         assert_eq!(cfg.end_of_focus, EndOfFocusAction::AskInPill);
         assert!(cfg.completion_sound_enabled);
         assert!(cfg.completion_notification_enabled);
+        assert!(!cfg.strict_break_mode);
+        assert_eq!(cfg.strict_break_grace_secs, 15);
         assert!(!cfg.show_seconds);
         assert_eq!(cfg.default_lock_level, 1);
         assert_eq!(cfg.brain_dump_hotkey, "Control+Shift+Space");
+        assert_eq!(cfg.state_palette, StatePalette::Standard);
+        assert_eq!(cfg.custom_state_colors, CustomStateColors::default());
     }
 
     #[test]
@@ -192,11 +271,20 @@ mod tests {
             end_of_focus: EndOfFocusAction::AutoFlow,
             completion_sound_enabled: false,
             completion_notification_enabled: false,
+            strict_break_mode: true,
+            strict_break_grace_secs: 20,
             show_seconds: true,
             default_lock_level: 3,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
             bubble_anchor: BubbleAnchor::TopRight,
             theme: ThemePreference::Dark,
+            state_palette: StatePalette::Custom,
+            custom_state_colors: CustomStateColors {
+                focus: "#EC4899".to_string(),
+                flow: "#3B82F6".to_string(),
+                break_color: "#22C55E".to_string(),
+                paused: "#F59E0B".to_string(),
+            },
         };
         custom.save_to_path(&cfg_path).expect("save custom config");
 
@@ -229,13 +317,16 @@ auto_flow_extension = false
         assert_eq!(loaded.end_of_focus, EndOfFocusAction::AskInPill);
         assert!(loaded.completion_sound_enabled);
         assert!(loaded.completion_notification_enabled);
+        assert!(!loaded.strict_break_mode);
+        assert_eq!(loaded.strict_break_grace_secs, 15);
+        assert_eq!(loaded.state_palette, StatePalette::Standard);
         assert_eq!(loaded.brain_dump_hotkey, "Control+Shift+Space");
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn bubble_anchor_and_end_of_focus_toml_compatible() {
+    fn bubble_anchor_and_end_of_focus_and_state_palettes_toml_compatible() {
         for (raw, expected) in [
             ("auto", BubbleAnchor::Auto),
             ("top_left", BubbleAnchor::TopLeft),
@@ -257,5 +348,40 @@ auto_flow_extension = false
                 toml::from_str(&format!("end_of_focus = \"{raw}\"\n")).expect("parse end_of_focus");
             assert_eq!(parsed.end_of_focus, expected);
         }
+
+        for (raw, expected) in [
+            ("standard", StatePalette::Standard),
+            ("traffic_light", StatePalette::TrafficLight),
+            ("monochrome", StatePalette::Monochrome),
+            ("rainbow", StatePalette::Rainbow),
+            ("custom", StatePalette::Custom),
+        ] {
+            let parsed: AppConfig = toml::from_str(&format!("state_palette = \"{raw}\"\n"))
+                .expect("parse state_palette");
+            assert_eq!(parsed.state_palette, expected);
+        }
+    }
+
+    #[test]
+    fn custom_hex_parser_handles_valid_and_invalid_values() {
+        assert_eq!(parse_hex_rgb("#0D9488"), Some((13, 148, 136)));
+        assert_eq!(parse_hex_rgb(" #7c3aed "), Some((124, 58, 237)));
+        assert_eq!(parse_hex_rgb("22C55E"), Some((34, 197, 94)));
+        assert_eq!(parse_hex_rgb(""), None);
+        assert_eq!(parse_hex_rgb("#123"), None);
+        assert_eq!(parse_hex_rgb("#GGGGGG"), None);
+        assert_eq!(parse_hex_rgb("#1234567"), None);
+        assert_eq!(parse_hex_rgb("⚡12345"), None);
+
+        let invalid = CustomStateColors {
+            focus: "invalid".to_string(),
+            flow: "#12".to_string(),
+            break_color: "#ZZZZZZ".to_string(),
+            paused: "".to_string(),
+        };
+        assert_eq!(invalid.resolve_focus_rgb(), (13, 148, 136));
+        assert_eq!(invalid.resolve_flow_rgb(), (124, 58, 237));
+        assert_eq!(invalid.resolve_break_rgb(), (16, 185, 129));
+        assert_eq!(invalid.resolve_paused_rgb(), (217, 119, 6));
     }
 }

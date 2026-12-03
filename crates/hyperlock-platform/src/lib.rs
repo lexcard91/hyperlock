@@ -49,6 +49,7 @@ pub enum ServiceStatus {
 
 pub trait PlatformProvider: Send + Sync {
     fn get_active_window(&self) -> Option<ActiveWindowInfo>;
+    fn idle_duration_ms(&self) -> Option<u64>;
     fn list_open_windows(&self) -> Vec<OpenAppInfo>;
     fn minimize_active_window(&self) -> Result<(), String>;
     fn set_do_not_disturb(&self, enabled: bool) -> Result<(), String>;
@@ -170,6 +171,10 @@ struct UnsupportedPlatform;
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 impl PlatformProvider for UnsupportedPlatform {
     fn get_active_window(&self) -> Option<ActiveWindowInfo> {
+        None
+    }
+
+    fn idle_duration_ms(&self) -> Option<u64> {
         None
     }
 

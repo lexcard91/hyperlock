@@ -2,7 +2,7 @@ use iced::font::{self, Font};
 use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
 
-use hyperlock_config::ThemePreference;
+use hyperlock_config::{CustomStateColors, StatePalette, ThemePreference};
 use hyperlock_core::LockLevel;
 
 pub const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
@@ -32,13 +32,104 @@ const fn rgba8(r: u8, g: u8, b: u8, a: f32) -> Color {
     }
 }
 
-const fn rgb8(r: u8, g: u8, b: u8) -> Color {
+pub const fn rgb8(r: u8, g: u8, b: u8) -> Color {
     rgba8(r, g, b, 1.0)
+}
+
+/// Computes readable foreground text/icon contrast against arbitrary accent backgrounds.
+pub fn contrast_fg(bg: Color) -> Color {
+    let luminance = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+    if luminance > 0.60 {
+        rgb8(9, 9, 11)
+    } else {
+        rgb8(255, 255, 255)
+    }
+}
+
+/// Smoothly rotates hue across ticks for `StatePalette::Rainbow` status dots without heavy GPU work.
+pub fn rainbow_dot_color(step: u64) -> Color {
+    let hue = ((step.saturating_mul(22)) % 360) as f32;
+    let s = 0.82_f32;
+    let l = 0.56_f32;
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r1, g1, b1) = match hue as u32 {
+        0..=59 => (c, x, 0.0),
+        60..=119 => (x, c, 0.0),
+        120..=179 => (0.0, c, x),
+        180..=239 => (0.0, x, c),
+        240..=299 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    Color {
+        r: r1 + m,
+        g: g1 + m,
+        b: b1 + m,
+        a: 1.0,
+    }
+}
+
+pub fn resolve_palette_preview_colors(
+    state_palette: StatePalette,
+    is_dark: bool,
+    custom: &CustomStateColors,
+) -> (Color, Color, Color, Color) {
+    match state_palette {
+        StatePalette::Standard => (
+            rgb8(13, 148, 136), // Teal #0D9488
+            rgb8(124, 58, 237), // Violet #7C3AED
+            rgb8(16, 185, 129), // Emerald #10B981
+            rgb8(217, 119, 6),  // Amber #D97706
+        ),
+        StatePalette::TrafficLight => (
+            rgb8(239, 68, 68),  // Red #EF4444
+            rgb8(245, 158, 11), // Amber #F59E0B
+            rgb8(34, 197, 94),  // Green #22C55E
+            rgb8(245, 158, 11), // Amber #F59E0B
+        ),
+        StatePalette::Monochrome => {
+            if is_dark {
+                (
+                    rgb8(250, 250, 250), // #FAFAFA
+                    rgb8(212, 212, 216), // #D4D4D8
+                    rgb8(161, 161, 170), // #A1A1AA
+                    rgb8(113, 113, 122), // #71717A
+                )
+            } else {
+                (
+                    rgb8(24, 24, 27),    // #18181B
+                    rgb8(82, 82, 91),    // #52525B
+                    rgb8(113, 113, 122), // #71717A
+                    rgb8(161, 161, 170), // #A1A1AA
+                )
+            }
+        }
+        StatePalette::Rainbow => (
+            rgb8(236, 72, 153), // #EC4899
+            rgb8(139, 92, 246), // #8B5CF6
+            rgb8(16, 185, 129), // #10B981
+            rgb8(245, 158, 11), // #F59E0B
+        ),
+        StatePalette::Custom => {
+            let (fr, fg, fb) = custom.resolve_focus_rgb();
+            let (flr, flg, flb) = custom.resolve_flow_rgb();
+            let (br, bg, bb) = custom.resolve_break_rgb();
+            let (pr, pg, pb) = custom.resolve_paused_rgb();
+            (
+                rgb8(fr, fg, fb),
+                rgb8(flr, flg, flb),
+                rgb8(br, bg, bb),
+                rgb8(pr, pg, pb),
+            )
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePalette {
     pub is_dark: bool,
+    pub state_palette: StatePalette,
     pub accent: Color,
     pub accent_fg: Color,
     pub canvas_glass: Color,
@@ -50,7 +141,7 @@ pub struct ThemePalette {
     pub tooltip_bg: Color,
     pub text_primary: Color,
     pub text_muted: Color,
-    // Estados semánticos exclusivos:
+    // Estados semánticos configurables:
     pub focus_accent: Color,
     pub flow_accent: Color,
     pub break_accent: Color,
@@ -59,22 +150,25 @@ pub struct ThemePalette {
 }
 
 impl ThemePalette {
-    pub fn resolve(pref: ThemePreference) -> Self {
+    pub fn resolve(
+        pref: ThemePreference,
+        state_palette: StatePalette,
+        custom: &CustomStateColors,
+    ) -> Self {
         let is_dark = match pref {
             ThemePreference::Dark => true,
             ThemePreference::Light => false,
             ThemePreference::System => !matches!(dark_light::detect(), dark_light::Mode::Light),
         };
 
-        let focus_accent = rgb8(13, 148, 136); // #0D9488 Teal
-        let flow_accent = rgb8(124, 58, 237); // #7C3AED Violet
-        let break_accent = rgb8(16, 185, 129); // #10B981 Emerald
-        let paused_accent = rgb8(217, 119, 6); // #D97706 Amber
+        let (focus_accent, flow_accent, break_accent, paused_accent) =
+            resolve_palette_preview_colors(state_palette, is_dark, custom);
         let friction_accent = rgb8(220, 38, 38); // #DC2626 Red
 
         if is_dark {
             Self {
                 is_dark: true,
+                state_palette,
                 accent: rgb8(250, 250, 250),         // Zinc-50 #FAFAFA
                 accent_fg: rgb8(9, 9, 11),           // Zinc-950 #09090B
                 canvas_glass: rgba8(9, 9, 11, 0.76), // Zinc-950
@@ -95,6 +189,7 @@ impl ThemePalette {
         } else {
             Self {
                 is_dark: false,
+                state_palette,
                 accent: rgb8(24, 24, 27),                 // Zinc-900 #18181B
                 accent_fg: rgb8(250, 250, 250),           // #FAFAFA
                 canvas_glass: rgba8(250, 250, 250, 0.78), // Zinc-50
@@ -159,13 +254,14 @@ pub fn glass_shell_style(
     }
 }
 
-/// Carcasa del Focus Bubble con contraste progresivo del borde según el nivel de bloqueo
-/// o iluminación suave Esmeralda/Teal cuando espera decisión al terminar el bloque.
+/// Carcasa del Focus Bubble con contraste progresivo según el nivel de bloqueo,
+/// iluminación suave Esmeralda/Teal en espera de decisión o Ámbar en reinicio estricto.
 pub fn bubble_shell_style(
     palette: ThemePalette,
     radius_non_windows: f32,
     lock_level: LockLevel,
     awaiting_decision: bool,
+    strict_reset_active: bool,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
         let radius = if cfg!(target_os = "windows") {
@@ -173,7 +269,15 @@ pub fn bubble_shell_style(
         } else {
             radius_non_windows
         };
-        let (border_color, border_width) = if awaiting_decision {
+        let (border_color, border_width) = if strict_reset_active {
+            (
+                Color {
+                    a: 0.85,
+                    ..palette.paused_accent
+                },
+                1.5,
+            )
+        } else if awaiting_decision {
             (
                 Color {
                     a: 0.78,
@@ -459,7 +563,7 @@ pub fn primary_button_style(
             button::Status::Disabled => 0.35,
         };
         let text_color = if override_color.is_some() {
-            rgb8(255, 255, 255)
+            contrast_fg(color)
         } else {
             palette.accent_fg
         };

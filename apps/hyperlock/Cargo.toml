@@ -24,3 +24,12 @@ tray-icon.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 window-vibrancy.workspace = true
+
+[build-dependencies]
+icns = "0.3"
+ico = "0.3"
+png = "0.17"
+resvg = "0.42"
+tiny-skia = "0.11"
+usvg = "0.42"
+winresource = "0.1"
