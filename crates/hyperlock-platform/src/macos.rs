@@ -328,7 +328,7 @@ impl PlatformProvider for MacOsPlatform {
             return Vec::new();
         };
         let screens = NSScreen::screens(mtm);
-        let Some(primary_screen) = screens.firstObject() else {
+        let Some(primary_screen) = screens.iter().next() else {
             return self
                 .primary_work_area()
                 .map(MonitorWorkArea::from)
