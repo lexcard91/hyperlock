@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -109,9 +111,79 @@ impl EventSink for NoopEventSink {
     fn emit(&self, _payload: EventPayload) {}
 }
 
+/// Fan-out dispatcher that forwards each event payload to all registered sinks.
+#[derive(Clone, Default)]
+pub struct MultiEventSink {
+    sinks: Vec<Arc<dyn EventSink>>,
+}
+
+impl MultiEventSink {
+    pub fn new(sinks: Vec<Arc<dyn EventSink>>) -> Self {
+        Self { sinks }
+    }
+
+    pub fn push(&mut self, sink: Arc<dyn EventSink>) {
+        self.sinks.push(sink);
+    }
+
+    pub fn len(&self) -> usize {
+        self.sinks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sinks.is_empty()
+    }
+}
+
+impl EventSink for MultiEventSink {
+    fn emit(&self, payload: EventPayload) {
+        if self.sinks.is_empty() {
+            return;
+        }
+        for sink in &self.sinks {
+            sink.emit(payload.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
+
+    #[derive(Default)]
+    struct MockEventSink {
+        captured: Mutex<Vec<EventPayload>>,
+    }
+
+    impl EventSink for MockEventSink {
+        fn emit(&self, payload: EventPayload) {
+            if let Ok(mut g) = self.captured.lock() {
+                g.push(payload);
+            }
+        }
+    }
+
+    #[test]
+    fn multi_event_sink_propagates_to_all_registered_sinks() {
+        let sink_a = Arc::new(MockEventSink::default());
+        let sink_b = Arc::new(MockEventSink::default());
+
+        let mut multi = MultiEventSink::new(vec![sink_a.clone()]);
+        multi.push(sink_b.clone());
+        assert_eq!(multi.len(), 2);
+        assert!(!multi.is_empty());
+
+        let payload =
+            EventPayload::new(HyperlockEvent::FlowEntered, TimerPhase::Flow, Some(3), 3600);
+        multi.emit(payload.clone());
+
+        let a_items = sink_a.captured.lock().expect("lock sink_a");
+        let b_items = sink_b.captured.lock().expect("lock sink_b");
+        assert_eq!(a_items.as_slice(), &[payload.clone()]);
+        assert_eq!(b_items.as_slice(), &[payload]);
+    }
 
     #[test]
     fn event_payload_serializes_with_expected_contract() {

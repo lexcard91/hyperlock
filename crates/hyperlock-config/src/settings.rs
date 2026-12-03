@@ -197,10 +197,138 @@ impl WebhookConfig {
     }
 }
 
+/// Sanitizes an arbitrary hostname or identifier strictly to lowercase `[a-z0-9_-]` for MQTT topics & HA discovery.
+pub fn sanitize_device_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_underscore = false;
+    for ch in raw.trim().chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '-' {
+            out.push(lower);
+            prev_underscore = false;
+        } else if lower == '_' || !out.is_empty() {
+            if !prev_underscore {
+                out.push('_');
+                prev_underscore = true;
+            }
+        }
+    }
+    let trimmed = out.trim_matches(['_', '-']);
+    if trimmed.is_empty() {
+        "hyperlock_pc".to_string()
+    } else if trimmed.starts_with("hyperlock") {
+        trimmed.to_string()
+    } else {
+        format!("hyperlock_{trimmed}")
+    }
+}
+
+fn default_mqtt_device_id() -> String {
+    let host = std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("HOSTNAME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or_else(|| {
+            fs::read_to_string("/etc/hostname")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .unwrap_or_else(|| "pc".to_string());
+    sanitize_device_id(&host)
+}
+
+fn default_mqtt_host() -> String {
+    "localhost".to_string()
+}
+
+const fn default_mqtt_port() -> u16 {
+    1883
+}
+
+fn default_mqtt_base_topic() -> String {
+    "hyperlock".to_string()
+}
+
+fn default_mqtt_discovery_prefix() -> String {
+    "homeassistant".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MqttConfig {
+    pub enabled: bool,
+    #[serde(default = "default_mqtt_host")]
+    pub host: String,
+    #[serde(default = "default_mqtt_port")]
+    pub port: u16,
+    pub use_tls: bool,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    #[serde(default = "default_mqtt_base_topic")]
+    pub base_topic: String,
+    #[serde(default = "default_mqtt_discovery_prefix")]
+    pub discovery_prefix: String,
+    #[serde(default = "default_mqtt_device_id")]
+    pub device_id: String,
+}
+
+impl Default for MqttConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: default_mqtt_host(),
+            port: default_mqtt_port(),
+            use_tls: false,
+            username: None,
+            password: None,
+            base_topic: default_mqtt_base_topic(),
+            discovery_prefix: default_mqtt_discovery_prefix(),
+            device_id: default_mqtt_device_id(),
+        }
+    }
+}
+
+impl MqttConfig {
+    pub fn normalized_topic_prefix(raw: &str, fallback: &str) -> String {
+        let cleaned = raw.trim().trim_matches('/');
+        if cleaned.is_empty() {
+            fallback.to_string()
+        } else {
+            cleaned.to_string()
+        }
+    }
+
+    pub fn effective_base_topic(&self) -> String {
+        Self::normalized_topic_prefix(&self.base_topic, "hyperlock")
+    }
+
+    pub fn effective_discovery_prefix(&self) -> String {
+        Self::normalized_topic_prefix(&self.discovery_prefix, "homeassistant")
+    }
+
+    pub fn effective_device_id(&self) -> String {
+        sanitize_device_id(&self.device_id)
+    }
+
+    pub fn topic(&self, suffix: &str) -> String {
+        format!(
+            "{}/{}/{}",
+            self.effective_base_topic(),
+            self.effective_device_id(),
+            suffix.trim_matches('/')
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntegrationsConfig {
     pub webhook: WebhookConfig,
+    pub mqtt: MqttConfig,
 }
 
 const fn default_true() -> bool {
@@ -303,6 +431,19 @@ impl AppConfig {
             .auth_header
             .map(|tok| tok.trim().to_string())
             .filter(|tok| !tok.is_empty());
+        self.integrations.mqtt.host = self.integrations.mqtt.host.trim().to_string();
+        self.integrations.mqtt.port = self.integrations.mqtt.port.max(1);
+        self.integrations.mqtt.username = self
+            .integrations
+            .mqtt
+            .username
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
+        self.integrations.mqtt.password = self.integrations.mqtt.password.filter(|p| !p.is_empty());
+        self.integrations.mqtt.base_topic = self.integrations.mqtt.effective_base_topic();
+        self.integrations.mqtt.discovery_prefix =
+            self.integrations.mqtt.effective_discovery_prefix();
+        self.integrations.mqtt.device_id = self.integrations.mqtt.effective_device_id();
         self
     }
 
@@ -619,5 +760,67 @@ events = ["focus_started", "brain_dump_saved"]
         );
         assert!(parsed.integrations.webhook.allows_event("brain_dump_saved"));
         assert!(!parsed.integrations.webhook.allows_event("break_started"));
+    }
+
+    #[test]
+    fn sanitize_device_id_enforces_valid_mqtt_characters() {
+        assert_eq!(
+            sanitize_device_id("  My-Workstation.LOCAL "),
+            "hyperlock_my-workstation_local"
+        );
+        assert_eq!(
+            sanitize_device_id("DESKTOP_PC 01!"),
+            "hyperlock_desktop_pc_01"
+        );
+        assert_eq!(sanitize_device_id("hyperlock_lab"), "hyperlock_lab");
+        assert_eq!(sanitize_device_id("   "), "hyperlock_pc");
+        let id = sanitize_device_id("Café#Host/Test");
+        assert!(id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'));
+    }
+
+    #[test]
+    fn mqtt_config_toml_roundtrips_and_handles_legacy_configs() {
+        let legacy: AppConfig = toml::from_str("focus_duration_mins = 45\n").expect("legacy cfg");
+        assert!(!legacy.integrations.mqtt.enabled);
+        assert_eq!(legacy.integrations.mqtt.host, "localhost");
+        assert_eq!(legacy.integrations.mqtt.port, 1883);
+        assert!(!legacy.integrations.mqtt.use_tls);
+        assert_eq!(legacy.integrations.mqtt.base_topic, "hyperlock");
+        assert_eq!(legacy.integrations.mqtt.discovery_prefix, "homeassistant");
+        assert!(!legacy.integrations.mqtt.device_id.is_empty());
+
+        let parsed = toml::from_str::<AppConfig>(
+            r#"
+[integrations.mqtt]
+enabled = true
+host = " 192.168.1.50 "
+port = 8883
+use_tls = true
+username = " hyper "
+password = "secret"
+base_topic = "/custom/hyperlock/"
+discovery_prefix = "/ha/"
+device_id = "Office Desktop.01"
+"#,
+        )
+        .expect("parse mqtt config")
+        .normalized();
+
+        let mqtt = &parsed.integrations.mqtt;
+        assert!(mqtt.enabled);
+        assert_eq!(mqtt.host, "192.168.1.50");
+        assert_eq!(mqtt.port, 8883);
+        assert!(mqtt.use_tls);
+        assert_eq!(mqtt.username.as_deref(), Some("hyper"));
+        assert_eq!(mqtt.password.as_deref(), Some("secret"));
+        assert_eq!(mqtt.base_topic, "custom/hyperlock");
+        assert_eq!(mqtt.discovery_prefix, "ha");
+        assert_eq!(mqtt.device_id, "hyperlock_office_desktop_01");
+        assert_eq!(
+            mqtt.topic("availability"),
+            "custom/hyperlock/hyperlock_office_desktop_01/availability"
+        );
     }
 }

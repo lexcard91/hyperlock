@@ -6,6 +6,8 @@ use iced::{event, keyboard, stream, window, Subscription};
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
+use crate::mqtt::{subscribe_bridge_events, MqttBridgeEvent};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleBubble,
@@ -29,6 +31,7 @@ pub enum SubscriptionEvent {
     WindowUnfocused(window::Id),
     WindowClosed(window::Id),
     UpdateCheckTick,
+    Mqtt(MqttBridgeEvent),
 }
 
 pub const TRAY_ID_TOGGLE_BUBBLE: &str = "toggle_bubble";
@@ -47,6 +50,7 @@ pub fn build_subscriptions(
         hotkey_subscription(),
         escape_key_subscription(),
         window_events_subscription(),
+        mqtt_subscription(),
     ];
 
     if capturing_hotkey {
@@ -217,5 +221,24 @@ fn hotkey_capture_subscription() -> Subscription<SubscriptionEvent> {
         } else {
             None
         }
+    })
+}
+
+fn mqtt_subscription() -> Subscription<SubscriptionEvent> {
+    Subscription::run(|| {
+        stream::channel(16, |mut sender| async move {
+            let mut rx = subscribe_bridge_events();
+            loop {
+                match rx.recv().await {
+                    Ok(ev) => {
+                        if sender.send(SubscriptionEvent::Mqtt(ev)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        })
     })
 }

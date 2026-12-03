@@ -23,6 +23,7 @@ use crate::i18n::{
     fmt_about_install_tag, fmt_about_up_to_date, fmt_sidebar_downloading, fmt_sidebar_ready,
     fmt_sidebar_version, strings, Lang,
 };
+use crate::mqtt::MqttConnectionState;
 use crate::rules_io::QuickPack;
 use crate::theme::{
     badge_button_style, capsule_style, contrast_fg, ghost_button_style, glass_shell_style,
@@ -1901,6 +1902,274 @@ fn integrations_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
     .width(Length::Fill)
     .style(shadcn_card_style(palette, 10.0));
 
+    let mqtt = &app.config.integrations.mqtt;
+    let (state_label, state_color) = match app.mqtt_connection_state {
+        MqttConnectionState::Connected => (s.mqtt_state_connected, palette.break_accent),
+        MqttConnectionState::Connecting => (s.mqtt_state_connecting, palette.paused_accent),
+        MqttConnectionState::Disconnected => (s.mqtt_state_disconnected, palette.text_muted),
+    };
+
+    let status_dot = container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0)))
+        .width(Length::Fixed(7.0))
+        .height(Length::Fixed(7.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(state_color)),
+            border: Border {
+                color: state_color,
+                width: 0.0,
+                radius: 999.0.into(),
+            },
+            ..Default::default()
+        });
+
+    let status_pill = container(
+        row![
+            status_dot,
+            text(state_label)
+                .size(11)
+                .font(FONT_UI_MEDIUM)
+                .color(state_color),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(capsule_style(palette, 999.0));
+
+    let mqtt_header_row = container(
+        row![
+            column![
+                text(s.mqtt_title)
+                    .size(13)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary),
+                text(s.mqtt_desc)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            status_pill,
+            minimal_switch(mqtt.enabled, Message::ConfigMqttToggleEnabled, palette),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12]);
+
+    let host_invalid = mqtt.enabled && mqtt.host.trim().is_empty();
+    let mut host_col = column![
+        text(s.mqtt_host_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("localhost", &mqtt.host)
+            .on_input(Message::ConfigMqttHostChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::FillPortion(3));
+    if host_invalid {
+        host_col = host_col.push(
+            text(s.mqtt_host_invalid)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.friction_accent),
+        );
+    }
+
+    let port_col = column![
+        text(s.mqtt_port_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("1883", &app.mqtt_port_input)
+            .on_input(Message::ConfigMqttPortChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::FillPortion(1));
+
+    let tls_row = row![
+        text(s.mqtt_tls_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        Space::with_width(Length::Fill),
+        minimal_switch(mqtt.use_tls, Message::ConfigMqttToggleTls, palette),
+    ]
+    .align_y(Alignment::Center);
+
+    let mqtt_user_col = column![
+        text(s.mqtt_user_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("", mqtt.username.as_deref().unwrap_or(""))
+            .on_input(Message::ConfigMqttUsernameChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::Fill);
+
+    let mqtt_pass_col = column![
+        text(s.mqtt_pass_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("", mqtt.password.as_deref().unwrap_or(""))
+            .secure(true)
+            .on_input(Message::ConfigMqttPasswordChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::Fill);
+
+    let mqtt_conn_block = container(
+        column![
+            row![host_col, port_col].spacing(10),
+            tls_row,
+            row![mqtt_user_col, mqtt_pass_col].spacing(10),
+        ]
+        .spacing(10),
+    )
+    .padding([10, 12]);
+
+    let base_topic_col = column![
+        text(s.mqtt_base_topic_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("hyperlock", &mqtt.base_topic)
+            .on_input(Message::ConfigMqttBaseTopicChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::Fill);
+
+    let discovery_col = column![
+        text(s.mqtt_discovery_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("homeassistant", &mqtt.discovery_prefix)
+            .on_input(Message::ConfigMqttDiscoveryPrefixChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::Fill);
+
+    let device_id_col = column![
+        text(s.mqtt_device_id_lbl)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary),
+        text_input("hyperlock_pc", &mqtt.device_id)
+            .on_input(Message::ConfigMqttDeviceIdChanged)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([7, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(5)
+    .width(Length::Fill);
+
+    let topic_preview = format!(
+        "{}/{}/{{event,state,availability,command}}",
+        mqtt.effective_base_topic(),
+        mqtt.effective_device_id()
+    );
+
+    let mqtt_topics_block = container(
+        column![
+            row![base_topic_col, discovery_col, device_id_col].spacing(10),
+            text(topic_preview)
+                .size(11)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.text_muted),
+        ]
+        .spacing(8),
+    )
+    .padding([10, 12]);
+
+    let mqtt_testing = matches!(app.mqtt_test_status, WebhookTestStatus::Sending);
+    let mut mqtt_test_btn = button(
+        row![
+            icons::lucide(IconKind::ExternalLink, palette.text_primary, 12.0),
+            text(if mqtt_testing {
+                s.mqtt_testing_btn
+            } else {
+                s.mqtt_test_btn
+            })
+            .size(12)
+            .font(FONT_UI_MEDIUM),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+    )
+    .padding([6, 11])
+    .style(outline_button_style(palette, false));
+    if !mqtt_testing {
+        mqtt_test_btn = mqtt_test_btn.on_press(Message::TestMqttConnection);
+    }
+
+    let mqtt_feedback_el: Element<'a, Message> = match &app.mqtt_test_status {
+        WebhookTestStatus::Idle => Space::with_width(Length::Fill).into(),
+        WebhookTestStatus::Sending => text(s.mqtt_testing_btn)
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.text_muted)
+            .into(),
+        WebhookTestStatus::Success => text(s.mqtt_test_ok)
+            .size(12)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.break_accent)
+            .into(),
+        WebhookTestStatus::Error(err) => text(err.as_str())
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.friction_accent)
+            .into(),
+    };
+
+    let mqtt_test_row = container(
+        row![mqtt_test_btn, mqtt_feedback_el]
+            .spacing(10)
+            .align_y(Alignment::Center),
+    )
+    .padding([10, 12]);
+
+    let mqtt_card = container(column![
+        mqtt_header_row,
+        hairline(palette),
+        mqtt_conn_block,
+        hairline(palette),
+        mqtt_topics_block,
+        hairline(palette),
+        mqtt_test_row,
+    ])
+    .width(Length::Fill)
+    .style(shadcn_card_style(palette, 10.0));
+
     let future_note = container(
         row![
             icons::lucide(IconKind::Plug, palette.text_muted, 13.0),
@@ -1916,12 +2185,22 @@ fn integrations_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
     .padding([9, 12])
     .style(capsule_style(palette, 8.0));
 
-    column![
-        section_heading(s.sec_integrations, palette),
-        webhook_card,
-        future_note,
-    ]
-    .spacing(10)
+    container(
+        column![
+            section_heading(s.sec_integrations, palette),
+            webhook_card,
+            mqtt_card,
+            future_note,
+        ]
+        .spacing(10),
+    )
+    .width(Length::Fill)
+    .padding(iced::Padding {
+        top: 0.0,
+        right: 0.0,
+        bottom: 20.0,
+        left: 0.0,
+    })
     .into()
 }
 

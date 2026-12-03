@@ -3,6 +3,7 @@
 mod app;
 mod diagnostics;
 mod i18n;
+mod mqtt;
 mod rules_io;
 mod subscriptions;
 mod theme;

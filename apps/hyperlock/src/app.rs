@@ -21,8 +21,8 @@ use hyperlock_core::blocker::{
 };
 use hyperlock_core::{
     append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, EndOfFocusMode,
-    EventPayload, EventSink, HyperlockEvent, LockLevel, RuleKind, RuleMode, TimerCommand,
-    TimerConfig, TimerEngine, TimerEvent, TimerState,
+    EventPayload, EventSink, HyperlockEvent, LockLevel, MultiEventSink, RuleKind, RuleMode,
+    TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     default_platform_provider, open_path_in_os, open_url_in_os, recover_orphaned_hosts_if_present,
@@ -34,6 +34,7 @@ use crate::diagnostics::{
     read_recent_logs,
 };
 use crate::i18n::{fmt_focus_done_body, strings, Lang};
+use crate::mqtt::{MqttBridgeEvent, MqttCommand, MqttConnectionState, MqttSink};
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::ThemePalette;
@@ -179,6 +180,17 @@ pub enum Message {
     ConfigWebhookToggleEvent(HyperlockEvent),
     SendWebhookTestEvent,
     WebhookTestCompleted(Result<(), String>),
+    ConfigMqttToggleEnabled,
+    ConfigMqttHostChanged(String),
+    ConfigMqttPortChanged(String),
+    ConfigMqttToggleTls,
+    ConfigMqttUsernameChanged(String),
+    ConfigMqttPasswordChanged(String),
+    ConfigMqttBaseTopicChanged(String),
+    ConfigMqttDiscoveryPrefixChanged(String),
+    ConfigMqttDeviceIdChanged(String),
+    TestMqttConnection,
+    MqttTestCompleted(Result<(), String>),
     ToggleHotkeyCapture,
     ToggleManualHotkeyEdit,
     ConfigHotkeyChanged(String),
@@ -286,8 +298,13 @@ pub struct HyperlockApp {
     pub rainbow_tick: u64,
     pub strict_break_notice_until: Option<Instant>,
     pub tray_handles: Option<TrayMenuHandles>,
+    pub event_sink: Arc<MultiEventSink>,
     pub webhook_sink: Arc<WebhookSink>,
     pub webhook_test_status: WebhookTestStatus,
+    pub mqtt_sink: Arc<MqttSink>,
+    pub mqtt_connection_state: MqttConnectionState,
+    pub mqtt_port_input: String,
+    pub mqtt_test_status: WebhookTestStatus,
 }
 
 impl HyperlockApp {
@@ -321,10 +338,17 @@ impl HyperlockApp {
         let blocker = BlockerEngine::new(rules.clone());
 
         let webhook_sink = Arc::new(WebhookSink::new(config.integrations.webhook.clone()));
+        let mqtt_sink = Arc::new(MqttSink::new(config.integrations.mqtt.clone()));
+        let mqtt_connection_state = mqtt_sink.connection_state();
+        let mqtt_port_input = config.integrations.mqtt.port.to_string();
+        let event_sink = Arc::new(MultiEventSink::new(vec![
+            Arc::clone(&webhook_sink) as Arc<dyn EventSink>,
+            Arc::clone(&mqtt_sink) as Arc<dyn EventSink>,
+        ]));
         let default_lock =
             LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
         let timer = TimerEngine::new(timer_config_from_app(&config), default_lock)
-            .with_event_sink(Arc::clone(&webhook_sink) as Arc<dyn EventSink>);
+            .with_event_sink(Arc::clone(&event_sink) as Arc<dyn EventSink>);
 
         let platform: Arc<dyn PlatformProvider> = Arc::from(default_platform_provider());
         let _ = platform.configure_resident_app();
@@ -399,8 +423,13 @@ impl HyperlockApp {
             rainbow_tick: 0,
             strict_break_notice_until: None,
             tray_handles,
+            event_sink,
             webhook_sink,
             webhook_test_status: WebhookTestStatus::Idle,
+            mqtt_sink,
+            mqtt_connection_state,
+            mqtt_port_input,
+            mqtt_test_status: WebhookTestStatus::Idle,
         };
 
         let open_task = app.open_bubble_window();
@@ -557,9 +586,7 @@ impl HyperlockApp {
                     };
                     return self.open_friction_window();
                 }
-                self.strict_break_notice_until = None;
-                self.timer.handle(TimerCommand::Stop);
-                self.finish_active_session()
+                self.stop_session_direct()
             }
             Message::FinishToBreak => {
                 if let Some(TimerEvent::EnteredBreak(_)) =
@@ -593,7 +620,7 @@ impl HyperlockApp {
                 if let Err(err) = append_note(&note) {
                     self.set_status_banner(format!("{err}"));
                 } else if !note.trim().is_empty() {
-                    self.webhook_sink.emit(EventPayload::new(
+                    self.event_sink.emit(EventPayload::new(
                         HyperlockEvent::BrainDumpSaved,
                         self.timer.current_phase(),
                         self.timer.current_block_index(),
@@ -808,6 +835,106 @@ impl HyperlockApp {
             }
             Message::WebhookTestCompleted(res) => {
                 self.webhook_test_status = match res {
+                    Ok(()) => WebhookTestStatus::Success,
+                    Err(err) => WebhookTestStatus::Error(err),
+                };
+                Task::none()
+            }
+            Message::ConfigMqttToggleEnabled => {
+                self.config.integrations.mqtt.enabled = !self.config.integrations.mqtt.enabled;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttHostChanged(host) => {
+                self.config.integrations.mqtt.host = host;
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttPortChanged(port_raw) => {
+                self.mqtt_port_input = port_raw
+                    .chars()
+                    .filter(|c| c.is_ascii_digit())
+                    .take(5)
+                    .collect();
+                if let Ok(port) = self.mqtt_port_input.parse::<u16>() {
+                    if port > 0 {
+                        self.config.integrations.mqtt.port = port;
+                        self.mqtt_test_status = WebhookTestStatus::Idle;
+                        self.sync_mqtt_config();
+                        let _ = self.config.save();
+                    }
+                }
+                Task::none()
+            }
+            Message::ConfigMqttToggleTls => {
+                self.config.integrations.mqtt.use_tls = !self.config.integrations.mqtt.use_tls;
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttUsernameChanged(user) => {
+                self.config.integrations.mqtt.username =
+                    if user.is_empty() { None } else { Some(user) };
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttPasswordChanged(pass) => {
+                self.config.integrations.mqtt.password =
+                    if pass.is_empty() { None } else { Some(pass) };
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttBaseTopicChanged(topic) => {
+                self.config.integrations.mqtt.base_topic = topic;
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttDiscoveryPrefixChanged(prefix) => {
+                self.config.integrations.mqtt.discovery_prefix = prefix;
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::ConfigMqttDeviceIdChanged(device_id) => {
+                self.config.integrations.mqtt.device_id = device_id;
+                self.mqtt_test_status = WebhookTestStatus::Idle;
+                self.sync_mqtt_config();
+                let _ = self.config.save();
+                Task::none()
+            }
+            Message::TestMqttConnection => {
+                if self.config.integrations.mqtt.host.trim().is_empty() {
+                    self.mqtt_test_status = WebhookTestStatus::Error(
+                        strings(self.lang()).mqtt_host_invalid.to_string(),
+                    );
+                    return Task::none();
+                }
+                self.mqtt_test_status = WebhookTestStatus::Sending;
+                let sink = Arc::clone(&self.mqtt_sink);
+                sink.apply_config(self.config.integrations.mqtt.clone());
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || sink.test_connection()).await {
+                            Ok(res) => res,
+                            Err(err) => Err(format!("{err}")),
+                        }
+                    },
+                    Message::MqttTestCompleted,
+                )
+            }
+            Message::MqttTestCompleted(res) => {
+                self.mqtt_test_status = match res {
                     Ok(()) => WebhookTestStatus::Success,
                     Err(err) => WebhookTestStatus::Error(err),
                 };
@@ -1357,6 +1484,7 @@ impl HyperlockApp {
                         );
                     }
                     let _ = self.lock_guard.deactivate();
+                    self.mqtt_sink.shutdown_blocking();
                     iced::exit()
                 }
             },
@@ -1441,6 +1569,13 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
+            SubscriptionEvent::Mqtt(ev) => match ev {
+                MqttBridgeEvent::StateChanged(state) => {
+                    self.mqtt_connection_state = state;
+                    Task::none()
+                }
+                MqttBridgeEvent::CommandReceived(cmd) => self.handle_mqtt_command(cmd),
+            },
         }
     }
 
@@ -1490,6 +1625,9 @@ impl HyperlockApp {
         self.webhook_sink
             .update_config(self.config.integrations.webhook.clone());
         self.webhook_test_status = WebhookTestStatus::Idle;
+        self.mqtt_port_input = self.config.integrations.mqtt.port.to_string();
+        self.mqtt_test_status = WebhookTestStatus::Idle;
+        self.sync_mqtt_config();
         self.is_pinned = self.config.always_on_top_by_default;
         self.capturing_hotkey = false;
         self.manual_hotkey_edit = false;
@@ -1554,12 +1692,72 @@ impl HyperlockApp {
         Task::batch(tasks)
     }
 
+    fn sync_mqtt_config(&mut self) {
+        self.mqtt_sink
+            .apply_config(self.config.integrations.mqtt.clone());
+        self.mqtt_connection_state = self.mqtt_sink.connection_state();
+    }
+
+    fn stop_session_direct(&mut self) -> Task<Message> {
+        if matches!(self.timer.state(), TimerState::Idle) {
+            return Task::none();
+        }
+        self.strict_break_notice_until = None;
+        self.timer.handle(TimerCommand::Stop);
+        self.finish_active_session()
+    }
+
+    fn handle_mqtt_command(&mut self, cmd: MqttCommand) -> Task<Message> {
+        match cmd {
+            MqttCommand::Start => {
+                if matches!(self.timer.state(), TimerState::Idle) {
+                    self.begin_session(false)
+                } else {
+                    Task::none()
+                }
+            }
+            MqttCommand::StartFlow => {
+                if matches!(self.timer.state(), TimerState::Idle) {
+                    self.begin_session(true)
+                } else {
+                    Task::none()
+                }
+            }
+            MqttCommand::Stop => self.stop_session_direct(),
+            other => {
+                let timer_cmd =
+                    other.to_timer_command(self.selected_focus_mins, self.timer.lock_level());
+                match self.timer.handle(timer_cmd) {
+                    Some(TimerEvent::EnteredBreak(_)) => {
+                        self.bubble_hovered = false;
+                        self.strict_break_notice_until = None;
+                        self.release_locks_and_close_friction()
+                    }
+                    Some(TimerEvent::ReturnedToIdle) => {
+                        self.strict_break_notice_until = None;
+                        self.finish_active_session()
+                    }
+                    _ => {
+                        if matches!(other, MqttCommand::ContinueFlow) {
+                            self.bubble_hovered = false;
+                        }
+                        Task::none()
+                    }
+                }
+            }
+        }
+    }
+
     fn start_session(&mut self) -> Task<Message> {
+        let is_flow_start = self.quick_preset == QuickPreset::Flow;
+        self.begin_session(is_flow_start)
+    }
+
+    fn begin_session(&mut self, is_flow_start: bool) -> Task<Message> {
         let intent = "Sesión de enfoque".to_string();
         self.task_intent = intent.clone();
 
         let level = self.timer.lock_level();
-        let is_flow_start = self.quick_preset == QuickPreset::Flow;
         let focus_mins = if is_flow_start {
             self.config.max_flow_extension_mins
         } else {
