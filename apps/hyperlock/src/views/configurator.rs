@@ -2031,7 +2031,7 @@ impl canvas::Program<Message> for TimelineBar {
                 frame.fill_text(canvas::Text {
                     content: format!("{mins}"),
                     position: Point::new(x + w / 2.0, y + bar_h / 2.0 + 0.5),
-                    color: Color::WHITE,
+                    color: contrast_fg(color),
                     size: 12.0.into(),
                     font: FONT_MONO_SEMIBOLD,
                     horizontal_alignment: Horizontal::Center,
@@ -2381,7 +2381,7 @@ fn minimal_switch<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let knob = container(Space::new(Length::Fixed(16.0), Length::Fixed(16.0)))
-        .style(minimal_switch_knob_style());
+        .style(minimal_switch_knob_style(palette, enabled));
 
     let track_inner = if enabled {
         row![Space::with_width(Length::Fill), knob].align_y(Alignment::Center)

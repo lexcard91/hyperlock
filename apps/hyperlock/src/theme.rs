@@ -98,17 +98,17 @@ pub fn resolve_palette_preview_colors(
         StatePalette::Monochrome => {
             if is_dark {
                 (
-                    rgb8(250, 250, 250), // #FAFAFA Focus
+                    rgb8(113, 113, 122), // #71717A Focus (alto contraste con knob y texto blanco)
                     rgb8(161, 161, 170), // #A1A1AA Descanso corto
-                    rgb8(113, 113, 122), // #71717A Descanso largo
-                    rgb8(212, 212, 216), // #D4D4D8 Flow/Hiperfoco
+                    rgb8(212, 212, 216), // #D4D4D8 Descanso largo
+                    rgb8(250, 250, 250), // #FAFAFA Hiperfoco
                 )
             } else {
                 (
                     rgb8(24, 24, 27),    // #18181B Focus
-                    rgb8(113, 113, 122), // #71717A Descanso corto
-                    rgb8(161, 161, 170), // #A1A1AA Descanso largo
-                    rgb8(63, 63, 70),    // #3F3F46 Flow/Hiperfoco
+                    rgb8(82, 82, 91),    // #52525B Descanso corto
+                    rgb8(113, 113, 122), // #71717A Descanso largo
+                    rgb8(161, 161, 170), // #A1A1AA Hiperfoco
                 )
             }
         }
@@ -785,13 +785,34 @@ pub fn minimal_switch_button_style(
     }
 }
 
-pub fn minimal_switch_knob_style() -> impl Fn(&Theme) -> container::Style {
+pub fn minimal_switch_knob_style(
+    palette: ThemePalette,
+    enabled: bool,
+) -> impl Fn(&Theme) -> container::Style {
+    let knob_bg = if enabled {
+        contrast_fg(palette.focus_accent)
+    } else if palette.is_dark {
+        rgb8(228, 228, 231)
+    } else {
+        rgb8(255, 255, 255)
+    };
+    let border_color = if !enabled && !palette.is_dark {
+        palette.border
+    } else {
+        Color::TRANSPARENT
+    };
+    let border_width = if !enabled && !palette.is_dark {
+        1.0
+    } else {
+        0.0
+    };
     move |_theme| container::Style {
         text_color: None,
-        background: Some(Background::Color(rgb8(255, 255, 255))),
+        background: Some(Background::Color(knob_bg)),
         border: Border {
+            color: border_color,
+            width: border_width,
             radius: 8.0.into(),
-            ..NO_BORDER
         },
         shadow: Shadow::default(),
     }

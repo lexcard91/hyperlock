@@ -102,7 +102,7 @@ hyperlock/
 - **Perfiles configurables (`StatePalette` en `hyperlock-config`, orden alineado `Focus → Corto → Largo → Hiperfoco`):**
   - `Standard` *(default)*: Focus `#0D9488`, Descanso corto `#10B981`, Descanso largo `#34D399`, Flow/Hiperfoco `#7C3AED`, Paused/CircuitBreaker `#D97706`.
   - `Heatmap`: Progresión ordenada rojo→verde hacia Hiperfoco: Focus `#EF4444` (Rojo), Descanso corto `#F97316` (Naranja), Descanso largo `#EAB308` (Amarillo), Hiperfoco/Flow `#22C55E` (Verde), Paused `#F59E0B`.
-  - `Monochrome`: Escala neutra adaptada al tema (Light: `#18181B`/`#71717A`/`#A1A1AA`/`#3F3F46`; Dark: `#FAFAFA`/`#A1A1AA`/`#71717A`/`#D4D4D8`) con contraste automático en botones/texto.
+  - `Monochrome`: Escala neutra monotónica de 4 pasos adaptada al tema (Light: `#18181B` → `#52525B` → `#71717A` → `#A1A1AA`; Dark: `#71717A` → `#A1A1AA` → `#D4D4D8` → `#FAFAFA`) con contraste automático en *toggles*, botones y texto.
   - `Custom`: Lee `CustomStateColors { focus, flow, break_color, paused }` mediante `parse_hex_rgb`, cayendo al color `Standard` ante valores inválidos o incompletos. *(Variantes heredadas `TrafficLight` y `Rainbow` se preservan para compatibilidad con `config.toml` previos).*
 
 ### Especificación de las 4 Ventanas (`iced::daemon`)
