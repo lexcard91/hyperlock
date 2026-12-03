@@ -135,7 +135,7 @@ cargo test --workspace
 cargo build --release --workspace
 ```
 
-For full technical details, see [`SPEC.md`](SPEC.md).
+For full technical details, see [`SPEC.md`](SPEC.md) · Upcoming ideas in [`BACKLOG.md`](BACKLOG.md).
 
 ---
 
