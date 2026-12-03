@@ -1998,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "hyperlock"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "dark-light",
@@ -2023,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "hyperlock-config"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs 5.0.1",
  "rusqlite",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "hyperlock-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "dirs 5.0.1",
@@ -2046,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "hyperlock-helper"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "hyperlock-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "active-win-pos-rs",
  "ctrlc",
