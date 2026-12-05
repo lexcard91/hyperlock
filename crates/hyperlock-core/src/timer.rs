@@ -104,8 +104,6 @@ pub enum TimerCommand {
         idle_duration_ms: Option<u64>,
         presence: UserPresence,
     },
-    Pause,
-    Resume,
     FinishToBreak,
     ContinueFlow,
     SkipBreak,
@@ -132,7 +130,6 @@ pub struct TimerEngine {
     config: TimerConfig,
     state: TimerState,
     lock_level: LockLevel,
-    paused: bool,
     completed_focus_blocks: u32,
     focus_block_counted_this_session: bool,
     session_focus_secs: u64,
@@ -150,7 +147,6 @@ impl fmt::Debug for TimerEngine {
             .field("config", &self.config)
             .field("state", &self.state)
             .field("lock_level", &self.lock_level)
-            .field("paused", &self.paused)
             .field("completed_focus_blocks", &self.completed_focus_blocks)
             .field(
                 "focus_block_counted_this_session",
@@ -177,7 +173,6 @@ impl TimerEngine {
             config,
             state: TimerState::Idle,
             lock_level: default_lock_level,
-            paused: false,
             completed_focus_blocks: 0,
             focus_block_counted_this_session: false,
             session_focus_secs: 0,
@@ -258,10 +253,6 @@ impl TimerEngine {
 
     pub fn set_lock_level(&mut self, lock_level: LockLevel) {
         self.lock_level = lock_level;
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.paused
     }
 
     pub fn completed_focus_blocks(&self) -> u32 {
@@ -432,7 +423,6 @@ impl TimerEngine {
                 }
                 let total_secs = focus_mins.saturating_mul(60);
                 self.lock_level = lock_level;
-                self.paused = false;
                 self.focus_block_counted_this_session = false;
                 self.session_focus_secs = 0;
                 self.session_flow_secs = 0;
@@ -458,7 +448,6 @@ impl TimerEngine {
                     return None;
                 }
                 self.lock_level = lock_level;
-                self.paused = false;
                 self.focus_block_counted_this_session = false;
                 self.session_focus_secs = 0;
                 self.session_flow_secs = 0;
@@ -509,25 +498,8 @@ impl TimerEngine {
                 }
                 None
             }
-            TimerCommand::Pause => {
-                if matches!(
-                    self.state,
-                    TimerState::Focus { .. }
-                        | TimerState::FlowExtension { .. }
-                        | TimerState::ShortBreak { .. }
-                        | TimerState::LongBreak { .. }
-                ) {
-                    self.paused = true;
-                }
-                None
-            }
-            TimerCommand::Resume => {
-                self.paused = false;
-                None
-            }
             TimerCommand::ContinueFlow => match self.state {
                 TimerState::AwaitingDecision { .. } => {
-                    self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
                     self.enter_flow_extension();
                     let block_idx = self.active_cycle_block_index();
@@ -544,7 +516,6 @@ impl TimerEngine {
             },
             TimerCommand::FinishToBreak => match self.state {
                 TimerState::AwaitingDecision { next_break } => {
-                    self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
                     if !self.focus_block_counted_this_session {
                         self.completed_focus_blocks = self.completed_focus_blocks.saturating_add(1);
@@ -562,7 +533,6 @@ impl TimerEngine {
                     Some(TimerEvent::EnteredBreak(next_break))
                 }
                 TimerState::FlowExtension { .. } | TimerState::CircuitBreaker { .. } => {
-                    self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
                     if !self.focus_block_counted_this_session {
                         self.completed_focus_blocks = self.completed_focus_blocks.saturating_add(1);
@@ -588,7 +558,6 @@ impl TimerEngine {
                     let elapsed = self
                         .session_focus_secs
                         .saturating_add(self.session_flow_secs);
-                    self.paused = false;
                     self.focus_block_counted_this_session = false;
                     self.last_flow_nudge_elapsed_secs = 0;
                     self.break_elapsed_secs = 0;
@@ -613,7 +582,6 @@ impl TimerEngine {
                 let elapsed = self
                     .session_focus_secs
                     .saturating_add(self.session_flow_secs);
-                self.paused = false;
                 self.focus_block_counted_this_session = false;
                 self.last_flow_nudge_elapsed_secs = 0;
                 self.break_elapsed_secs = 0;
@@ -629,20 +597,12 @@ impl TimerEngine {
                 Some(TimerEvent::ReturnedToIdle)
             }
             TimerCommand::Tick { idle_duration_ms } => {
-                if self.paused {
-                    return None;
-                }
                 self.on_tick(idle_duration_ms, UserPresence::Active)
             }
             TimerCommand::TickWithPresence {
                 idle_duration_ms,
                 presence,
-            } => {
-                if self.paused {
-                    return None;
-                }
-                self.on_tick(idle_duration_ms, presence)
-            }
+            } => self.on_tick(idle_duration_ms, presence),
         }
     }
 
@@ -692,7 +652,6 @@ impl TimerEngine {
                     self.focus_block_counted_this_session = true;
                     let next_break = self.next_break_kind();
                     let block_idx = self.active_cycle_block_index();
-                    self.paused = false;
                     self.awaiting_decision_elapsed_secs = 0;
                     self.emit_event(
                         HyperlockEvent::SessionCompleted,
@@ -1276,7 +1235,7 @@ mod tests {
     }
 
     #[test]
-    fn pause_prevents_ticks_until_resumed_and_clock_formatting() {
+    fn clock_formatting_and_stop_returns_cleanly_to_idle_from_all_active_states() {
         let mut engine = TimerEngine::new(TimerConfig::default(), LockLevel::Level1);
         engine.handle(TimerCommand::Start {
             focus_mins: 25,
@@ -1285,21 +1244,6 @@ mod tests {
         assert_eq!(engine.format_clock(false), "25m");
         assert_eq!(engine.format_clock(true), "25:00");
 
-        engine.handle(TimerCommand::Pause);
-        assert!(engine.is_paused());
-        engine.handle(TimerCommand::Tick {
-            idle_duration_ms: None,
-        });
-        assert_eq!(
-            engine.state(),
-            &TimerState::Focus {
-                remaining_secs: 25 * 60,
-                total_secs: 25 * 60,
-            }
-        );
-
-        engine.handle(TimerCommand::Resume);
-        assert!(!engine.is_paused());
         engine.handle(TimerCommand::Tick {
             idle_duration_ms: None,
         });
@@ -1312,6 +1256,38 @@ mod tests {
         );
         assert_eq!(engine.format_clock(true), "24:59");
         assert_eq!(engine.format_clock(false), "25m");
+
+        // Stop from Focus -> Idle
+        assert_eq!(
+            engine.handle(TimerCommand::Stop),
+            Some(TimerEvent::ReturnedToIdle)
+        );
+        assert_eq!(engine.state(), &TimerState::Idle);
+        assert!(!engine.is_lock_active());
+
+        // Stop from FlowExtension -> Idle
+        engine.handle(TimerCommand::StartFlow {
+            lock_level: LockLevel::Level2,
+        });
+        assert!(engine.is_lock_active());
+        assert_eq!(
+            engine.handle(TimerCommand::Stop),
+            Some(TimerEvent::ReturnedToIdle)
+        );
+        assert_eq!(engine.state(), &TimerState::Idle);
+        assert!(!engine.is_lock_active());
+
+        // Stop from ShortBreak -> Idle
+        engine.handle(TimerCommand::StartFlow {
+            lock_level: LockLevel::Level1,
+        });
+        engine.handle(TimerCommand::FinishToBreak);
+        assert!(matches!(engine.state(), TimerState::ShortBreak { .. }));
+        assert_eq!(
+            engine.handle(TimerCommand::Stop),
+            Some(TimerEvent::ReturnedToIdle)
+        );
+        assert_eq!(engine.state(), &TimerState::Idle);
     }
 
     #[test]

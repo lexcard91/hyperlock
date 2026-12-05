@@ -41,7 +41,7 @@ use crate::i18n::{fmt_focus_done_body, strings, Lang};
 use crate::mqtt::{MqttBridgeEvent, MqttCommand, MqttConnectionState, MqttSink};
 use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, STRICT_WARNING_AMBER};
 use crate::updater::{
     check_latest_release, download_release_asset, launch_update_installer, UpdateStatus,
     REPO_RELEASES_URL,
@@ -155,7 +155,6 @@ pub enum Message {
     SelectLockLevel(LockLevel),
     StartSession,
     ExtendFiveMinutes,
-    TogglePauseSession,
     StopSession,
     FinishToBreak,
     ContinueFlow,
@@ -635,19 +634,6 @@ impl HyperlockApp {
                     .handle(TimerCommand::ExtendMinutes { extra_mins: 5 });
                 Task::none()
             }
-            Message::TogglePauseSession => {
-                let prev_state = self.timer.state().clone();
-                let prev_paused = self.timer.is_paused();
-                if prev_paused {
-                    self.last_presence = UserPresence::Active;
-                    self.last_presence_poll_at = None;
-                    self.timer.handle(TimerCommand::Resume);
-                } else {
-                    self.timer.handle(TimerCommand::Pause);
-                }
-                self.evaluate_transition(&prev_state, prev_paused);
-                Task::none()
-            }
             Message::StopSession => {
                 if should_require_friction_on_stop(self.timer.state()) {
                     let challenge = if self.timer.lock_level() == LockLevel::Level2 {
@@ -670,11 +656,10 @@ impl HyperlockApp {
             }
             Message::FinishToBreak => {
                 let prev_state = self.timer.state().clone();
-                let prev_paused = self.timer.is_paused();
                 if let Some(TimerEvent::EnteredBreak(_)) =
                     self.timer.handle(TimerCommand::FinishToBreak)
                 {
-                    self.evaluate_transition(&prev_state, prev_paused);
+                    self.evaluate_transition(&prev_state);
                     self.bubble_hovered = false;
                     self.strict_break_notice_until = None;
                     self.strict_reminder_notice_until = None;
@@ -686,20 +671,18 @@ impl HyperlockApp {
             }
             Message::ContinueFlow => {
                 let prev_state = self.timer.state().clone();
-                let prev_paused = self.timer.is_paused();
                 self.last_presence = UserPresence::Active;
                 self.last_presence_poll_at = None;
                 self.timer.handle(TimerCommand::ContinueFlow);
-                self.evaluate_transition(&prev_state, prev_paused);
+                self.evaluate_transition(&prev_state);
                 self.bubble_hovered = false;
                 Task::none()
             }
             Message::SkipBreak => {
                 let prev_state = self.timer.state().clone();
-                let prev_paused = self.timer.is_paused();
                 if let Some(TimerEvent::ReturnedToIdle) = self.timer.handle(TimerCommand::SkipBreak)
                 {
-                    self.evaluate_transition(&prev_state, prev_paused);
+                    self.evaluate_transition(&prev_state);
                     self.strict_break_notice_until = None;
                     self.strict_reminder_notice_until = None;
                     self.flow_nudge_notice_until = None;
@@ -1971,22 +1954,20 @@ impl HyperlockApp {
         self.mqtt_connection_state = self.mqtt_sink.connection_state();
     }
 
-    fn evaluate_transition(&mut self, prev_state: &TimerState, prev_paused: bool) {
+    fn evaluate_transition(&mut self, prev_state: &TimerState) {
         if !self.config.transition_animations_enabled {
             self.active_transition = None;
             return;
         }
-        let prev_kind = StateKind::from_timer(prev_state, prev_paused);
-        let next_kind = StateKind::from_timer(self.timer.state(), self.timer.is_paused());
+        let prev_kind = StateKind::from_timer(prev_state);
+        let next_kind = StateKind::from_timer(self.timer.state());
         if prev_kind != next_kind && next_kind == StateKind::Idle {
             self.active_transition = None;
             return;
         }
         if let Some(transition) = detect_state_transition(
             prev_state,
-            prev_paused,
             self.timer.state(),
-            self.timer.is_paused(),
             &self.palette,
             true,
             Instant::now(),
@@ -2000,13 +1981,12 @@ impl HyperlockApp {
             return Task::none();
         }
         let prev_state = self.timer.state().clone();
-        let prev_paused = self.timer.is_paused();
         self.strict_break_notice_until = None;
         self.strict_reminder_notice_until = None;
         self.flow_nudge_notice_until = None;
         self.last_presence = UserPresence::Active;
         self.timer.handle(TimerCommand::Stop);
-        self.evaluate_transition(&prev_state, prev_paused);
+        self.evaluate_transition(&prev_state);
         self.finish_active_session()
     }
 
@@ -2029,11 +2009,10 @@ impl HyperlockApp {
             MqttCommand::Stop => self.stop_session_direct(),
             other => {
                 let prev_state = self.timer.state().clone();
-                let prev_paused = self.timer.is_paused();
                 let timer_cmd =
                     other.to_timer_command(self.selected_focus_mins, self.timer.lock_level());
                 let event = self.timer.handle(timer_cmd);
-                self.evaluate_transition(&prev_state, prev_paused);
+                self.evaluate_transition(&prev_state);
                 match event {
                     Some(TimerEvent::EnteredBreak(_)) => {
                         self.bubble_hovered = false;
@@ -2097,7 +2076,6 @@ impl HyperlockApp {
 
         // Optimistic immediate timer & UI update (<16ms) before spawning OS/hosts tasks.
         let prev_state = self.timer.state().clone();
-        let prev_paused = self.timer.is_paused();
         self.bubble_hovered = false;
         self.last_presence = UserPresence::Active;
         self.last_presence_poll_at = None;
@@ -2112,7 +2090,7 @@ impl HyperlockApp {
                 lock_level: level,
             });
         }
-        self.evaluate_transition(&prev_state, prev_paused);
+        self.evaluate_transition(&prev_state);
 
         let domains = self.blocker.blacklisted_domains();
         let guard = Arc::clone(&self.lock_guard);
@@ -2166,9 +2144,8 @@ impl HyperlockApp {
             TimerState::Focus { remaining_secs, .. } if *remaining_secs <= 65
         );
         let in_flow_ext = matches!(self.timer.state(), TimerState::FlowExtension { .. });
-        let should_refresh_presence = !self.timer.is_paused()
-            && self.config.passive_reading_auto_flow
-            && (in_last_min_of_focus || in_flow_ext);
+        let should_refresh_presence =
+            self.config.passive_reading_auto_flow && (in_last_min_of_focus || in_flow_ext);
 
         let mut presence_task = Task::none();
         if should_refresh_presence
@@ -2193,14 +2170,13 @@ impl HyperlockApp {
             );
         }
 
-        let should_poll_idle = !self.timer.is_paused()
-            && ((self.config.strict_break_mode
-                && matches!(
-                    self.timer.state(),
-                    TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
-                ))
-                || (self.config.end_of_focus == EndOfFocusAction::AskInPill
-                    && matches!(self.timer.state(), TimerState::AwaitingDecision { .. })));
+        let should_poll_idle = (self.config.strict_break_mode
+            && matches!(
+                self.timer.state(),
+                TimerState::ShortBreak { .. } | TimerState::LongBreak { .. }
+            ))
+            || (self.config.end_of_focus == EndOfFocusAction::AskInPill
+                && matches!(self.timer.state(), TimerState::AwaitingDecision { .. }));
 
         let idle_duration_ms = if should_poll_idle {
             self.platform.idle_duration_ms()
@@ -2215,12 +2191,11 @@ impl HyperlockApp {
         };
 
         let prev_state = self.timer.state().clone();
-        let prev_paused = self.timer.is_paused();
         let event = self.timer.handle(TimerCommand::TickWithPresence {
             idle_duration_ms,
             presence,
         });
-        self.evaluate_transition(&prev_state, prev_paused);
+        self.evaluate_transition(&prev_state);
 
         if let Some(session_id) = &self.active_session_id {
             let total_secs = self.timer.session_focus_secs() + self.timer.session_flow_secs();
@@ -2327,7 +2302,7 @@ impl HyperlockApp {
                 self.strict_break_notice_until = Some(Instant::now() + Duration::from_secs(3));
                 if self.config.transition_animations_enabled {
                     self.active_transition = Some(ActiveTransition::event_pulse(
-                        self.palette.paused_accent,
+                        STRICT_WARNING_AMBER,
                         STRICT_RESET_DURATION_MS,
                         Instant::now(),
                     ));
@@ -2339,7 +2314,7 @@ impl HyperlockApp {
                 self.strict_reminder_notice_until = Some(Instant::now() + Duration::from_secs(4));
                 if self.config.transition_animations_enabled {
                     self.active_transition = Some(ActiveTransition::event_pulse(
-                        self.palette.paused_accent,
+                        STRICT_WARNING_AMBER,
                         STRICT_REMINDER_DURATION_MS,
                         Instant::now(),
                     ));
@@ -2400,7 +2375,7 @@ impl HyperlockApp {
     }
 
     fn on_window_watch_tick(&mut self) -> Task<Message> {
-        if !self.timer.is_lock_active() || self.timer.is_paused() {
+        if !self.timer.is_lock_active() {
             return Task::none();
         }
 
@@ -2471,9 +2446,8 @@ impl HyperlockApp {
         if self.friction.pending_stop {
             self.friction.pending_stop = false;
             let prev_state = self.timer.state().clone();
-            let prev_paused = self.timer.is_paused();
             self.timer.handle(TimerCommand::Stop);
-            self.evaluate_transition(&prev_state, prev_paused);
+            self.evaluate_transition(&prev_state);
             return self.finish_active_session();
         }
 

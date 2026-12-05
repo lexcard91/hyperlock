@@ -4,7 +4,7 @@ use iced::Color;
 
 use hyperlock_core::{BreakKind, TimerState};
 
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, STRICT_WARNING_AMBER};
 
 pub const ANIMATION_FRAME_MS: u64 = 33;
 pub const STATE_CHANGE_DURATION_MS: u64 = 1600;
@@ -21,20 +21,11 @@ pub enum StateKind {
     AwaitingDecision,
     ShortBreak,
     LongBreak,
-    Paused,
     CircuitBreaker,
 }
 
 impl StateKind {
-    pub fn from_timer(state: &TimerState, paused: bool) -> Self {
-        if paused
-            && !matches!(
-                state,
-                TimerState::Idle | TimerState::AwaitingDecision { .. }
-            )
-        {
-            return Self::Paused;
-        }
+    pub fn from_timer(state: &TimerState) -> Self {
         match state {
             TimerState::Idle => Self::Idle,
             TimerState::Focus { .. } => Self::Focus,
@@ -128,15 +119,7 @@ pub fn slow_wave_envelope(t: f32) -> f32 {
     }
 }
 
-pub fn timer_state_color(state: &TimerState, paused: bool, palette: &ThemePalette) -> Color {
-    if paused
-        && !matches!(
-            state,
-            TimerState::Idle | TimerState::AwaitingDecision { .. }
-        )
-    {
-        return palette.paused_accent;
-    }
+pub fn timer_state_color(state: &TimerState, palette: &ThemePalette) -> Color {
     match state {
         TimerState::Idle => palette.focus_accent,
         TimerState::Focus { .. } => palette.focus_accent,
@@ -147,7 +130,7 @@ pub fn timer_state_color(state: &TimerState, paused: bool, palette: &ThemePalett
         },
         TimerState::ShortBreak { .. } => palette.break_accent,
         TimerState::LongBreak { .. } => palette.long_break_accent,
-        TimerState::CircuitBreaker { .. } => palette.paused_accent,
+        TimerState::CircuitBreaker { .. } => STRICT_WARNING_AMBER,
     }
 }
 
@@ -155,9 +138,7 @@ pub fn timer_state_color(state: &TimerState, paused: bool, palette: &ThemePalett
 /// returning `None` when animations are disabled, when state kind is unchanged, or upon entering `Idle`.
 pub fn detect_state_transition(
     prev_state: &TimerState,
-    prev_paused: bool,
     next_state: &TimerState,
-    next_paused: bool,
     palette: &ThemePalette,
     animations_enabled: bool,
     now: Instant,
@@ -166,13 +147,13 @@ pub fn detect_state_transition(
         return None;
     }
 
-    let prev_kind = StateKind::from_timer(prev_state, prev_paused);
-    let next_kind = StateKind::from_timer(next_state, next_paused);
+    let prev_kind = StateKind::from_timer(prev_state);
+    let next_kind = StateKind::from_timer(next_state);
     if prev_kind == next_kind || next_kind == StateKind::Idle {
         return None;
     }
 
-    let next_color = timer_state_color(next_state, next_paused, palette);
+    let next_color = timer_state_color(next_state, palette);
     Some(ActiveTransition::state_change(next_color, now))
 }
 
@@ -340,60 +321,56 @@ mod tests {
             remaining_secs: 900,
             total_secs: 900,
         };
+        let circuit_breaker = TimerState::CircuitBreaker {
+            elapsed_overtime_secs: 10,
+        };
 
         // Idle -> Focus uses focus_accent
-        let tr =
-            detect_state_transition(&TimerState::Idle, false, &focus, false, &palette, true, now)
-                .expect("Idle -> Focus");
+        let tr = detect_state_transition(&TimerState::Idle, &focus, &palette, true, now)
+            .expect("Idle -> Focus");
         assert_eq!(tr.kind, TransitionKind::StateChange);
         assert_eq!(tr.color, palette.focus_accent);
 
         // Idle -> Flow uses flow_accent
-        let tr =
-            detect_state_transition(&TimerState::Idle, false, &flow, false, &palette, true, now)
-                .expect("Idle -> Flow");
+        let tr = detect_state_transition(&TimerState::Idle, &flow, &palette, true, now)
+            .expect("Idle -> Flow");
         assert_eq!(tr.kind, TransitionKind::StateChange);
         assert_eq!(tr.color, palette.flow_accent);
 
         // Focus -> Flow uses purely flow_accent without color blending
-        let tr = detect_state_transition(&focus, false, &flow, false, &palette, true, now)
-            .expect("Focus -> Flow");
+        let tr =
+            detect_state_transition(&focus, &flow, &palette, true, now).expect("Focus -> Flow");
         assert_eq!(tr.kind, TransitionKind::StateChange);
         assert_eq!(tr.color, palette.flow_accent);
 
         // AwaitingDecision -> Flow uses purely flow_accent
-        let tr = detect_state_transition(&awaiting, false, &flow, false, &palette, true, now)
+        let tr = detect_state_transition(&awaiting, &flow, &palette, true, now)
             .expect("AwaitingDecision -> Flow");
         assert_eq!(tr.kind, TransitionKind::StateChange);
         assert_eq!(tr.color, palette.flow_accent);
 
-        // Focus -> Paused -> Focus uses incoming accent
-        let tr = detect_state_transition(&focus, false, &focus, true, &palette, true, now)
-            .expect("Focus -> Paused");
+        // Flow -> CircuitBreaker uses STRICT_WARNING_AMBER
+        let tr = detect_state_transition(&flow, &circuit_breaker, &palette, true, now)
+            .expect("Flow -> CircuitBreaker");
         assert_eq!(tr.kind, TransitionKind::StateChange);
-        assert_eq!(tr.color, palette.paused_accent);
-
-        let tr = detect_state_transition(&focus, true, &focus, false, &palette, true, now)
-            .expect("Paused -> Focus");
-        assert_eq!(tr.kind, TransitionKind::StateChange);
-        assert_eq!(tr.color, palette.focus_accent);
+        assert_eq!(tr.color, STRICT_WARNING_AMBER);
 
         // ShortBreak / LongBreak
-        let tr = detect_state_transition(&flow, false, &long_break, false, &palette, true, now)
+        let tr = detect_state_transition(&flow, &long_break, &palette, true, now)
             .expect("Flow -> LongBreak");
         assert_eq!(tr.color, palette.long_break_accent);
 
-        let tr = detect_state_transition(&focus, false, &short_break, false, &palette, true, now)
+        let tr = detect_state_transition(&focus, &short_break, &palette, true, now)
             .expect("Focus -> ShortBreak");
         assert_eq!(tr.color, palette.break_accent);
 
         // Returning to Idle returns None (zero residual glow)
         assert_eq!(
-            detect_state_transition(&flow, false, &TimerState::Idle, false, &palette, true, now),
+            detect_state_transition(&flow, &TimerState::Idle, &palette, true, now),
             None
         );
         assert_eq!(
-            detect_state_transition(&focus, false, &TimerState::Idle, false, &palette, true, now),
+            detect_state_transition(&focus, &TimerState::Idle, &palette, true, now),
             None
         );
 
@@ -403,25 +380,17 @@ mod tests {
             total_secs: 1500,
         };
         assert_eq!(
-            detect_state_transition(&focus, false, &focus_next_sec, false, &palette, true, now),
+            detect_state_transition(&focus, &focus_next_sec, &palette, true, now),
             None
         );
 
         // Disabled animations returns None
         assert_eq!(
-            detect_state_transition(
-                &TimerState::Idle,
-                false,
-                &focus,
-                false,
-                &palette,
-                false,
-                now
-            ),
+            detect_state_transition(&TimerState::Idle, &focus, &palette, false, now),
             None
         );
         assert_eq!(
-            detect_state_transition(&focus, false, &flow, false, &palette, false, now),
+            detect_state_transition(&focus, &flow, &palette, false, now),
             None
         );
     }
@@ -436,8 +405,8 @@ mod tests {
         let all = [
             ActiveTransition::state_change(palette.flow_accent, now),
             ActiveTransition::double_pulse(palette.flow_accent, FLOW_NUDGE_DURATION_MS, now),
-            ActiveTransition::event_pulse(palette.paused_accent, STRICT_REMINDER_DURATION_MS, now),
-            ActiveTransition::event_pulse(palette.paused_accent, STRICT_RESET_DURATION_MS, now),
+            ActiveTransition::event_pulse(STRICT_WARNING_AMBER, STRICT_REMINDER_DURATION_MS, now),
+            ActiveTransition::event_pulse(STRICT_WARNING_AMBER, STRICT_RESET_DURATION_MS, now),
         ];
 
         for tr in all {

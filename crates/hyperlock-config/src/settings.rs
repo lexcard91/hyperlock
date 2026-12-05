@@ -1063,4 +1063,21 @@ bubble_anchor = "middle_left"
         assert!((reparsed.snap_threshold_px - 64.0).abs() < f32::EPSILON);
         assert!((reparsed.edge_margin_px - 20.0).abs() < f32::EPSILON);
     }
+
+    #[test]
+    fn legacy_toml_with_removed_pause_keys_deserializes_safely() {
+        let legacy_with_pause = toml::from_str::<AppConfig>(
+            r#"
+focus_duration_mins = 30
+pause_hotkey = "Ctrl+Shift+P"
+allow_pause = true
+timer_pause_enabled = true
+"#,
+        )
+        .expect("parse legacy config containing obsolete pause keys")
+        .normalized();
+
+        assert_eq!(legacy_with_pause.focus_duration_mins, 30);
+        assert!(legacy_with_pause.transition_animations_enabled);
+    }
 }

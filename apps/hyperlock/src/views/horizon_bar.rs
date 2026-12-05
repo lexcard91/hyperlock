@@ -3,13 +3,12 @@ use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme};
 
 use crate::app::Message;
-use crate::theme::{ThemePalette, BUBBLE_CORNER_RADIUS};
+use crate::theme::{ThemePalette, BUBBLE_CORNER_RADIUS, STRICT_WARNING_AMBER};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
     Focus,
     FlowExtension,
-    Paused,
     CircuitBreaker,
     ShortBreak,
     LongBreak,
@@ -100,9 +99,7 @@ impl canvas::Program<Message> for HorizonBar {
                 let color: Color = match self.phase {
                     HorizonPhase::Focus => self.palette.focus_accent,
                     HorizonPhase::FlowExtension => self.palette.flow_accent,
-                    HorizonPhase::Paused | HorizonPhase::CircuitBreaker => {
-                        self.palette.paused_accent
-                    }
+                    HorizonPhase::CircuitBreaker => STRICT_WARNING_AMBER,
                     HorizonPhase::ShortBreak => self.palette.break_accent,
                     HorizonPhase::LongBreak => self.palette.long_break_accent,
                 };

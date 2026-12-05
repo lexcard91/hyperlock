@@ -18,6 +18,7 @@ use crate::theme::{
     contrast_fg, ghost_button_style, header_icon_button_style, neutral_primary_button_style,
     primary_button_style, segmented_pill_style, tooltip_box_style, ThemePalette,
     BUBBLE_CORNER_RADIUS, FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    STRICT_WARNING_AMBER,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::UpdateStatus;
@@ -330,7 +331,6 @@ fn active_pill_view<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let state = app.timer.state();
-    let paused = app.timer.is_paused();
     let strict_amber_active = strict_reset_active || strict_reminder_active;
     let is_break = matches!(
         state,
@@ -339,8 +339,8 @@ fn active_pill_view<'a>(
     let is_flow = matches!(state, TimerState::FlowExtension { .. });
     let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
-    let (dot_color, phase) = if strict_amber_active || paused {
-        (palette.paused_accent, HorizonPhase::Paused)
+    let (dot_color, phase) = if strict_amber_active {
+        (STRICT_WARNING_AMBER, HorizonPhase::CircuitBreaker)
     } else {
         let base_phase = match state {
             TimerState::Idle => HorizonPhase::Focus,
@@ -364,7 +364,7 @@ fn active_pill_view<'a>(
             TimerState::ShortBreak { .. } => palette.break_accent,
             TimerState::LongBreak { .. } => palette.long_break_accent,
             TimerState::FlowExtension { .. } => palette.flow_accent,
-            TimerState::CircuitBreaker { .. } => palette.paused_accent,
+            TimerState::CircuitBreaker { .. } => STRICT_WARNING_AMBER,
         };
         (color, base_phase)
     };
@@ -386,7 +386,7 @@ fn active_pill_view<'a>(
         icons::lucide(
             IconKind::Coffee,
             if strict_amber_active {
-                palette.paused_accent
+                STRICT_WARNING_AMBER
             } else if matches!(state, TimerState::LongBreak { .. }) {
                 palette.long_break_accent
             } else {
@@ -403,8 +403,8 @@ fn active_pill_view<'a>(
         icons::lucide(level_icon, palette.text_muted, 14.0)
     };
 
-    let clock_color = if is_circuit_breaker || paused || strict_amber_active {
-        palette.paused_accent
+    let clock_color = if is_circuit_breaker || strict_amber_active {
+        STRICT_WARNING_AMBER
     } else {
         palette.text_primary
     };
@@ -427,7 +427,7 @@ fn active_pill_view<'a>(
             .align_y(Alignment::Center);
 
         if is_circuit_breaker {
-            let fg = contrast_fg(palette.paused_accent);
+            let fg = contrast_fg(STRICT_WARNING_AMBER);
             controls = controls.push(
                 button(
                     row![
@@ -441,7 +441,7 @@ fn active_pill_view<'a>(
                 .style(primary_button_style(
                     palette,
                     6.0,
-                    Some(palette.paused_accent),
+                    Some(STRICT_WARNING_AMBER),
                 ))
                 .on_press(Message::FinishToBreak),
             );
@@ -486,29 +486,6 @@ fn active_pill_view<'a>(
                     .padding([3, 6])
                     .style(ghost_button_style(palette))
                     .on_press(Message::ExtendFiveMinutes),
-            );
-        }
-
-        if !is_circuit_breaker {
-            controls = controls.push(
-                button(icons::lucide(
-                    if paused {
-                        IconKind::Play
-                    } else {
-                        IconKind::Pause
-                    },
-                    if paused {
-                        palette.paused_accent
-                    } else {
-                        palette.text_primary
-                    },
-                    13.0,
-                ))
-                .width(Length::Fixed(24.0))
-                .height(Length::Fixed(24.0))
-                .padding(5)
-                .style(header_icon_button_style(palette, paused))
-                .on_press(Message::TogglePauseSession),
             );
         }
 
@@ -561,7 +538,7 @@ fn active_pill_view<'a>(
         let reset_badge = text(s.bubble_strict_reset)
             .size(11)
             .font(FONT_UI_SEMIBOLD)
-            .color(palette.paused_accent);
+            .color(STRICT_WARNING_AMBER);
 
         let large_clock = text(clock_text)
             .size(17)
@@ -579,7 +556,7 @@ fn active_pill_view<'a>(
         let reminder_badge = text(s.bubble_strict_reminder)
             .size(11)
             .font(FONT_UI_SEMIBOLD)
-            .color(palette.paused_accent);
+            .color(STRICT_WARNING_AMBER);
 
         let large_clock = text(clock_text)
             .size(17)

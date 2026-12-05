@@ -36,6 +36,8 @@ pub const fn rgb8(r: u8, g: u8, b: u8) -> Color {
     rgba8(r, g, b, 1.0)
 }
 
+pub const STRICT_WARNING_AMBER: Color = rgb8(217, 119, 6);
+
 /// Computes readable foreground text/icon contrast against arbitrary accent backgrounds.
 pub fn contrast_fg(bg: Color) -> Color {
     let luminance = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
