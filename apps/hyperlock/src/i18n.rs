@@ -60,6 +60,7 @@ pub struct Strings {
     pub bubble_settings_update_tip: &'static str,
     pub bubble_strict_reset: &'static str,
     pub bubble_strict_reminder: &'static str,
+    pub bubble_flow_nudge_short: &'static str,
     // Configurator shell & sidebar
     pub cfg_header_title: &'static str,
     pub tab_focus: &'static str,
@@ -311,7 +312,8 @@ static STRINGS_ES: Strings = Strings {
     bubble_settings_tip: "Ajustes",
     bubble_settings_update_tip: "Ajustes · Actualización disponible",
     bubble_strict_reset: "Descanso reiniciado",
-    bubble_strict_reminder: "Estás en descanso",
+    bubble_strict_reminder: "En descanso",
+    bubble_flow_nudge_short: "¿Descanso?",
     cfg_header_title: "Configuración",
     tab_focus: "Enfoque",
     tab_blocks: "Bloqueos",
@@ -555,6 +557,7 @@ static STRINGS_EN: Strings = Strings {
     bubble_settings_update_tip: "Settings · Update available",
     bubble_strict_reset: "Break reset",
     bubble_strict_reminder: "On break",
+    bubble_flow_nudge_short: "Break?",
     cfg_header_title: "Settings",
     tab_focus: "Focus",
     tab_blocks: "Blocking",
@@ -791,20 +794,6 @@ pub fn event_label(lang: Lang, ev: hyperlock_core::HyperlockEvent) -> &'static s
         hyperlock_core::HyperlockEvent::SessionCompleted => s.ev_session_completed,
         hyperlock_core::HyperlockEvent::SessionStopped => s.ev_session_stopped,
         hyperlock_core::HyperlockEvent::BrainDumpSaved => s.ev_brain_dump_saved,
-    }
-}
-
-pub fn fmt_decision_break(lang: Lang, mins: u64) -> String {
-    match lang {
-        Lang::Es => format!("Descanso {mins}m"),
-        Lang::En => format!("Break {mins}m"),
-    }
-}
-
-pub fn fmt_flow_nudge_pill(lang: Lang, mins: u32) -> String {
-    match lang {
-        Lang::Es => format!("+{mins}m · ¿Descanso?"),
-        Lang::En => format!("+{mins}m · Break?"),
     }
 }
 

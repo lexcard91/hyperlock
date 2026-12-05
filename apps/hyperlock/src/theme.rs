@@ -690,6 +690,150 @@ pub fn neutral_primary_button_style(
     }
 }
 
+/// Botón neutral monocromático para `Fijar` en la píldora (sin acento de color de foco).
+pub fn pin_button_style(
+    palette: ThemePalette,
+    pinned: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let base_rgb = if palette.is_dark {
+            rgb8(255, 255, 255)
+        } else {
+            rgb8(24, 24, 27)
+        };
+        let background = if pinned {
+            let alpha = match status {
+                button::Status::Active => {
+                    if palette.is_dark {
+                        0.12
+                    } else {
+                        0.10
+                    }
+                }
+                button::Status::Hovered => {
+                    if palette.is_dark {
+                        0.18
+                    } else {
+                        0.15
+                    }
+                }
+                button::Status::Pressed => {
+                    if palette.is_dark {
+                        0.22
+                    } else {
+                        0.20
+                    }
+                }
+                button::Status::Disabled => 0.06,
+            };
+            Some(Background::Color(Color {
+                a: alpha,
+                ..base_rgb
+            }))
+        } else {
+            match status {
+                button::Status::Hovered => Some(Background::Color(Color {
+                    a: 0.08,
+                    ..base_rgb
+                })),
+                button::Status::Pressed => Some(Background::Color(Color {
+                    a: if palette.is_dark { 0.14 } else { 0.12 },
+                    ..base_rgb
+                })),
+                _ => None,
+            }
+        };
+        let text_color = if pinned {
+            if palette.is_dark {
+                rgb8(250, 250, 250)
+            } else {
+                rgb8(24, 24, 27)
+            }
+        } else {
+            match status {
+                button::Status::Hovered | button::Status::Pressed => palette.text_primary,
+                _ => palette.text_muted,
+            }
+        };
+        button::Style {
+            background,
+            text_color,
+            border: Border {
+                radius: 6.0.into(),
+                ..NO_BORDER
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
+/// Círculo neutro discreto para pasar de Flow a descanso en hover.
+pub fn flow_break_circle_style(
+    palette: ThemePalette,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let (bg, border_color, text_color) = if palette.is_dark {
+            let bg = match status {
+                button::Status::Hovered => rgb8(63, 63, 70),
+                button::Status::Pressed => rgb8(82, 82, 91),
+                _ => rgb8(39, 39, 42),
+            };
+            (bg, rgba8(255, 255, 255, 0.12), rgb8(250, 250, 250))
+        } else {
+            let bg = match status {
+                button::Status::Hovered => rgb8(228, 228, 231),
+                button::Status::Pressed => rgb8(212, 212, 216),
+                _ => rgb8(244, 244, 245),
+            };
+            (bg, rgba8(24, 24, 27, 0.14), rgb8(24, 24, 27))
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color,
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: 999.0.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
+/// Píldora compacta con borde sutil y fondo apagado (`+ Flow`, `+5m`).
+pub fn pill_cta_button_style(
+    palette: ThemePalette,
+    radius: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let (bg, border_color, text_color) = if palette.is_dark {
+            let bg = match status {
+                button::Status::Hovered => rgba8(63, 63, 70, 0.96),
+                button::Status::Pressed => rgba8(82, 82, 91, 1.0),
+                _ => rgba8(39, 39, 42, 0.88),
+            };
+            (bg, rgba8(255, 255, 255, 0.14), rgb8(250, 250, 250))
+        } else {
+            let bg = match status {
+                button::Status::Hovered => rgba8(228, 228, 231, 0.96),
+                button::Status::Pressed => rgba8(212, 212, 216, 1.0),
+                _ => rgba8(244, 244, 245, 0.92),
+            };
+            (bg, rgba8(24, 24, 27, 0.16), rgb8(24, 24, 27))
+        };
+        button::Style {
+            background: Some(Background::Color(bg)),
+            text_color,
+            border: Border {
+                color: border_color,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
 /// Input shadcn con borde 1px Zinc.
 pub fn shadcn_input_style(
     palette: ThemePalette,

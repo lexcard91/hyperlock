@@ -5,6 +5,7 @@ use crate::app::Message;
 
 #[derive(Debug, Clone, Copy)]
 pub enum IconKind {
+    StopSquare,
     SkipForward,
     Pin,
     PinOff,
@@ -29,6 +30,9 @@ pub enum IconKind {
     Check,
     Plug,
 }
+
+const SVG_STOP_SQUARE: &[u8] =
+    br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FFFFFF"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>"##;
 
 const SVG_SKIP_FORWARD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>"##;
 
@@ -78,6 +82,7 @@ const SVG_PLUG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 
 pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Message> {
     let bytes: &'static [u8] = match kind {
+        IconKind::StopSquare => SVG_STOP_SQUARE,
         IconKind::SkipForward => SVG_SKIP_FORWARD,
         IconKind::Pin => SVG_PIN,
         IconKind::PinOff => SVG_PIN_OFF,
