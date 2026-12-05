@@ -20,21 +20,18 @@ pub struct HorizonBar {
     pub progress: f32,
     pub phase: HorizonPhase,
     pub palette: ThemePalette,
-    pub color_override: Option<Color>,
 }
 
 impl HorizonBar {
-    pub fn view_with_override<'a>(
+    pub fn view<'a>(
         progress: f32,
         phase: HorizonPhase,
         palette: ThemePalette,
-        color_override: Option<Color>,
     ) -> Element<'a, Message> {
         canvas(Self {
             progress: progress.clamp(0.0, 1.0),
             phase,
             palette,
-            color_override,
         })
         .width(Length::Fill)
         .height(Length::Fixed(3.0))
@@ -100,7 +97,7 @@ impl canvas::Program<Message> for HorizonBar {
         let fill_width = (track_width * self.progress).clamp(0.0, track_width);
         if fill_width > 0.5 {
             if let Some(fill_path) = build_clipped_bar_path(track_width, bar_height, fill_width) {
-                let color: Color = self.color_override.unwrap_or_else(|| match self.phase {
+                let color: Color = match self.phase {
                     HorizonPhase::Focus => self.palette.focus_accent,
                     HorizonPhase::FlowExtension => self.palette.flow_accent,
                     HorizonPhase::Paused | HorizonPhase::CircuitBreaker => {
@@ -108,7 +105,7 @@ impl canvas::Program<Message> for HorizonBar {
                     }
                     HorizonPhase::ShortBreak => self.palette.break_accent,
                     HorizonPhase::LongBreak => self.palette.long_break_accent,
-                });
+                };
                 frame.fill(&fill_path, color);
             }
         }

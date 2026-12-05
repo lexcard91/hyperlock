@@ -23,7 +23,7 @@ use crate::ui::icons::{self, IconKind};
 use crate::updater::UpdateStatus;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
 use crate::views::transitions::{
-    active_accent_override, bottom_glow_gradient_stops, bottom_glow_rect_and_radius, transient_wash,
+    bottom_glow_gradient_stops, bottom_glow_rect_and_radius, transient_wash,
 };
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
@@ -37,14 +37,12 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let flow_nudge_active =
         app.is_flow_nudge_notice_active() && matches!(state, TimerState::FlowExtension { .. });
 
-    let transition = app.active_transition.as_ref();
-    let wash = transient_wash(transition, now);
-    let accent_override = active_accent_override(transition, now);
+    let wash = transient_wash(app.active_transition.as_ref(), now);
 
     let body = match state {
         TimerState::Idle => idle_pill_view(app, window_id, palette),
         TimerState::AwaitingDecision { next_break } => {
-            awaiting_decision_pill_view(app, window_id, *next_break, accent_override, palette)
+            awaiting_decision_pill_view(app, window_id, *next_break, palette)
         }
         _ => active_pill_view(
             app,
@@ -52,7 +50,6 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             strict_reset_active,
             strict_reminder_active,
             flow_nudge_active,
-            accent_override,
             palette,
         ),
     };
@@ -90,7 +87,6 @@ fn awaiting_decision_pill_view<'a>(
     app: &'a HyperlockApp,
     window_id: window::Id,
     next_break: BreakKind,
-    accent_override: Option<Color>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let lang = app.lang();
@@ -101,7 +97,7 @@ fn awaiting_decision_pill_view<'a>(
         BreakKind::Short => (palette.break_accent, HorizonPhase::ShortBreak),
         BreakKind::Long => (palette.long_break_accent, HorizonPhase::LongBreak),
     };
-    let dot_color = accent_override.unwrap_or(break_color);
+    let dot_color = break_color;
     let btn_fg = if palette.is_dark {
         Color::from_rgb8(24, 24, 27)
     } else {
@@ -171,7 +167,7 @@ fn awaiting_decision_pill_view<'a>(
     .padding([0, 12])
     .align_y(Alignment::Center);
 
-    let horizon = HorizonBar::view_with_override(1.0, horizon_phase, palette, accent_override);
+    let horizon = HorizonBar::view(1.0, horizon_phase, palette);
 
     column![content_row, horizon]
         .width(Length::Fill)
@@ -331,7 +327,6 @@ fn active_pill_view<'a>(
     strict_reset_active: bool,
     strict_reminder_active: bool,
     flow_nudge_active: bool,
-    accent_override: Option<Color>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let state = app.timer.state();
@@ -344,14 +339,8 @@ fn active_pill_view<'a>(
     let is_flow = matches!(state, TimerState::FlowExtension { .. });
     let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
-    let (dot_color, phase, effective_horizon_override) = if strict_amber_active {
-        (palette.paused_accent, HorizonPhase::Paused, None)
-    } else if paused {
-        (
-            accent_override.unwrap_or(palette.paused_accent),
-            HorizonPhase::Paused,
-            accent_override,
-        )
+    let (dot_color, phase) = if strict_amber_active || paused {
+        (palette.paused_accent, HorizonPhase::Paused)
     } else {
         let base_phase = match state {
             TimerState::Idle => HorizonPhase::Focus,
@@ -367,17 +356,17 @@ fn active_pill_view<'a>(
         };
         let color = match state {
             TimerState::Idle => palette.text_muted,
-            TimerState::Focus { .. } => accent_override.unwrap_or(palette.focus_accent),
+            TimerState::Focus { .. } => palette.focus_accent,
             TimerState::AwaitingDecision { next_break } => match next_break {
                 BreakKind::Short => palette.break_accent,
                 BreakKind::Long => palette.long_break_accent,
             },
             TimerState::ShortBreak { .. } => palette.break_accent,
             TimerState::LongBreak { .. } => palette.long_break_accent,
-            TimerState::FlowExtension { .. } => accent_override.unwrap_or(palette.flow_accent),
+            TimerState::FlowExtension { .. } => palette.flow_accent,
             TimerState::CircuitBreaker { .. } => palette.paused_accent,
         };
-        (color, base_phase, accent_override)
+        (color, base_phase)
     };
 
     let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_theme| {
@@ -648,12 +637,7 @@ fn active_pill_view<'a>(
         .padding([0, 12])
         .align_y(Alignment::Center);
 
-    let horizon = HorizonBar::view_with_override(
-        app.timer.progress_ratio(),
-        phase,
-        palette,
-        effective_horizon_override,
-    );
+    let horizon = HorizonBar::view(app.timer.progress_ratio(), phase, palette);
 
     mouse_area(
         column![content_row, horizon]

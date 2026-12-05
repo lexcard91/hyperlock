@@ -48,8 +48,8 @@ use crate::updater::{
 };
 use crate::views;
 use crate::views::transitions::{
-    detect_state_transition, ActiveTransition, FLOW_NUDGE_DURATION_MS, STRICT_REMINDER_DURATION_MS,
-    STRICT_RESET_DURATION_MS,
+    detect_state_transition, ActiveTransition, StateKind, FLOW_NUDGE_DURATION_MS,
+    STRICT_REMINDER_DURATION_MS, STRICT_RESET_DURATION_MS,
 };
 use crate::webhooks::WebhookSink;
 use crate::TrayMenuHandles;
@@ -1973,6 +1973,12 @@ impl HyperlockApp {
 
     fn evaluate_transition(&mut self, prev_state: &TimerState, prev_paused: bool) {
         if !self.config.transition_animations_enabled {
+            self.active_transition = None;
+            return;
+        }
+        let prev_kind = StateKind::from_timer(prev_state, prev_paused);
+        let next_kind = StateKind::from_timer(self.timer.state(), self.timer.is_paused());
+        if prev_kind != next_kind && next_kind == StateKind::Idle {
             self.active_transition = None;
             return;
         }
