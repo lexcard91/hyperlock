@@ -369,12 +369,9 @@ jobs:
           body: |
             ### What's New in ${{ github.ref_name }}
 
-            - **Free Bubble Dragging & Soft 6-Point Magnetic Snapping:** Drag the Focus Bubble (`320 × 52 px`) anywhere across multi-monitor HiDPI setups with taskbar/dock awareness and smooth cubic ease-out magnetic snapping toward 6 natural anchors (or toggle snapping off for free placement).
-            - **Proportional Break Scaling (Flowtime Ratio):** Optionally scale upcoming breaks (`1:5`, `1:4`, or `1:3`, safely capped) to total Focus + Flow time under **Settings → Focus**.
-            - **Soft Nudge for Extended Flow:** Subtle inline break prompt (`30m` / `35m` / `45m`) during long Flow sessions with gentle dot/border pulse and one-click transition to break.
-            - **Configurable Strict Break Behavior:** Choose between **Reset timer** or **Gentle reminder** (inline amber notice without wiping out remaining break time).
-            - **Local Passive Reading Detection (Privacy-First):** Transient RAM-only local check (session lock state + foreground app name; zero camera, zero keystroke logging, zero activity persistence) keeps `Auto-Flow` active while reading docs/PDFs/code and pauses safely when locked or away.
-            - **Cross-Platform Polish & Friction-Free Flow Exit:** Consistent `8 px` bubble corners across Windows/macOS/Linux with flush `HorizonBar`, HiDPI Linux X11/XWayland positioning, and friction-free `Stop` once you have entered Flow.
+            - **Symmetrical `110 | 80 | 110` Focus Bubble Grid & Stationary Centered Clock:** Rebuilt the Focus Bubble (`320 × 52 px`) on fixed columns (`10 | 110 | 80 | 110 | 10 px`) with the `JetBrains Mono` readout centered horizontally at `x = 160 px` and vertically centered over the full pill height (`HorizonBar` overlaid in a `Stack`), eliminating horizontal and vertical jitter across all states and hover transitions.
+            - **Transient State-Change Bottom Glow Engine:** Full-bleed rounded Canvas glow smoothly washes the bottom edge on timer state transitions using the incoming state's color (`0.0` at rest, zero idle redraws, 30 fps only during active transitions, accessible toggle in **Settings → Appearance**), while keeping pill borders strictly neutral (`L1` / `L2` / `L3`).
+            - **Streamlined Controls & Monochrome Active Pin:** Removed the redundant `Paused` timer state/button (`+5m` handles brief interruptions and `Stop` cleanly aborts), introduced a clean `StopSquare` SVG icon and bordered `+ Flow` / `+5m` pills, and switched the active `Pin` button to crisp neutral Zinc monochrome styling.
 
             ### Installation by OS
 
