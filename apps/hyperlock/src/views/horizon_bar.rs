@@ -24,14 +24,6 @@ pub struct HorizonBar {
 }
 
 impl HorizonBar {
-    pub fn view<'a>(
-        progress: f32,
-        phase: HorizonPhase,
-        palette: ThemePalette,
-    ) -> Element<'a, Message> {
-        Self::view_with_override(progress, phase, palette, None)
-    }
-
     pub fn view_with_override<'a>(
         progress: f32,
         phase: HorizonPhase,

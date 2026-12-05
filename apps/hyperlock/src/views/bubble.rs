@@ -21,7 +21,7 @@ use crate::theme::{
 use crate::ui::icons::{self, IconKind};
 use crate::updater::UpdateStatus;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
-use crate::views::transitions::{active_accent_override, transient_glow, TransientGlow};
+use crate::views::transitions::{active_accent_override, transient_wash};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let now = Instant::now();
@@ -34,13 +34,13 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         app.is_flow_nudge_notice_active() && matches!(state, TimerState::FlowExtension { .. });
 
     let transition = app.active_transition.as_ref();
-    let glow = transient_glow(transition, now);
+    let wash = transient_wash(transition, now);
     let accent_override = active_accent_override(transition, now);
 
     let body = match state {
         TimerState::Idle => idle_pill_view(app, window_id, palette),
         TimerState::AwaitingDecision { next_break } => {
-            awaiting_decision_pill_view(app, window_id, *next_break, palette)
+            awaiting_decision_pill_view(app, window_id, *next_break, accent_override, palette)
         }
         _ => active_pill_view(
             app,
@@ -58,7 +58,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .height(Length::Fill)
         .style(bubble_shell_style(palette, 8.0, level));
 
-    let glow_layer = canvas(GlowCanvas { glow })
+    let glow_layer = canvas(GlowCanvas { wash })
         .width(Length::Fill)
         .height(Length::Fill);
 
@@ -75,6 +75,7 @@ fn awaiting_decision_pill_view<'a>(
     app: &'a HyperlockApp,
     window_id: window::Id,
     next_break: BreakKind,
+    accent_override: Option<Color>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let lang = app.lang();
@@ -85,7 +86,7 @@ fn awaiting_decision_pill_view<'a>(
         BreakKind::Short => (palette.break_accent, HorizonPhase::ShortBreak),
         BreakKind::Long => (palette.long_break_accent, HorizonPhase::LongBreak),
     };
-    let dot_color = break_color;
+    let dot_color = accent_override.unwrap_or(break_color);
     let btn_fg = if palette.is_dark {
         Color::from_rgb8(24, 24, 27)
     } else {
@@ -155,7 +156,7 @@ fn awaiting_decision_pill_view<'a>(
     .padding([0, 12])
     .align_y(Alignment::Center);
 
-    let horizon = HorizonBar::view(1.0, horizon_phase, palette);
+    let horizon = HorizonBar::view_with_override(1.0, horizon_phase, palette, accent_override);
 
     column![content_row, horizon]
         .width(Length::Fill)
@@ -331,7 +332,11 @@ fn active_pill_view<'a>(
     let (dot_color, phase, effective_horizon_override) = if strict_amber_active {
         (palette.paused_accent, HorizonPhase::Paused, None)
     } else if paused {
-        (palette.paused_accent, HorizonPhase::Paused, None)
+        (
+            accent_override.unwrap_or(palette.paused_accent),
+            HorizonPhase::Paused,
+            accent_override,
+        )
     } else {
         let base_phase = match state {
             TimerState::Idle => HorizonPhase::Focus,
@@ -829,7 +834,7 @@ impl canvas::Program<Message> for PlayTriangleCanvas {
 }
 
 struct GlowCanvas {
-    glow: Option<TransientGlow>,
+    wash: Option<(Color, f32)>,
 }
 
 impl canvas::Program<Message> for GlowCanvas {
@@ -843,9 +848,12 @@ impl canvas::Program<Message> for GlowCanvas {
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let Some(glow) = self.glow else {
+        let Some((color, alpha)) = self.wash else {
             return Vec::new();
         };
+        if alpha <= 0.0005 {
+            return Vec::new();
+        }
         let w = bounds.width;
         let h = bounds.height;
         if w <= 4.0 || h <= 4.0 {
@@ -866,65 +874,27 @@ impl canvas::Program<Message> for GlowCanvas {
         );
 
         frame.with_clip(interior_clip, |clipped| {
-            // 1. Low bottom wash (45% height from HorizonBar upwards, fading to 0.0 before touching clock)
-            if glow.wash_alpha > 0.0005 {
-                let grad = canvas::gradient::Linear::new(
-                    Point::new(w * 0.5, h - 1.5),
-                    Point::new(w * 0.5, h * 0.55),
-                )
-                .add_stop(
-                    0.0,
-                    Color {
-                        a: glow.wash_alpha,
-                        ..glow.color
-                    },
-                )
-                .add_stop(
-                    0.45,
-                    Color {
-                        a: glow.wash_alpha * 0.35,
-                        ..glow.color
-                    },
-                )
-                .add_stop(
-                    1.0,
-                    Color {
-                        a: 0.0,
-                        ..glow.color
-                    },
-                );
-                clipped.fill(
-                    &interior_path,
-                    canvas::Fill {
-                        style: canvas::Style::Gradient(canvas::Gradient::Linear(grad)),
-                        ..canvas::Fill::default()
-                    },
-                );
-            }
-
-            // 2. Subtle radial halo centered on the left semantic dot (~22 px radius)
-            if glow.dot_halo_alpha > 0.0005 {
-                let dot_center = Point::new(16.0, (h - 3.0) * 0.5);
-                let halo_radius = 22.0;
-                let steps = [
-                    (1.00_f32, 0.08_f32),
-                    (0.80_f32, 0.14_f32),
-                    (0.62_f32, 0.18_f32),
-                    (0.45_f32, 0.22_f32),
-                    (0.30_f32, 0.22_f32),
-                    (0.16_f32, 0.16_f32),
-                ];
-                for (r_frac, w_frac) in steps {
-                    let ring = canvas::Path::circle(dot_center, halo_radius * r_frac);
-                    clipped.fill(
-                        &ring,
-                        Color {
-                            a: glow.dot_halo_alpha * w_frac,
-                            ..glow.color
-                        },
-                    );
-                }
-            }
+            // Bottom-only ambient wash (bottom 45% fading smoothly to 0.0 well before text/clock)
+            let grad = canvas::gradient::Linear::new(
+                Point::new(w * 0.5, h - 1.5),
+                Point::new(w * 0.5, h * 0.55),
+            )
+            .add_stop(0.0, Color { a: alpha, ..color })
+            .add_stop(
+                0.45,
+                Color {
+                    a: alpha * 0.35,
+                    ..color
+                },
+            )
+            .add_stop(1.0, Color { a: 0.0, ..color });
+            clipped.fill(
+                &interior_path,
+                canvas::Fill {
+                    style: canvas::Style::Gradient(canvas::Gradient::Linear(grad)),
+                    ..canvas::Fill::default()
+                },
+            );
         });
 
         vec![frame.into_geometry()]

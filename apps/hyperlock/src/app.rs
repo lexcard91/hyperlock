@@ -47,7 +47,10 @@ use crate::updater::{
     REPO_RELEASES_URL,
 };
 use crate::views;
-use crate::views::transitions::{detect_state_transition, ActiveTransition};
+use crate::views::transitions::{
+    detect_state_transition, ActiveTransition, FLOW_NUDGE_DURATION_MS, STRICT_REMINDER_DURATION_MS,
+    STRICT_RESET_DURATION_MS,
+};
 use crate::webhooks::WebhookSink;
 use crate::TrayMenuHandles;
 
@@ -636,6 +639,8 @@ impl HyperlockApp {
                 let prev_state = self.timer.state().clone();
                 let prev_paused = self.timer.is_paused();
                 if prev_paused {
+                    self.last_presence = UserPresence::Active;
+                    self.last_presence_poll_at = None;
                     self.timer.handle(TimerCommand::Resume);
                 } else {
                     self.timer.handle(TimerCommand::Pause);
@@ -682,6 +687,8 @@ impl HyperlockApp {
             Message::ContinueFlow => {
                 let prev_state = self.timer.state().clone();
                 let prev_paused = self.timer.is_paused();
+                self.last_presence = UserPresence::Active;
+                self.last_presence_poll_at = None;
                 self.timer.handle(TimerCommand::ContinueFlow);
                 self.evaluate_transition(&prev_state, prev_paused);
                 self.bubble_hovered = false;
@@ -2040,6 +2047,8 @@ impl HyperlockApp {
                     _ => {
                         if matches!(other, MqttCommand::ContinueFlow) {
                             self.bubble_hovered = false;
+                            self.last_presence = UserPresence::Active;
+                            self.last_presence_poll_at = None;
                         }
                         Task::none()
                     }
@@ -2084,6 +2093,8 @@ impl HyperlockApp {
         let prev_state = self.timer.state().clone();
         let prev_paused = self.timer.is_paused();
         self.bubble_hovered = false;
+        self.last_presence = UserPresence::Active;
+        self.last_presence_poll_at = None;
         self.last_valid_activity_at = Some(Instant::now());
         self.bypassed_grace = None;
         if is_flow_start {
@@ -2258,6 +2269,8 @@ impl HyperlockApp {
             Some(TimerEvent::EnteredFlowExtension) => {
                 self.bubble_hovered = false;
                 self.flow_nudge_notice_until = None;
+                self.last_presence = UserPresence::Active;
+                self.last_presence_poll_at = None;
                 Task::none()
             }
             Some(TimerEvent::ExtendedFlowNudge {
@@ -2266,8 +2279,9 @@ impl HyperlockApp {
                 self.flow_nudge_minutes_shown = elapsed_flow_minutes;
                 self.flow_nudge_notice_until = Some(Instant::now() + Duration::from_secs(10));
                 if self.config.transition_animations_enabled {
-                    self.active_transition = Some(ActiveTransition::flow_nudge(
+                    self.active_transition = Some(ActiveTransition::double_pulse(
                         self.palette.flow_accent,
+                        FLOW_NUDGE_DURATION_MS,
                         Instant::now(),
                     ));
                 }
@@ -2306,8 +2320,9 @@ impl HyperlockApp {
                 self.strict_reminder_notice_until = None;
                 self.strict_break_notice_until = Some(Instant::now() + Duration::from_secs(3));
                 if self.config.transition_animations_enabled {
-                    self.active_transition = Some(ActiveTransition::strict_reset(
+                    self.active_transition = Some(ActiveTransition::event_pulse(
                         self.palette.paused_accent,
+                        STRICT_RESET_DURATION_MS,
                         Instant::now(),
                     ));
                 }
@@ -2317,8 +2332,9 @@ impl HyperlockApp {
                 self.strict_break_notice_until = None;
                 self.strict_reminder_notice_until = Some(Instant::now() + Duration::from_secs(4));
                 if self.config.transition_animations_enabled {
-                    self.active_transition = Some(ActiveTransition::strict_reminder(
+                    self.active_transition = Some(ActiveTransition::event_pulse(
                         self.palette.paused_accent,
+                        STRICT_REMINDER_DURATION_MS,
                         Instant::now(),
                     ));
                 }
