@@ -2,9 +2,7 @@ use std::time::Instant;
 
 use iced::alignment::{Horizontal, Vertical};
 use iced::border::Radius;
-use iced::widget::{
-    button, canvas, column, container, mouse_area, row, stack, text, tooltip, Space,
-};
+use iced::widget::{button, canvas, container, mouse_area, row, stack, text, tooltip, Space};
 use iced::{
     event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
     Renderer, Shadow, Size, Theme,
@@ -467,6 +465,8 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                 .size(CLOCK_FONT_SIZE)
                 .font(FONT_MONO_SEMIBOLD)
                 .color(break_color)
+                .align_x(Horizontal::Center)
+                .align_y(Vertical::Center)
                 .wrapping(text::Wrapping::None)
                 .into()
         }
@@ -482,6 +482,8 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                 .size(CLOCK_FONT_SIZE)
                 .font(FONT_MONO_SEMIBOLD)
                 .color(clock_color)
+                .align_x(Horizontal::Center)
+                .align_y(Vertical::Center)
                 .wrapping(text::Wrapping::None)
                 .into()
         }
@@ -491,7 +493,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
         .width(Length::Fixed(SLOT_TIME_WIDTH))
         .height(Length::Fill)
         .padding(0)
-        .align_x(Alignment::End)
+        .align_x(Alignment::Center)
         .align_y(Alignment::Center);
 
     // --- 3. Zona Derecha (110 px exactos: 6 | 32 | 4 | 16 | 4 | 48) ---
@@ -679,9 +681,9 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
     .padding([0, PILL_SIDE_PADDING as u16])
     .align_y(Alignment::Center);
 
-    // --- Barra inferior HorizonBar (3 px fija para alinear verticalmente todos los estados) ---
+    // --- Barra inferior HorizonBar (superpuesta abajo en Stack para centrar Row en 52 px) ---
     let bottom_bar: Element<'a, Message> = match state {
-        TimerState::Idle => Space::new(Length::Fill, Length::Fixed(3.0)).into(),
+        TimerState::Idle => Space::new(Length::Fill, Length::Shrink).into(),
         TimerState::AwaitingDecision { next_break } => {
             let phase = match next_break {
                 BreakKind::Short => HorizonPhase::ShortBreak,
@@ -710,8 +712,14 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
         }
     };
 
+    let horizon_layer = container(bottom_bar)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(0)
+        .align_y(Alignment::End);
+
     mouse_area(
-        column![top_row, bottom_bar]
+        stack![top_row, horizon_layer]
             .width(Length::Fill)
             .height(Length::Fill),
     )
@@ -809,11 +817,11 @@ impl canvas::Program<Message> for IdleClockCanvas {
         }
         frame.fill_text(canvas::Text {
             content: self.label.clone(),
-            position: Point::new(bounds.width, bounds.height / 2.0 + 0.5),
+            position: Point::new(bounds.width / 2.0, bounds.height / 2.0 + 0.5),
             color: self.palette.text_primary,
             size: CLOCK_FONT_SIZE.into(),
             font: FONT_MONO_SEMIBOLD,
-            horizontal_alignment: Horizontal::Right,
+            horizontal_alignment: Horizontal::Center,
             vertical_alignment: Vertical::Center,
             ..canvas::Text::default()
         });
@@ -972,8 +980,8 @@ mod tests {
             PILL_SIDE_PADDING * 2.0 + SLOT_STATUS_WIDTH + SLOT_TIME_WIDTH + SLOT_RIGHT_WIDTH;
         assert!((total - PILL_WIDTH).abs() < f32::EPSILON);
 
-        let clock_right_edge = PILL_SIDE_PADDING + SLOT_STATUS_WIDTH + SLOT_TIME_WIDTH;
-        assert!((clock_right_edge - 200.0).abs() < f32::EPSILON);
+        let clock_center_x = PILL_SIDE_PADDING + SLOT_STATUS_WIDTH + (SLOT_TIME_WIDTH / 2.0);
+        assert!((clock_center_x - 160.0).abs() < f32::EPSILON);
 
         let right_sum = RIGHT_AIR_GAP
             + SUBSLOT_ADVANCE_WIDTH
