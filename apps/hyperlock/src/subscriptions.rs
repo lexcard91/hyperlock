@@ -7,6 +7,7 @@ use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 
 use crate::mqtt::{subscribe_bridge_events, MqttBridgeEvent};
+use crate::views::transitions::ANIMATION_FRAME_MS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -19,6 +20,7 @@ pub enum TrayAction {
 #[derive(Debug, Clone)]
 pub enum SubscriptionEvent {
     TimerTick,
+    AnimationFrame,
     WindowWatchTick,
     Tray(TrayAction),
     HotkeyPressed,
@@ -43,6 +45,7 @@ pub const TRAY_ID_QUIT: &str = "quit";
 pub fn build_subscriptions(
     lock_active: bool,
     capturing_hotkey: bool,
+    animating_transition: bool,
 ) -> Subscription<SubscriptionEvent> {
     let mut subs = vec![
         timer_subscription(),
@@ -54,6 +57,10 @@ pub fn build_subscriptions(
         mqtt_subscription(),
     ];
 
+    if animating_transition {
+        subs.push(animation_frame_subscription());
+    }
+
     if capturing_hotkey {
         subs.push(hotkey_capture_subscription());
     }
@@ -63,6 +70,25 @@ pub fn build_subscriptions(
     }
 
     Subscription::batch(subs)
+}
+
+fn animation_frame_subscription() -> Subscription<SubscriptionEvent> {
+    Subscription::run(|| {
+        stream::channel(8, |mut sender| async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(ANIMATION_FRAME_MS));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if sender
+                    .send(SubscriptionEvent::AnimationFrame)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    })
 }
 
 fn update_poll_subscription() -> Subscription<SubscriptionEvent> {

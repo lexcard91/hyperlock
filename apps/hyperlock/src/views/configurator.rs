@@ -1508,6 +1508,31 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     )
     .padding([10, 12]);
 
+    let transition_animations_row = container(
+        row![
+            column![
+                text(s.lbl_transition_animations)
+                    .size(13)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary),
+                text(s.desc_transition_animations)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            minimal_switch(
+                app.config.transition_animations_enabled,
+                Message::ConfigToggleTransitionAnimations,
+                palette,
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 12]);
+
     let anchor_card = container(column![
         container(
             column![
@@ -1573,6 +1598,8 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         magnetic_snap_row,
         hairline(palette),
         always_on_top_row,
+        hairline(palette),
+        transition_animations_row,
     ])
     .width(Length::Fill)
     .style(shadcn_card_style(palette, 10.0));

@@ -1,35 +1,47 @@
+use std::time::Instant;
+
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, canvas, column, container, mouse_area, row, text, tooltip, Space};
+use iced::border::Radius;
+use iced::widget::{
+    button, canvas, column, container, mouse_area, row, stack, text, tooltip, Space,
+};
 use iced::{
     event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
-    Renderer, Shadow, Theme,
+    Renderer, Shadow, Size, Theme,
 };
 
-use hyperlock_config::StatePalette;
 use hyperlock_core::{BreakKind, LockLevel, TimerState};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
     bubble_shell_style, capsule_style, contrast_fg, ghost_button_style, header_icon_button_style,
-    primary_button_style, rainbow_dot_color, segmented_pill_style, tooltip_box_style, ThemePalette,
+    primary_button_style, segmented_pill_style, tooltip_box_style, ThemePalette,
     FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::UpdateStatus;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
+use crate::views::transitions::{active_accent_override, ambient_wash, ignition_border_sweep};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
+    let now = Instant::now();
     let palette = app.palette;
     let level = app.timer.lock_level();
-    let awaiting_decision = matches!(app.timer.state(), TimerState::AwaitingDecision { .. });
+    let state = app.timer.state();
+    let awaiting_decision = matches!(state, TimerState::AwaitingDecision { .. });
     let strict_reset_active = app.is_strict_break_notice_active();
     let strict_reminder_active = app.is_strict_reminder_notice_active();
     let strict_amber_active = strict_reset_active || strict_reminder_active;
-    let flow_nudge_active = app.is_flow_nudge_notice_active()
-        && matches!(app.timer.state(), TimerState::FlowExtension { .. });
+    let flow_nudge_active =
+        app.is_flow_nudge_notice_active() && matches!(state, TimerState::FlowExtension { .. });
     let flow_nudge_pulse = flow_nudge_active.then_some(app.rainbow_tick.is_multiple_of(2));
 
-    let body = match app.timer.state() {
+    let transition = app.active_transition.as_ref();
+    let wash = ambient_wash(state, &palette, transition, now);
+    let sweep = ignition_border_sweep(transition, now);
+    let accent_override = active_accent_override(transition, now);
+
+    let body = match state {
         TimerState::Idle => idle_pill_view(app, window_id, palette),
         TimerState::AwaitingDecision { next_break } => {
             awaiting_decision_pill_view(app, window_id, *next_break, palette)
@@ -40,22 +52,31 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             strict_reset_active,
             strict_reminder_active,
             flow_nudge_active,
+            accent_override,
             palette,
         ),
     };
 
+    let shell_layer = container(Space::new(Length::Fill, Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(bubble_shell_style(
+            palette,
+            8.0,
+            level,
+            awaiting_decision,
+            strict_amber_active,
+            flow_nudge_pulse,
+        ));
+
+    let glow_layer = canvas(GlowCanvas { wash, sweep })
+        .width(Length::Fill)
+        .height(Length::Fill);
+
     mouse_area(
-        container(body)
+        stack![shell_layer, glow_layer, body]
             .width(Length::Fill)
-            .height(Length::Fill)
-            .style(bubble_shell_style(
-                palette,
-                8.0,
-                level,
-                awaiting_decision,
-                strict_amber_active,
-                flow_nudge_pulse,
-            )),
+            .height(Length::Fill),
     )
     .on_press(Message::DragWindow(window_id))
     .into()
@@ -75,11 +96,7 @@ fn awaiting_decision_pill_view<'a>(
         BreakKind::Short => (palette.break_accent, HorizonPhase::ShortBreak),
         BreakKind::Long => (palette.long_break_accent, HorizonPhase::LongBreak),
     };
-    let dot_color = if palette.state_palette == StatePalette::Rainbow {
-        rainbow_dot_color(app.rainbow_tick)
-    } else {
-        break_color
-    };
+    let dot_color = break_color;
     let btn_fg = contrast_fg(palette.focus_accent);
 
     let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_theme| {
@@ -306,6 +323,7 @@ fn active_pill_view<'a>(
     strict_reset_active: bool,
     strict_reminder_active: bool,
     flow_nudge_active: bool,
+    accent_override: Option<Color>,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let state = app.timer.state();
@@ -318,10 +336,10 @@ fn active_pill_view<'a>(
     let is_flow = matches!(state, TimerState::FlowExtension { .. });
     let is_circuit_breaker = matches!(state, TimerState::CircuitBreaker { .. });
 
-    let (dot_color, phase) = if strict_amber_active {
-        (palette.paused_accent, HorizonPhase::Paused)
+    let (dot_color, phase, effective_horizon_override) = if strict_amber_active {
+        (palette.paused_accent, HorizonPhase::Paused, None)
     } else if paused {
-        (palette.paused_accent, HorizonPhase::Paused)
+        (palette.paused_accent, HorizonPhase::Paused, None)
     } else {
         let base_phase = match state {
             TimerState::Idle => HorizonPhase::Focus,
@@ -335,34 +353,26 @@ fn active_pill_view<'a>(
             TimerState::ShortBreak { .. } => HorizonPhase::ShortBreak,
             TimerState::LongBreak { .. } => HorizonPhase::LongBreak,
         };
-        let color = if palette.state_palette == StatePalette::Rainbow
-            && !matches!(state, TimerState::CircuitBreaker { .. } | TimerState::Idle)
-        {
-            rainbow_dot_color(app.rainbow_tick)
-        } else {
-            match state {
-                TimerState::Idle => palette.text_muted,
-                TimerState::Focus { .. } => palette.focus_accent,
-                TimerState::AwaitingDecision { next_break } => match next_break {
-                    BreakKind::Short => palette.break_accent,
-                    BreakKind::Long => palette.long_break_accent,
-                },
-                TimerState::ShortBreak { .. } => palette.break_accent,
-                TimerState::LongBreak { .. } => palette.long_break_accent,
-                TimerState::FlowExtension { .. } => {
-                    if flow_nudge_active && !app.rainbow_tick.is_multiple_of(2) {
-                        Color {
-                            a: 0.45,
-                            ..palette.flow_accent
-                        }
-                    } else {
-                        palette.flow_accent
-                    }
+        let color = match state {
+            TimerState::Idle => palette.text_muted,
+            TimerState::Focus { .. } => accent_override.unwrap_or(palette.focus_accent),
+            TimerState::AwaitingDecision { next_break } => match next_break {
+                BreakKind::Short => palette.break_accent,
+                BreakKind::Long => palette.long_break_accent,
+            },
+            TimerState::ShortBreak { .. } => palette.break_accent,
+            TimerState::LongBreak { .. } => palette.long_break_accent,
+            TimerState::FlowExtension { .. } => {
+                let base = accent_override.unwrap_or(palette.flow_accent);
+                if flow_nudge_active && !app.rainbow_tick.is_multiple_of(2) {
+                    Color { a: 0.45, ..base }
+                } else {
+                    base
                 }
-                TimerState::CircuitBreaker { .. } => palette.paused_accent,
             }
+            TimerState::CircuitBreaker { .. } => palette.paused_accent,
         };
-        (color, base_phase)
+        (color, base_phase, accent_override)
     };
 
     let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_theme| {
@@ -633,7 +643,12 @@ fn active_pill_view<'a>(
         .padding([0, 12])
         .align_y(Alignment::Center);
 
-    let horizon = HorizonBar::view(app.timer.progress_ratio(), phase, palette);
+    let horizon = HorizonBar::view_with_override(
+        app.timer.progress_ratio(),
+        phase,
+        palette,
+        effective_horizon_override,
+    );
 
     mouse_area(
         column![content_row, horizon]
@@ -824,6 +839,126 @@ impl canvas::Program<Message> for PlayTriangleCanvas {
             b.close();
         });
         frame.fill(&path, self.color);
+        vec![frame.into_geometry()]
+    }
+}
+
+struct GlowCanvas {
+    wash: Option<(Color, f32)>,
+    sweep: Option<(f32, f32, Color)>,
+}
+
+impl canvas::Program<Message> for GlowCanvas {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        if self.wash.is_none() && self.sweep.is_none() {
+            return Vec::new();
+        }
+        let w = bounds.width;
+        let h = bounds.height;
+        if w <= 4.0 || h <= 4.0 {
+            return Vec::new();
+        }
+
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+
+        if let Some((color, alpha)) = self.wash {
+            if alpha > 0.001 {
+                let wash_path = canvas::Path::rounded_rectangle(
+                    Point::new(1.0, 1.0),
+                    Size::new((w - 2.0).max(1.0), (h - 2.0).max(1.0)),
+                    Radius::from(7.0),
+                );
+                let grad =
+                    canvas::gradient::Linear::new(Point::new(w * 0.5, h), Point::new(w * 0.5, 0.0))
+                        .add_stop(0.0, Color { a: alpha, ..color })
+                        .add_stop(
+                            0.55,
+                            Color {
+                                a: alpha * 0.35,
+                                ..color
+                            },
+                        )
+                        .add_stop(1.0, Color { a: 0.0, ..color });
+                frame.fill(
+                    &wash_path,
+                    canvas::Fill {
+                        style: canvas::Style::Gradient(canvas::Gradient::Linear(grad)),
+                        ..canvas::Fill::default()
+                    },
+                );
+            }
+        }
+
+        if let Some((sweep_progress, alpha, color)) = self.sweep {
+            if alpha > 0.001 {
+                let perimeter = canvas::Path::rounded_rectangle(
+                    Point::new(0.85, 0.85),
+                    Size::new((w - 1.7).max(1.0), (h - 1.7).max(1.0)),
+                    Radius::from(7.2),
+                );
+                let center = (sweep_progress * 1.16 - 0.08).clamp(0.0, 1.0);
+                let half_w = 0.24_f32;
+                let left = (center - half_w).clamp(0.0, 1.0);
+                let right = (center + half_w).clamp(0.0, 1.0);
+
+                let zero = Color { a: 0.0, ..color };
+                let peak = Color { a: alpha, ..color };
+                let mut grad =
+                    canvas::gradient::Linear::new(Point::new(0.0, h * 0.5), Point::new(w, h * 0.5));
+                let mut last_offset = -1.0_f32;
+                let mut push_stop = |offset: f32, c: Color| {
+                    let o = offset.clamp(0.0, 1.0);
+                    if o > last_offset + 0.0005 {
+                        grad = grad.add_stop(o, c);
+                        last_offset = o;
+                    }
+                };
+                if left > 0.01 {
+                    push_stop(0.0, zero);
+                    push_stop(left, zero);
+                } else {
+                    push_stop(
+                        0.0,
+                        Color {
+                            a: alpha * 0.25,
+                            ..color
+                        },
+                    );
+                }
+                push_stop(center, peak);
+                if right < 0.99 {
+                    push_stop(right, zero);
+                    push_stop(1.0, zero);
+                } else {
+                    push_stop(
+                        1.0,
+                        Color {
+                            a: alpha * 0.25,
+                            ..color
+                        },
+                    );
+                }
+
+                frame.stroke(
+                    &perimeter,
+                    canvas::Stroke {
+                        style: canvas::Style::Gradient(canvas::Gradient::Linear(grad)),
+                        width: 1.25,
+                        ..canvas::Stroke::default()
+                    },
+                );
+            }
+        }
+
         vec![frame.into_geometry()]
     }
 }

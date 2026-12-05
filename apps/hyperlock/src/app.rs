@@ -47,6 +47,7 @@ use crate::updater::{
     REPO_RELEASES_URL,
 };
 use crate::views;
+use crate::views::transitions::{detect_phase1_transition, ActiveTransition};
 use crate::webhooks::WebhookSink;
 use crate::TrayMenuHandles;
 
@@ -185,6 +186,7 @@ pub enum Message {
     ConfigBubbleAnchorChanged(BubbleAnchor),
     ConfigToggleMagneticSnap,
     ConfigToggleAlwaysOnTopByDefault,
+    ConfigToggleTransitionAnimations,
     ConfigWebhookToggleEnabled,
     ConfigWebhookUrlChanged(String),
     ConfigWebhookTokenChanged(String),
@@ -327,6 +329,7 @@ pub struct HyperlockApp {
     pub last_notified_update_tag: Option<String>,
     pub auto_install_on_download: bool,
     pub rainbow_tick: u64,
+    pub active_transition: Option<ActiveTransition>,
     pub strict_break_notice_until: Option<Instant>,
     pub strict_reminder_notice_until: Option<Instant>,
     pub flow_nudge_notice_until: Option<Instant>,
@@ -464,6 +467,7 @@ impl HyperlockApp {
             last_notified_update_tag: None,
             auto_install_on_download: false,
             rainbow_tick: 0,
+            active_transition: None,
             strict_break_notice_until: None,
             strict_reminder_notice_until: None,
             flow_nudge_notice_until: None,
@@ -546,8 +550,12 @@ impl HyperlockApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        build_subscriptions(self.timer.is_lock_active(), self.capturing_hotkey)
-            .map(Message::Subscription)
+        build_subscriptions(
+            self.timer.is_lock_active(),
+            self.capturing_hotkey,
+            self.active_transition.is_some(),
+        )
+        .map(Message::Subscription)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -631,6 +639,7 @@ impl HyperlockApp {
                     self.timer.handle(TimerCommand::Resume);
                 } else {
                     self.timer.handle(TimerCommand::Pause);
+                    self.active_transition = None;
                 }
                 Task::none()
             }
@@ -655,9 +664,11 @@ impl HyperlockApp {
                 self.stop_session_direct()
             }
             Message::FinishToBreak => {
+                let prev_state = self.timer.state().clone();
                 if let Some(TimerEvent::EnteredBreak(_)) =
                     self.timer.handle(TimerCommand::FinishToBreak)
                 {
+                    self.evaluate_transition(&prev_state);
                     self.bubble_hovered = false;
                     self.strict_break_notice_until = None;
                     self.strict_reminder_notice_until = None;
@@ -668,13 +679,17 @@ impl HyperlockApp {
                 Task::none()
             }
             Message::ContinueFlow => {
+                let prev_state = self.timer.state().clone();
                 self.timer.handle(TimerCommand::ContinueFlow);
+                self.evaluate_transition(&prev_state);
                 self.bubble_hovered = false;
                 Task::none()
             }
             Message::SkipBreak => {
+                let prev_state = self.timer.state().clone();
                 if let Some(TimerEvent::ReturnedToIdle) = self.timer.handle(TimerCommand::SkipBreak)
                 {
+                    self.evaluate_transition(&prev_state);
                     self.strict_break_notice_until = None;
                     self.strict_reminder_notice_until = None;
                     self.flow_nudge_notice_until = None;
@@ -931,6 +946,16 @@ impl HyperlockApp {
                     };
                     return window::change_level(id, level);
                 }
+                Task::none()
+            }
+            Message::ConfigToggleTransitionAnimations => {
+                self.config.transition_animations_enabled =
+                    !self.config.transition_animations_enabled;
+                if !self.config.transition_animations_enabled {
+                    self.active_transition = None;
+                }
+                let _ = self.config.save();
+                self.set_status_banner(strings(self.lang()).footer_autosaved);
                 Task::none()
             }
             Message::ConfigWebhookToggleEnabled => {
@@ -1675,6 +1700,14 @@ impl HyperlockApp {
     fn handle_subscription(&mut self, event: SubscriptionEvent) -> Task<Message> {
         match event {
             SubscriptionEvent::TimerTick => self.on_timer_tick(),
+            SubscriptionEvent::AnimationFrame => {
+                if let Some(tr) = &self.active_transition {
+                    if tr.is_finished(Instant::now()) {
+                        self.active_transition = None;
+                    }
+                }
+                Task::none()
+            }
             SubscriptionEvent::WindowWatchTick => self.on_window_watch_tick(),
             SubscriptionEvent::Tray(action) => match action {
                 TrayAction::ToggleBubble => self.toggle_bubble_window(),
@@ -1851,6 +1884,7 @@ impl HyperlockApp {
 
     fn reset_defaults(&mut self) -> Task<Message> {
         self.config = AppConfig::default();
+        self.active_transition = None;
         self.webhook_sink
             .update_config(self.config.integrations.webhook.clone());
         self.webhook_test_status = WebhookTestStatus::Idle;
@@ -1927,15 +1961,38 @@ impl HyperlockApp {
         self.mqtt_connection_state = self.mqtt_sink.connection_state();
     }
 
+    fn evaluate_transition(&mut self, prev_state: &TimerState) {
+        let next_state = self.timer.state();
+        let now = Instant::now();
+        if let Some(transition) = detect_phase1_transition(
+            prev_state,
+            next_state,
+            &self.palette,
+            self.config.transition_animations_enabled,
+            now,
+        ) {
+            self.active_transition = Some(transition);
+        } else if !self.config.transition_animations_enabled
+            || !matches!(
+                next_state,
+                TimerState::Focus { .. } | TimerState::FlowExtension { .. }
+            )
+        {
+            self.active_transition = None;
+        }
+    }
+
     fn stop_session_direct(&mut self) -> Task<Message> {
         if matches!(self.timer.state(), TimerState::Idle) {
             return Task::none();
         }
+        let prev_state = self.timer.state().clone();
         self.strict_break_notice_until = None;
         self.strict_reminder_notice_until = None;
         self.flow_nudge_notice_until = None;
         self.last_presence = UserPresence::Active;
         self.timer.handle(TimerCommand::Stop);
+        self.evaluate_transition(&prev_state);
         self.finish_active_session()
     }
 
@@ -1957,9 +2014,12 @@ impl HyperlockApp {
             }
             MqttCommand::Stop => self.stop_session_direct(),
             other => {
+                let prev_state = self.timer.state().clone();
                 let timer_cmd =
                     other.to_timer_command(self.selected_focus_mins, self.timer.lock_level());
-                match self.timer.handle(timer_cmd) {
+                let event = self.timer.handle(timer_cmd);
+                self.evaluate_transition(&prev_state);
+                match event {
                     Some(TimerEvent::EnteredBreak(_)) => {
                         self.bubble_hovered = false;
                         self.strict_break_notice_until = None;
@@ -2019,6 +2079,7 @@ impl HyperlockApp {
         }
 
         // Optimistic immediate timer & UI update (<16ms) before spawning OS/hosts tasks.
+        let prev_state = self.timer.state().clone();
         self.bubble_hovered = false;
         self.last_valid_activity_at = Some(Instant::now());
         self.bypassed_grace = None;
@@ -2031,6 +2092,7 @@ impl HyperlockApp {
                 lock_level: level,
             });
         }
+        self.evaluate_transition(&prev_state);
 
         let domains = self.blocker.blacklisted_domains();
         let guard = Arc::clone(&self.lock_guard);
@@ -2136,10 +2198,12 @@ impl HyperlockApp {
             UserPresence::Active
         };
 
+        let prev_state = self.timer.state().clone();
         let event = self.timer.handle(TimerCommand::TickWithPresence {
             idle_duration_ms,
             presence,
         });
+        self.evaluate_transition(&prev_state);
 
         if let Some(session_id) = &self.active_session_id {
             let total_secs = self.timer.session_focus_secs() + self.timer.session_flow_secs();
@@ -2155,62 +2219,45 @@ impl HyperlockApp {
         let event_task = match event {
             Some(TimerEvent::FocusCompleted { next_break: _ }) => {
                 self.flow_nudge_notice_until = None;
-                let lang = self.lang();
-                let s = strings(lang);
-                let chime = self
-                    .config
-                    .completion_sound_enabled
-                    .then_some(ChimeKind::FocusComplete);
-                let notification = if self.config.completion_notification_enabled {
-                    let mins = self.timer.preview_next_break_secs().div_ceil(60).max(1);
-                    Some((
-                        s.notif_focus_done_title.to_string(),
-                        fmt_focus_done_body(lang, self.config.end_of_focus, mins),
-                    ))
+                if matches!(self.timer.state(), TimerState::FlowExtension { .. }) {
+                    // Focus -> Flow (AutoFlow) is 100% visual and completely silent.
+                    self.bubble_hovered = false;
+                    Task::none()
                 } else {
-                    None
-                };
+                    let lang = self.lang();
+                    let s = strings(lang);
+                    let chime = self
+                        .config
+                        .completion_sound_enabled
+                        .then_some(ChimeKind::FocusComplete);
+                    let notification = if self.config.completion_notification_enabled {
+                        let mins = self.timer.preview_next_break_secs().div_ceil(60).max(1);
+                        Some((
+                            s.notif_focus_done_title.to_string(),
+                            fmt_focus_done_body(lang, self.config.end_of_focus, mins),
+                        ))
+                    } else {
+                        None
+                    };
 
-                let mut tasks = vec![spawn_completion_alert(
-                    Arc::clone(&self.platform),
-                    chime,
-                    notification,
-                )];
-                if !self.timer.is_lock_active() {
-                    tasks.push(self.release_locks_and_close_friction());
-                } else if matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
-                    && !self.bubble_visible
-                {
-                    tasks.push(self.open_bubble_window());
+                    let mut tasks = vec![spawn_completion_alert(
+                        Arc::clone(&self.platform),
+                        chime,
+                        notification,
+                    )];
+                    if !self.timer.is_lock_active() {
+                        tasks.push(self.release_locks_and_close_friction());
+                    } else if matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
+                        && !self.bubble_visible
+                    {
+                        tasks.push(self.open_bubble_window());
+                    }
+                    Task::batch(tasks)
                 }
-                Task::batch(tasks)
             }
             Some(TimerEvent::EnteredFlowExtension) => {
                 self.bubble_hovered = false;
                 self.flow_nudge_notice_until = None;
-                if self.config.completion_notification_enabled {
-                    let lang = self.lang();
-                    let (title, body) = match lang {
-                        Lang::Es => (
-                            "Continuando en Hiperfoco".to_string(),
-                            "Se detectó actividad tras 3 min sin respuesta; Flow extendido activo."
-                                .to_string(),
-                        ),
-                        Lang::En => (
-                            "Continuing in Hyperfocus".to_string(),
-                            "Activity detected after 3 min without input; extended Flow active."
-                                .to_string(),
-                        ),
-                    };
-                    return Task::batch([
-                        presence_task,
-                        spawn_completion_alert(
-                            Arc::clone(&self.platform),
-                            None,
-                            Some((title, body)),
-                        ),
-                    ]);
-                }
                 Task::none()
             }
             Some(TimerEvent::ExtendedFlowNudge {
@@ -2383,7 +2430,9 @@ impl HyperlockApp {
         self.log_friction_event(true);
         if self.friction.pending_stop {
             self.friction.pending_stop = false;
+            let prev_state = self.timer.state().clone();
             self.timer.handle(TimerCommand::Stop);
+            self.evaluate_transition(&prev_state);
             return self.finish_active_session();
         }
 

@@ -46,30 +46,6 @@ pub fn contrast_fg(bg: Color) -> Color {
     }
 }
 
-/// Smoothly rotates hue across ticks for `StatePalette::Rainbow` status dots without heavy GPU work.
-pub fn rainbow_dot_color(step: u64) -> Color {
-    let hue = ((step.saturating_mul(22)) % 360) as f32;
-    let s = 0.82_f32;
-    let l = 0.56_f32;
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
-    let m = l - c / 2.0;
-    let (r1, g1, b1) = match hue as u32 {
-        0..=59 => (c, x, 0.0),
-        60..=119 => (x, c, 0.0),
-        120..=179 => (0.0, c, x),
-        180..=239 => (0.0, x, c),
-        240..=299 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    Color {
-        r: r1 + m,
-        g: g1 + m,
-        b: b1 + m,
-        a: 1.0,
-    }
-}
-
 pub fn resolve_palette_preview_colors(
     state_palette: StatePalette,
     is_dark: bool,
@@ -142,7 +118,6 @@ pub fn resolve_palette_preview_colors(
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePalette {
     pub is_dark: bool,
-    pub state_palette: StatePalette,
     pub accent: Color,
     pub accent_fg: Color,
     pub canvas_glass: Color,
@@ -201,7 +176,6 @@ impl ThemePalette {
         match effective_pref {
             ThemePreference::Midnight => Self {
                 is_dark: true,
-                state_palette,
                 accent: rgb8(248, 250, 252),
                 accent_fg: rgb8(11, 17, 32),
                 canvas_glass: rgba8(11, 17, 32, 0.82),
@@ -223,7 +197,6 @@ impl ThemePalette {
             },
             ThemePreference::Nord => Self {
                 is_dark: true,
-                state_palette,
                 accent: rgb8(236, 239, 244),
                 accent_fg: rgb8(46, 52, 64),
                 canvas_glass: rgba8(46, 52, 64, 0.84),
@@ -245,7 +218,6 @@ impl ThemePalette {
             },
             ThemePreference::Paper => Self {
                 is_dark: false,
-                state_palette,
                 accent: rgb8(41, 37, 36),
                 accent_fg: rgb8(249, 245, 235),
                 canvas_glass: rgba8(249, 245, 235, 0.84),
@@ -267,7 +239,6 @@ impl ThemePalette {
             },
             ThemePreference::Dark | ThemePreference::System => Self {
                 is_dark: true,
-                state_palette,
                 accent: rgb8(250, 250, 250),         // Zinc-50 #FAFAFA
                 accent_fg: rgb8(9, 9, 11),           // Zinc-950 #09090B
                 canvas_glass: rgba8(9, 9, 11, 0.76), // Zinc-950
@@ -289,7 +260,6 @@ impl ThemePalette {
             },
             ThemePreference::Light => Self {
                 is_dark: false,
-                state_palette,
                 accent: rgb8(24, 24, 27),                 // Zinc-900 #18181B
                 accent_fg: rgb8(250, 250, 250),           // #FAFAFA
                 canvas_glass: rgba8(250, 250, 250, 0.78), // Zinc-50

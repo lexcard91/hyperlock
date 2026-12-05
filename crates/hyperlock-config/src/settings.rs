@@ -450,6 +450,8 @@ pub struct AppConfig {
     pub passive_reading_auto_flow: bool,
     #[serde(default = "default_passive_reading_max_idle_minutes")]
     pub passive_reading_max_idle_minutes: u32,
+    #[serde(default = "default_true")]
+    pub transition_animations_enabled: bool,
     pub show_seconds: bool,
     pub default_lock_level: u8,
     pub brain_dump_hotkey: String,
@@ -489,6 +491,7 @@ impl Default for AppConfig {
             strict_break_behavior: StrictBreakBehavior::ResetTimer,
             passive_reading_auto_flow: true,
             passive_reading_max_idle_minutes: default_passive_reading_max_idle_minutes(),
+            transition_animations_enabled: true,
             show_seconds: false,
             default_lock_level: 1,
             brain_dump_hotkey: "Control+Shift+Space".to_string(),
@@ -679,6 +682,7 @@ mod tests {
         assert_eq!(cfg.strict_break_behavior, StrictBreakBehavior::ResetTimer);
         assert!(cfg.passive_reading_auto_flow);
         assert_eq!(cfg.passive_reading_max_idle_minutes, 10);
+        assert!(cfg.transition_animations_enabled);
         assert!(!cfg.show_seconds);
         assert_eq!(cfg.default_lock_level, 1);
         assert_eq!(cfg.brain_dump_hotkey, "Control+Shift+Space");
@@ -714,6 +718,7 @@ mod tests {
             strict_break_behavior: StrictBreakBehavior::GentleReminder,
             passive_reading_auto_flow: false,
             passive_reading_max_idle_minutes: 15,
+            transition_animations_enabled: false,
             show_seconds: true,
             default_lock_level: 3,
             brain_dump_hotkey: "Control+Alt+B".to_string(),
@@ -1023,6 +1028,7 @@ bubble_anchor = "middle_left"
         );
         assert!(legacy.passive_reading_auto_flow);
         assert_eq!(legacy.passive_reading_max_idle_minutes, 10);
+        assert!(legacy.transition_animations_enabled);
 
         let dir =
             std::env::temp_dir().join(format!("hyperlock_legacy_migrate_{}", uuid::Uuid::new_v4()));

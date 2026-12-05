@@ -2,10 +2,8 @@ use iced::mouse;
 use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme};
 
-use hyperlock_config::StatePalette;
-
 use crate::app::Message;
-use crate::theme::{rgb8, ThemePalette};
+use crate::theme::ThemePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
@@ -22,6 +20,7 @@ pub struct HorizonBar {
     pub progress: f32,
     pub phase: HorizonPhase,
     pub palette: ThemePalette,
+    pub color_override: Option<Color>,
 }
 
 impl HorizonBar {
@@ -30,10 +29,20 @@ impl HorizonBar {
         phase: HorizonPhase,
         palette: ThemePalette,
     ) -> Element<'a, Message> {
+        Self::view_with_override(progress, phase, palette, None)
+    }
+
+    pub fn view_with_override<'a>(
+        progress: f32,
+        phase: HorizonPhase,
+        palette: ThemePalette,
+        color_override: Option<Color>,
+    ) -> Element<'a, Message> {
         canvas(Self {
             progress: progress.clamp(0.0, 1.0),
             phase,
             palette,
+            color_override,
         })
         .width(Length::Fill)
         .height(Length::Fixed(3.0))
@@ -98,35 +107,16 @@ impl canvas::Program<Message> for HorizonBar {
         let fill_width = (track_width * self.progress).clamp(0.0, track_width);
         if fill_width > 0.5 {
             if let Some(fill_path) = build_clipped_bar_path(track_width, bar_height, fill_width) {
-                let use_rainbow = self.palette.state_palette == StatePalette::Rainbow
-                    && !matches!(
-                        self.phase,
-                        HorizonPhase::Paused | HorizonPhase::CircuitBreaker
-                    );
-
-                if use_rainbow {
-                    let gradient = canvas::gradient::Linear::new(
-                        Point::new(0.0, 0.0),
-                        Point::new(track_width, 0.0),
-                    )
-                    .add_stop(0.00, rgb8(236, 72, 153)) // #EC4899 Pink
-                    .add_stop(0.25, rgb8(139, 92, 246)) // #8B5CF6 Violet
-                    .add_stop(0.50, rgb8(59, 130, 246)) // #3B82F6 Blue
-                    .add_stop(0.75, rgb8(16, 185, 129)) // #10B981 Emerald
-                    .add_stop(1.00, rgb8(245, 158, 11)); // #F59E0B Amber
-                    frame.fill(&fill_path, gradient);
-                } else {
-                    let color: Color = match self.phase {
-                        HorizonPhase::Focus => self.palette.focus_accent,
-                        HorizonPhase::FlowExtension => self.palette.flow_accent,
-                        HorizonPhase::Paused | HorizonPhase::CircuitBreaker => {
-                            self.palette.paused_accent
-                        }
-                        HorizonPhase::ShortBreak => self.palette.break_accent,
-                        HorizonPhase::LongBreak => self.palette.long_break_accent,
-                    };
-                    frame.fill(&fill_path, color);
-                }
+                let color: Color = self.color_override.unwrap_or_else(|| match self.phase {
+                    HorizonPhase::Focus => self.palette.focus_accent,
+                    HorizonPhase::FlowExtension => self.palette.flow_accent,
+                    HorizonPhase::Paused | HorizonPhase::CircuitBreaker => {
+                        self.palette.paused_accent
+                    }
+                    HorizonPhase::ShortBreak => self.palette.break_accent,
+                    HorizonPhase::LongBreak => self.palette.long_break_accent,
+                });
+                frame.fill(&fill_path, color);
             }
         }
 
