@@ -3,7 +3,7 @@ use iced::widget::canvas;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Theme};
 
 use crate::app::Message;
-use crate::theme::ThemePalette;
+use crate::theme::{ThemePalette, BUBBLE_CORNER_RADIUS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HorizonPhase {
@@ -43,11 +43,12 @@ impl HorizonBar {
 }
 
 fn inner_corner_inset(y_in_bar: f32, bar_height: f32) -> f32 {
-    const OUTER_RADIUS: f32 = 8.0;
     let dist_from_bottom = (bar_height - y_in_bar).max(0.0);
-    let dy = (OUTER_RADIUS - dist_from_bottom).max(0.0);
-    let dx = (OUTER_RADIUS * OUTER_RADIUS - dy * dy).max(0.0).sqrt();
-    (OUTER_RADIUS - dx).max(0.0)
+    let dy = (BUBBLE_CORNER_RADIUS - dist_from_bottom).max(0.0);
+    let dx = (BUBBLE_CORNER_RADIUS * BUBBLE_CORNER_RADIUS - dy * dy)
+        .max(0.0)
+        .sqrt();
+    (BUBBLE_CORNER_RADIUS - dx).max(0.0)
 }
 
 fn build_clipped_bar_path(width: f32, height: f32, max_x: f32) -> Option<canvas::Path> {

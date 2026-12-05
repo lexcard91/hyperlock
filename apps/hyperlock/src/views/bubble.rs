@@ -14,19 +14,23 @@ use hyperlock_core::{BreakKind, LockLevel, TimerState};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    bubble_shell_style, capsule_style, contrast_fg, ghost_button_style, header_icon_button_style,
-    neutral_primary_button_style, primary_button_style, segmented_pill_style, tooltip_box_style,
-    ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    bubble_border_overlay_style, bubble_border_spec, bubble_glass_bg_style, capsule_style,
+    contrast_fg, ghost_button_style, header_icon_button_style, neutral_primary_button_style,
+    primary_button_style, segmented_pill_style, tooltip_box_style, ThemePalette,
+    BUBBLE_CORNER_RADIUS, FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::UpdateStatus;
 use crate::views::horizon_bar::{HorizonBar, HorizonPhase};
-use crate::views::transitions::{active_accent_override, transient_wash};
+use crate::views::transitions::{
+    active_accent_override, bottom_glow_gradient_stops, bottom_glow_rect_and_radius, transient_wash,
+};
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
     let now = Instant::now();
     let palette = app.palette;
     let level = app.timer.lock_level();
+    let (_, border_width) = bubble_border_spec(palette, level);
     let state = app.timer.state();
     let strict_reset_active = app.is_strict_break_notice_active();
     let strict_reminder_active = app.is_strict_reminder_notice_active();
@@ -53,17 +57,28 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         ),
     };
 
-    let shell_layer = container(Space::new(Length::Fill, Length::Fill))
+    let bg_layer = container(Space::new(Length::Fill, Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(bubble_shell_style(palette, 8.0, level));
+        .padding(0)
+        .style(bubble_glass_bg_style(palette, BUBBLE_CORNER_RADIUS));
 
-    let glow_layer = canvas(GlowCanvas { wash })
+    let glow_layer = canvas(GlowCanvas { wash, border_width })
         .width(Length::Fill)
         .height(Length::Fill);
 
+    let border_layer = container(Space::new(Length::Fill, Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(0)
+        .style(bubble_border_overlay_style(
+            palette,
+            BUBBLE_CORNER_RADIUS,
+            level,
+        ));
+
     mouse_area(
-        stack![shell_layer, glow_layer, body]
+        stack![bg_layer, glow_layer, border_layer, body]
             .width(Length::Fill)
             .height(Length::Fill),
     )
@@ -835,6 +850,7 @@ impl canvas::Program<Message> for PlayTriangleCanvas {
 
 struct GlowCanvas {
     wash: Option<(Color, f32)>,
+    border_width: f32,
 }
 
 impl canvas::Program<Message> for GlowCanvas {
@@ -851,7 +867,7 @@ impl canvas::Program<Message> for GlowCanvas {
         let Some((color, alpha)) = self.wash else {
             return Vec::new();
         };
-        if alpha <= 0.0005 {
+        if alpha <= 0.001 {
             return Vec::new();
         }
         let w = bounds.width;
@@ -861,41 +877,26 @@ impl canvas::Program<Message> for GlowCanvas {
         }
 
         let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let interior_clip = Rectangle {
-            x: 1.5,
-            y: 1.5,
-            width: (w - 3.0).max(1.0),
-            height: (h - 3.0).max(1.0),
-        };
-        let interior_path = canvas::Path::rounded_rectangle(
-            Point::new(1.5, 1.5),
-            Size::new((w - 3.0).max(1.0), (h - 3.0).max(1.0)),
-            Radius::from(6.5),
+        let (inset, inner_w, inner_h, inner_radius) =
+            bottom_glow_rect_and_radius(w, h, self.border_width, BUBBLE_CORNER_RADIUS);
+        let glow_path = canvas::Path::rounded_rectangle(
+            Point::new(inset, inset),
+            Size::new(inner_w, inner_h),
+            Radius::from(inner_radius),
         );
 
-        frame.with_clip(interior_clip, |clipped| {
-            // Bottom-only ambient wash (bottom 45% fading smoothly to 0.0 well before text/clock)
-            let grad = canvas::gradient::Linear::new(
-                Point::new(w * 0.5, h - 1.5),
-                Point::new(w * 0.5, h * 0.55),
-            )
-            .add_stop(0.0, Color { a: alpha, ..color })
-            .add_stop(
-                0.45,
-                Color {
-                    a: alpha * 0.35,
-                    ..color
-                },
-            )
-            .add_stop(1.0, Color { a: 0.0, ..color });
-            clipped.fill(
-                &interior_path,
-                canvas::Fill {
-                    style: canvas::Style::Gradient(canvas::Gradient::Linear(grad)),
-                    ..canvas::Fill::default()
-                },
-            );
-        });
+        let mut grad = canvas::gradient::Linear::new(Point::new(0.0, h), Point::new(0.0, 0.0));
+        for (offset, stop_color) in bottom_glow_gradient_stops(color, alpha) {
+            grad = grad.add_stop(offset, stop_color);
+        }
+
+        frame.fill(
+            &glow_path,
+            canvas::Fill {
+                style: canvas::Style::Gradient(canvas::Gradient::Linear(grad)),
+                ..canvas::Fill::default()
+            },
+        );
 
         vec![frame.into_geometry()]
     }

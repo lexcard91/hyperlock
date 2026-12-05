@@ -315,32 +315,77 @@ pub fn glass_shell_style(
     }
 }
 
+pub const BUBBLE_CORNER_RADIUS: f32 = 8.0;
+
+pub fn bubble_border_spec(palette: ThemePalette, lock_level: LockLevel) -> (Color, f32) {
+    match lock_level {
+        LockLevel::Level1 => (palette.border, 1.0),
+        LockLevel::Level2 => {
+            let c = if palette.is_dark {
+                rgba8(113, 113, 122, 0.85) // Zinc-500
+            } else {
+                rgba8(161, 161, 170, 0.90) // Zinc-400
+            };
+            (c, 1.25)
+        }
+        LockLevel::Level3 => {
+            let c = if palette.is_dark {
+                rgba8(212, 212, 216, 0.90) // Zinc-300
+            } else {
+                rgba8(63, 63, 70, 0.85) // Zinc-700
+            };
+            (c, 1.5)
+        }
+    }
+}
+
+/// Fondo de cristal Zinc del Focus Bubble sin borde (capa base del stack).
+pub fn bubble_glass_bg_style(
+    palette: ThemePalette,
+    radius: f32,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.canvas_glass)),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: radius.into(),
+        },
+        shadow: Shadow::default(),
+    }
+}
+
+/// Contorno 100% neutro Zinc L1/L2/L3 del Focus Bubble sin relleno (capa sobre GlowCanvas).
+pub fn bubble_border_overlay_style(
+    palette: ThemePalette,
+    radius: f32,
+    lock_level: LockLevel,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| {
+        let (border_color, border_width) = bubble_border_spec(palette, lock_level);
+        container::Style {
+            text_color: None,
+            background: None,
+            border: Border {
+                color: border_color,
+                width: border_width,
+                radius: radius.into(),
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
 /// Carcasa del Focus Bubble con borde 100% neutro Zinc según el nivel de bloqueo (L1/L2/L3).
+#[allow(dead_code)]
 pub fn bubble_shell_style(
     palette: ThemePalette,
     radius: f32,
     lock_level: LockLevel,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
-        let (border_color, border_width) = match lock_level {
-            LockLevel::Level1 => (palette.border, 1.0),
-            LockLevel::Level2 => {
-                let c = if palette.is_dark {
-                    rgba8(113, 113, 122, 0.85) // Zinc-500
-                } else {
-                    rgba8(161, 161, 170, 0.90) // Zinc-400
-                };
-                (c, 1.25)
-            }
-            LockLevel::Level3 => {
-                let c = if palette.is_dark {
-                    rgba8(212, 212, 216, 0.90) // Zinc-300
-                } else {
-                    rgba8(63, 63, 70, 0.85) // Zinc-700
-                };
-                (c, 1.5)
-            }
-        };
+        let (border_color, border_width) = bubble_border_spec(palette, lock_level);
         container::Style {
             text_color: Some(palette.text_primary),
             background: Some(Background::Color(palette.canvas_glass)),

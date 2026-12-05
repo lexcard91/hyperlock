@@ -281,6 +281,51 @@ pub fn active_accent_override(
     }
 }
 
+pub const BOTTOM_GLOW_STOPS: [(f32, f32); 6] = [
+    (0.00, 1.00),
+    (0.18, 0.55),
+    (0.42, 0.18),
+    (0.70, 0.03),
+    (0.90, 0.00),
+    (1.00, 0.00),
+];
+
+/// Computes inner glow rectangle and corner radius matched seamlessly to the neutral shell border.
+pub fn bottom_glow_rect_and_radius(
+    width: f32,
+    height: f32,
+    border_width: f32,
+    outer_radius: f32,
+) -> (f32, f32, f32, f32) {
+    let inset = (border_width * 0.5).max(0.0);
+    let inner_w = (width - inset * 2.0).max(1.0);
+    let inner_h = (height - inset * 2.0).max(1.0);
+    let inner_radius = (outer_radius - inset).max(0.0);
+    (inset, inner_w, inner_h, inner_radius)
+}
+
+/// Builds 5+ exponential bottom-to-top vertical gradient stops fading smoothly to 0.0 before reaching the clock.
+pub fn bottom_glow_gradient_stops(color: Color, alpha: f32) -> [(f32, Color); 6] {
+    let a = alpha.clamp(0.0, 1.0);
+    let stop = |offset: f32, factor: f32| {
+        (
+            offset,
+            Color {
+                a: (a * factor).clamp(0.0, 1.0),
+                ..color
+            },
+        )
+    };
+    [
+        stop(BOTTOM_GLOW_STOPS[0].0, BOTTOM_GLOW_STOPS[0].1),
+        stop(BOTTOM_GLOW_STOPS[1].0, BOTTOM_GLOW_STOPS[1].1),
+        stop(BOTTOM_GLOW_STOPS[2].0, BOTTOM_GLOW_STOPS[2].1),
+        stop(BOTTOM_GLOW_STOPS[3].0, BOTTOM_GLOW_STOPS[3].1),
+        stop(BOTTOM_GLOW_STOPS[4].0, BOTTOM_GLOW_STOPS[4].1),
+        stop(BOTTOM_GLOW_STOPS[5].0, BOTTOM_GLOW_STOPS[5].1),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use hyperlock_config::{CustomStateColors, StatePalette, ThemePreference};
@@ -517,5 +562,30 @@ mod tests {
         )
         .expect("second wave peak");
         assert!((p2 - WASH_PEAK_ALPHA).abs() < 0.002);
+    }
+
+    #[test]
+    fn bottom_glow_geometry_and_exponential_stops_are_flush_and_smooth() {
+        let (inset, inner_w, inner_h, inner_radius) =
+            bottom_glow_rect_and_radius(320.0, 52.0, 1.5, 8.0);
+        assert!((inset - 0.75).abs() < f32::EPSILON);
+        assert!((inner_w - 318.5).abs() < f32::EPSILON);
+        assert!((inner_h - 50.5).abs() < f32::EPSILON);
+        assert!((inner_radius - 7.25).abs() < f32::EPSILON);
+
+        let palette = test_palette();
+        let stops = bottom_glow_gradient_stops(palette.focus_accent, WASH_PEAK_ALPHA);
+        assert!((stops[0].0 - 0.00).abs() < f32::EPSILON);
+        assert!((stops[0].1.a - WASH_PEAK_ALPHA).abs() < f32::EPSILON);
+        assert!((stops[1].1.a - WASH_PEAK_ALPHA * 0.55).abs() < 0.0001);
+        assert!((stops[2].1.a - WASH_PEAK_ALPHA * 0.18).abs() < 0.0001);
+        assert!((stops[3].1.a - WASH_PEAK_ALPHA * 0.03).abs() < 0.0001);
+        assert!((stops[4].0 - 0.90).abs() < f32::EPSILON);
+        assert!((stops[4].1.a - 0.0).abs() < f32::EPSILON);
+        assert!((stops[5].0 - 1.00).abs() < f32::EPSILON);
+        assert!((stops[5].1.a - 0.0).abs() < f32::EPSILON);
+
+        let zero_stops = bottom_glow_gradient_stops(palette.focus_accent, 0.0);
+        assert!(zero_stops.iter().all(|(_, c)| c.a == 0.0));
     }
 }
