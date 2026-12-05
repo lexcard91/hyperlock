@@ -315,61 +315,30 @@ pub fn glass_shell_style(
     }
 }
 
-/// Carcasa del Focus Bubble con contraste progresivo según el nivel de bloqueo,
-/// iluminación suave Esmeralda/Teal en espera de decisión, pulso Violeta en Flow largo
-/// o Ámbar en reinicio/recordatorio de descanso estricto.
+/// Carcasa del Focus Bubble con borde 100% neutro Zinc según el nivel de bloqueo (L1/L2/L3).
 pub fn bubble_shell_style(
     palette: ThemePalette,
     radius: f32,
     lock_level: LockLevel,
-    awaiting_decision: bool,
-    strict_reset_active: bool,
-    flow_nudge_pulse: Option<bool>,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| {
-        let (border_color, border_width) = if strict_reset_active {
-            (
-                Color {
-                    a: 0.85,
-                    ..palette.paused_accent
-                },
-                1.5,
-            )
-        } else if awaiting_decision {
-            (
-                Color {
-                    a: 0.78,
-                    ..palette.break_accent
-                },
-                1.5,
-            )
-        } else if let Some(high) = flow_nudge_pulse {
-            (
-                Color {
-                    a: if high { 0.90 } else { 0.52 },
-                    ..palette.flow_accent
-                },
-                1.5,
-            )
-        } else {
-            match lock_level {
-                LockLevel::Level1 => (palette.border, 1.0),
-                LockLevel::Level2 => {
-                    let c = if palette.is_dark {
-                        rgba8(113, 113, 122, 0.85) // Zinc-500
-                    } else {
-                        rgba8(161, 161, 170, 0.90) // Zinc-400
-                    };
-                    (c, 1.25)
-                }
-                LockLevel::Level3 => {
-                    let c = if palette.is_dark {
-                        rgba8(212, 212, 216, 0.90) // Zinc-300
-                    } else {
-                        rgba8(63, 63, 70, 0.85) // Zinc-700
-                    };
-                    (c, 1.5)
-                }
+        let (border_color, border_width) = match lock_level {
+            LockLevel::Level1 => (palette.border, 1.0),
+            LockLevel::Level2 => {
+                let c = if palette.is_dark {
+                    rgba8(113, 113, 122, 0.85) // Zinc-500
+                } else {
+                    rgba8(161, 161, 170, 0.90) // Zinc-400
+                };
+                (c, 1.25)
+            }
+            LockLevel::Level3 => {
+                let c = if palette.is_dark {
+                    rgba8(212, 212, 216, 0.90) // Zinc-300
+                } else {
+                    rgba8(63, 63, 70, 0.85) // Zinc-700
+                };
+                (c, 1.5)
             }
         };
         container::Style {
@@ -635,6 +604,35 @@ pub fn primary_button_style(
         };
         button::Style {
             background: Some(Background::Color(Color { a: alpha, ..color })),
+            text_color,
+            border: Border {
+                radius: radius.into(),
+                ..NO_BORDER
+            },
+            shadow: Shadow::default(),
+        }
+    }
+}
+
+/// Botón primario neutro shadcn/ui (#FAFAFA/#18181B en oscuro, #18181B/#FAFAFA en claro).
+pub fn neutral_primary_button_style(
+    palette: ThemePalette,
+    radius: f32,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let (bg_rgb, text_color) = if palette.is_dark {
+            (rgb8(250, 250, 250), rgb8(24, 24, 27))
+        } else {
+            (rgb8(24, 24, 27), rgb8(250, 250, 250))
+        };
+        let alpha = match status {
+            button::Status::Active => 0.94,
+            button::Status::Hovered => 1.0,
+            button::Status::Pressed => 0.84,
+            button::Status::Disabled => 0.35,
+        };
+        button::Style {
+            background: Some(Background::Color(Color { a: alpha, ..bg_rgb })),
             text_color,
             border: Border {
                 radius: radius.into(),
