@@ -1033,7 +1033,7 @@ impl HyperlockApp {
                 self.config.theme = pref;
                 let _ = self.config.save();
                 self.refresh_palette();
-                self.reapply_open_windows_vibrancy()
+                Task::none()
             }
             Message::ConfigLanguageChanged(pref) => {
                 self.config.language = pref;
@@ -2504,10 +2504,7 @@ impl HyperlockApp {
         self.set_status_banner(strings(lang).banner_defaults_reset);
 
         self.refresh_palette();
-        let mut tasks = vec![
-            self.sync_bubble_geometry(),
-            self.reapply_open_windows_vibrancy(),
-        ];
+        let mut tasks = vec![self.sync_bubble_geometry()];
         if let Some(id) = self.bubble_window {
             let level = if self.is_pinned {
                 window::Level::AlwaysOnTop
@@ -2525,27 +2522,6 @@ impl HyperlockApp {
             self.config.state_palette,
             &self.config.custom_state_colors,
         );
-    }
-
-    fn reapply_open_windows_vibrancy(&self) -> Task<Message> {
-        let tint = self.palette.vibrancy_tint();
-        let mut tasks = Vec::new();
-        for id in [
-            self.bubble_window,
-            self.configurator_window,
-            self.friction_window,
-            self.braindump_window,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            tasks.push(apply_resident_window_effects(
-                id,
-                self.platform.clone(),
-                tint,
-            ));
-        }
-        Task::batch(tasks)
     }
 
     fn sync_mqtt_config(&mut self) {
@@ -4099,17 +4075,16 @@ impl HyperlockApp {
         if let Some(pt) = known_point {
             self.record_programmatic_bubble_move(pt);
         }
-        let settings = resident_window_settings(self.current_bubble_size(), position, level);
+        let settings = resident_window_settings(self.current_bubble_size(), position, level, true);
         let (id, task) = window::open(settings);
         self.bubble_window = Some(id);
         self.bubble_visible = true;
         self.bubble_shown_at = Some(Instant::now());
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
                 Task::batch([
-                    apply_resident_window_effects(opened_id, platform.clone(), tint),
+                    apply_resident_window_effects(opened_id, platform.clone(), true),
                     window::get_scale_factor(opened_id).map(Message::BubbleScaleFactorChanged),
                 ])
             }),
@@ -4133,14 +4108,14 @@ impl HyperlockApp {
             Size::new(CONFIGURATOR_WIDTH, CONFIGURATOR_HEIGHT),
             window::Position::Centered,
             window::Level::Normal,
+            false,
         );
         let (id, task) = window::open(settings);
         self.configurator_window = Some(id);
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         let mut tasks = vec![
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                apply_resident_window_effects(opened_id, platform.clone(), false)
             }),
             window::gain_focus(id),
         ];
@@ -4159,14 +4134,14 @@ impl HyperlockApp {
             Size::new(640.0, 420.0),
             window::Position::Centered,
             window::Level::AlwaysOnTop,
+            false,
         );
         let (id, task) = window::open(settings);
         self.friction_window = Some(id);
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                apply_resident_window_effects(opened_id, platform.clone(), false)
             }),
             window::gain_focus(id),
         ])
@@ -4183,14 +4158,14 @@ impl HyperlockApp {
             Size::new(480.0, 64.0),
             window::Position::Centered,
             window::Level::AlwaysOnTop,
+            false,
         );
         let (id, task) = window::open(settings);
         self.braindump_window = Some(id);
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                apply_resident_window_effects(opened_id, platform.clone(), false)
             }),
             window::gain_focus(id),
             text_input::focus(views::braindump::input_id()),
@@ -4466,6 +4441,7 @@ fn resident_window_settings(
     size: Size,
     position: window::Position,
     level: window::Level,
+    transparent: bool,
 ) -> window::Settings {
     #[allow(unused_mut)]
     let mut settings = window::Settings {
@@ -4473,7 +4449,7 @@ fn resident_window_settings(
         position,
         resizable: false,
         decorations: false,
-        transparent: true,
+        transparent,
         level,
         icon: load_window_icon(),
         exit_on_close_request: true,
@@ -4496,35 +4472,15 @@ fn resident_window_settings(
 fn apply_resident_window_effects(
     id: window::Id,
     platform: Arc<dyn PlatformProvider>,
-    tint: (u8, u8, u8, u8),
+    rounded: bool,
 ) -> Task<Message> {
     window::run_with_handle(id, move |handle| {
         let _ = platform.configure_resident_app();
         let _ = platform.apply_skip_taskbar(&handle);
 
-        #[cfg(target_os = "windows")]
-        {
-            if window_vibrancy::apply_acrylic(&handle, Some(tint)).is_err() {
-                let _ = window_vibrancy::apply_mica(&handle, Some(tint.0 < 128));
-            }
+        if rounded {
+            let _ = platform.apply_rounded_corners(&handle);
         }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = tint;
-            let _ = window_vibrancy::apply_vibrancy(
-                &handle,
-                window_vibrancy::NSVisualEffectMaterial::HudWindow,
-                None,
-                Some(8.0),
-            );
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        {
-            let _ = tint;
-            let _ = std::any::type_name::<window_vibrancy::Error>();
-        }
-
-        let _ = platform.apply_rounded_corners(&handle);
     })
     .map(|_| Message::WindowPrepared)
 }

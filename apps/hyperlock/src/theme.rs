@@ -122,7 +122,7 @@ pub struct ThemePalette {
     pub is_dark: bool,
     pub accent: Color,
     pub accent_fg: Color,
-    pub canvas_glass: Color,
+    pub canvas_bg: Color,
     pub card_bg: Color,
     pub muted_bg: Color,
     pub border: Color,
@@ -138,7 +138,6 @@ pub struct ThemePalette {
     pub long_break_accent: Color,
     pub paused_accent: Color,
     pub friction_accent: Color,
-    pub vibrancy_tint_rgba: (u8, u8, u8, u8),
 }
 
 impl ThemePalette {
@@ -180,13 +179,13 @@ impl ThemePalette {
                 is_dark: true,
                 accent: rgb8(248, 250, 252),
                 accent_fg: rgb8(11, 17, 32),
-                canvas_glass: rgba8(11, 17, 32, 0.82),
-                card_bg: rgba8(15, 23, 42, 0.84),
-                muted_bg: rgba8(30, 41, 59, 0.86),
-                border: rgba8(51, 65, 85, 0.85),
-                tonal_hover: rgba8(51, 65, 85, 0.72),
-                tonal_pressed: rgba8(71, 85, 105, 0.84),
-                tooltip_bg: rgba8(15, 23, 42, 0.96),
+                canvas_bg: rgb8(11, 17, 32),
+                card_bg: rgb8(15, 23, 42),
+                muted_bg: rgb8(30, 41, 59),
+                border: rgb8(51, 65, 85),
+                tonal_hover: rgb8(43, 55, 74),
+                tonal_pressed: rgb8(61, 76, 99),
+                tooltip_bg: rgb8(15, 23, 42),
                 text_primary: rgb8(248, 250, 252),
                 text_muted: rgb8(148, 163, 184),
                 focus_accent,
@@ -195,19 +194,18 @@ impl ThemePalette {
                 long_break_accent,
                 paused_accent,
                 friction_accent,
-                vibrancy_tint_rgba: (11, 17, 32, 195),
             },
             ThemePreference::Nord => Self {
                 is_dark: true,
                 accent: rgb8(236, 239, 244),
                 accent_fg: rgb8(46, 52, 64),
-                canvas_glass: rgba8(46, 52, 64, 0.84),
-                card_bg: rgba8(59, 66, 82, 0.84),
-                muted_bg: rgba8(67, 76, 94, 0.88),
-                border: rgba8(76, 86, 106, 0.90),
-                tonal_hover: rgba8(76, 86, 106, 0.78),
-                tonal_pressed: rgba8(94, 105, 128, 0.86),
-                tooltip_bg: rgba8(46, 52, 64, 0.96),
+                canvas_bg: rgb8(46, 52, 64),
+                card_bg: rgb8(59, 66, 82),
+                muted_bg: rgb8(67, 76, 94),
+                border: rgb8(76, 86, 106),
+                tonal_hover: rgb8(76, 86, 106),
+                tonal_pressed: rgb8(94, 105, 128),
+                tooltip_bg: rgb8(46, 52, 64),
                 text_primary: rgb8(236, 239, 244),
                 text_muted: rgb8(178, 187, 204),
                 focus_accent,
@@ -216,19 +214,18 @@ impl ThemePalette {
                 long_break_accent,
                 paused_accent,
                 friction_accent,
-                vibrancy_tint_rgba: (46, 52, 64, 195),
             },
             ThemePreference::Paper => Self {
                 is_dark: false,
                 accent: rgb8(41, 37, 36),
                 accent_fg: rgb8(249, 245, 235),
-                canvas_glass: rgba8(249, 245, 235, 0.84),
-                card_bg: rgba8(255, 252, 245, 0.82),
-                muted_bg: rgba8(240, 233, 218, 0.88),
-                border: rgba8(221, 211, 192, 0.90),
-                tonal_hover: rgba8(228, 219, 202, 0.82),
-                tonal_pressed: rgba8(214, 203, 184, 0.90),
-                tooltip_bg: rgba8(255, 252, 245, 0.96),
+                canvas_bg: rgb8(249, 245, 235),
+                card_bg: rgb8(255, 252, 245),
+                muted_bg: rgb8(240, 233, 218),
+                border: rgb8(221, 211, 192),
+                tonal_hover: rgb8(228, 219, 202),
+                tonal_pressed: rgb8(214, 203, 184),
+                tooltip_bg: rgb8(255, 252, 245),
                 text_primary: rgb8(41, 37, 36),
                 text_muted: rgb8(120, 113, 108),
                 focus_accent,
@@ -237,55 +234,48 @@ impl ThemePalette {
                 long_break_accent,
                 paused_accent,
                 friction_accent,
-                vibrancy_tint_rgba: (249, 245, 235, 185),
             },
             ThemePreference::Dark | ThemePreference::System => Self {
                 is_dark: true,
-                accent: rgb8(250, 250, 250),         // Zinc-50 #FAFAFA
-                accent_fg: rgb8(9, 9, 11),           // Zinc-950 #09090B
-                canvas_glass: rgba8(9, 9, 11, 0.76), // Zinc-950
-                card_bg: rgba8(24, 24, 27, 0.80),    // Zinc-900
-                muted_bg: rgba8(39, 39, 42, 0.85),   // Zinc-800
-                border: rgba8(39, 39, 42, 0.90),     // Zinc-800
-                tonal_hover: rgba8(63, 63, 70, 0.72),
-                tonal_pressed: rgba8(82, 82, 91, 0.82),
-                tooltip_bg: rgba8(24, 24, 27, 0.96),
+                accent: rgb8(250, 250, 250), // Zinc-50 #FAFAFA
+                accent_fg: rgb8(9, 9, 11),   // Zinc-950 #09090B
+                canvas_bg: rgb8(9, 9, 11),   // Zinc-950 #09090B solid
+                card_bg: rgb8(24, 24, 27),   // Zinc-900 #18181B solid
+                muted_bg: rgb8(39, 39, 42),  // Zinc-800 #27272A solid
+                border: rgb8(46, 46, 52),    // Zinc border solid
+                tonal_hover: rgb8(56, 56, 63),
+                tonal_pressed: rgb8(74, 74, 83),
+                tooltip_bg: rgb8(24, 24, 27), // Zinc-900 #18181B solid
                 text_primary: rgb8(250, 250, 250), // #FAFAFA
-                text_muted: rgb8(161, 161, 170),   // #A1A1AA
+                text_muted: rgb8(161, 161, 170), // #A1A1AA
                 focus_accent,
                 flow_accent,
                 break_accent,
                 long_break_accent,
                 paused_accent,
                 friction_accent,
-                vibrancy_tint_rgba: (9, 9, 11, 185),
             },
             ThemePreference::Light => Self {
                 is_dark: false,
-                accent: rgb8(24, 24, 27),                 // Zinc-900 #18181B
-                accent_fg: rgb8(250, 250, 250),           // #FAFAFA
-                canvas_glass: rgba8(250, 250, 250, 0.78), // Zinc-50
-                card_bg: rgba8(255, 255, 255, 0.76),
-                muted_bg: rgba8(244, 244, 245, 0.85), // Zinc-100
-                border: rgba8(228, 228, 231, 0.85),   // Zinc-200
-                tonal_hover: rgba8(228, 228, 231, 0.78),
-                tonal_pressed: rgba8(212, 212, 216, 0.90),
-                tooltip_bg: rgba8(255, 255, 255, 0.96),
-                text_primary: rgb8(9, 9, 11), // #09090B
-                text_muted: rgb8(82, 82, 91), // #52525B
+                accent: rgb8(24, 24, 27),       // Zinc-900 #18181B
+                accent_fg: rgb8(250, 250, 250), // #FAFAFA
+                canvas_bg: rgb8(250, 250, 250), // Zinc-50 #FAFAFA solid
+                card_bg: rgb8(255, 255, 255),   // #FFFFFF solid
+                muted_bg: rgb8(244, 244, 245),  // Zinc-100 #F4F4F5 solid
+                border: rgb8(228, 228, 231),    // Zinc-200 #E4E4E7 solid
+                tonal_hover: rgb8(228, 228, 231),
+                tonal_pressed: rgb8(212, 212, 216),
+                tooltip_bg: rgb8(255, 255, 255), // #FFFFFF solid
+                text_primary: rgb8(9, 9, 11),    // #09090B
+                text_muted: rgb8(82, 82, 91),    // #52525B
                 focus_accent,
                 flow_accent,
                 break_accent,
                 long_break_accent,
                 paused_accent,
                 friction_accent,
-                vibrancy_tint_rgba: (250, 250, 250, 175),
             },
         }
-    }
-
-    pub fn vibrancy_tint(&self) -> (u8, u8, u8, u8) {
-        self.vibrancy_tint_rgba
     }
 }
 
@@ -300,14 +290,14 @@ const NO_BORDER: Border = Border {
     },
 };
 
-/// Carcasa exterior shadcn/Zinc alineada a las esquinas redondeadas nativas.
-pub fn glass_shell_style(
+/// Carcasa exterior sólida shadcn/Zinc 100% opaca.
+pub fn solid_shell_style(
     palette: ThemePalette,
     radius: f32,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
         text_color: Some(palette.text_primary),
-        background: Some(Background::Color(palette.canvas_glass)),
+        background: Some(Background::Color(palette.canvas_bg)),
         border: Border {
             color: palette.border,
             width: 1.0,
@@ -324,31 +314,31 @@ pub fn bubble_border_spec(palette: ThemePalette, lock_level: LockLevel) -> (Colo
         LockLevel::Level1 => (palette.border, 1.0),
         LockLevel::Level2 => {
             let c = if palette.is_dark {
-                rgba8(113, 113, 122, 0.85) // Zinc-500
+                rgb8(113, 113, 122) // Zinc-500
             } else {
-                rgba8(161, 161, 170, 0.90) // Zinc-400
+                rgb8(161, 161, 170) // Zinc-400
             };
             (c, 1.25)
         }
         LockLevel::Level3 => {
             let c = if palette.is_dark {
-                rgba8(212, 212, 216, 0.90) // Zinc-300
+                rgb8(212, 212, 216) // Zinc-300
             } else {
-                rgba8(63, 63, 70, 0.85) // Zinc-700
+                rgb8(63, 63, 70) // Zinc-700
             };
             (c, 1.5)
         }
     }
 }
 
-/// Fondo de cristal Zinc del Focus Bubble sin borde (capa base del stack).
-pub fn bubble_glass_bg_style(
+/// Fondo sólido 100% opaco Zinc del Focus Bubble sin borde (capa base del stack).
+pub fn bubble_solid_bg_style(
     palette: ThemePalette,
     radius: f32,
 ) -> impl Fn(&Theme) -> container::Style {
     move |_theme| container::Style {
         text_color: Some(palette.text_primary),
-        background: Some(Background::Color(palette.canvas_glass)),
+        background: Some(Background::Color(palette.canvas_bg)),
         border: Border {
             color: Color::TRANSPARENT,
             width: 0.0,
@@ -390,7 +380,7 @@ pub fn bubble_shell_style(
         let (border_color, border_width) = bubble_border_spec(palette, lock_level);
         container::Style {
             text_color: Some(palette.text_primary),
-            background: Some(Background::Color(palette.canvas_glass)),
+            background: Some(Background::Color(palette.canvas_bg)),
             border: Border {
                 color: border_color,
                 width: border_width,
@@ -639,10 +629,9 @@ pub fn primary_button_style(
     move |_theme, status| {
         let color = override_color.unwrap_or(palette.accent);
         let alpha = match status {
-            button::Status::Active => 0.94,
-            button::Status::Hovered => 1.0,
-            button::Status::Pressed => 0.84,
-            button::Status::Disabled => 0.35,
+            button::Status::Active | button::Status::Hovered => 1.0,
+            button::Status::Pressed => 0.90,
+            button::Status::Disabled => 0.45,
         };
         let text_color = if override_color.is_some() {
             contrast_fg(color)
@@ -673,10 +662,9 @@ pub fn neutral_primary_button_style(
             (rgb8(24, 24, 27), rgb8(250, 250, 250))
         };
         let alpha = match status {
-            button::Status::Active => 0.94,
-            button::Status::Hovered => 1.0,
-            button::Status::Pressed => 0.84,
-            button::Status::Disabled => 0.35,
+            button::Status::Active | button::Status::Hovered => 1.0,
+            button::Status::Pressed => 0.90,
+            button::Status::Disabled => 0.45,
         };
         button::Style {
             background: Some(Background::Color(Color { a: alpha, ..bg_rgb })),
@@ -808,16 +796,16 @@ pub fn pill_cta_button_style(
     move |_theme, status| {
         let (bg, border_color, text_color) = if palette.is_dark {
             let bg = match status {
-                button::Status::Hovered => rgba8(63, 63, 70, 0.96),
-                button::Status::Pressed => rgba8(82, 82, 91, 1.0),
-                _ => rgba8(39, 39, 42, 0.88),
+                button::Status::Hovered => rgb8(63, 63, 70),
+                button::Status::Pressed => rgb8(82, 82, 91),
+                _ => rgb8(39, 39, 42),
             };
             (bg, rgba8(255, 255, 255, 0.14), rgb8(250, 250, 250))
         } else {
             let bg = match status {
-                button::Status::Hovered => rgba8(228, 228, 231, 0.96),
-                button::Status::Pressed => rgba8(212, 212, 216, 1.0),
-                _ => rgba8(244, 244, 245, 0.92),
+                button::Status::Hovered => rgb8(228, 228, 231),
+                button::Status::Pressed => rgb8(212, 212, 216),
+                _ => rgb8(244, 244, 245),
             };
             (bg, rgba8(24, 24, 27, 0.16), rgb8(24, 24, 27))
         };
@@ -1005,6 +993,44 @@ pub fn thin_scrollable_style(
             vertical_rail: rail,
             horizontal_rail: rail,
             gap: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_theme_structural_surfaces_are_fully_opaque() {
+        let custom = CustomStateColors::default();
+        let prefs = [
+            ThemePreference::Dark,
+            ThemePreference::Light,
+            ThemePreference::Paper,
+            ThemePreference::Nord,
+            ThemePreference::Midnight,
+            ThemePreference::System,
+        ];
+
+        for pref in prefs {
+            let p = ThemePalette::resolve(pref, StatePalette::Standard, &custom);
+            let surfaces = [
+                ("canvas_bg", p.canvas_bg),
+                ("card_bg", p.card_bg),
+                ("muted_bg", p.muted_bg),
+                ("border", p.border),
+                ("tonal_hover", p.tonal_hover),
+                ("tonal_pressed", p.tonal_pressed),
+                ("tooltip_bg", p.tooltip_bg),
+            ];
+            for (name, color) in surfaces {
+                assert!(
+                    (color.a - 1.0).abs() < f32::EPSILON,
+                    "{pref:?}.{name} expected alpha == 1.0, got {}",
+                    color.a
+                );
+            }
         }
     }
 }

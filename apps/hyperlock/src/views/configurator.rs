@@ -39,11 +39,11 @@ use crate::i18n::{
 };
 use crate::mqtt::MqttConnectionState;
 use crate::theme::{
-    badge_button_style, capsule_style, contrast_fg, ghost_button_style, glass_shell_style,
-    hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
-    minimal_switch_knob_style, neutral_primary_button_style, outline_button_style,
-    primary_button_style, resolve_palette_preview_colors, rgb8, segmented_pill_style,
-    shadcn_card_style, shadcn_input_style, sidebar_nav_button_style, thin_scrollable_style,
+    badge_button_style, capsule_style, contrast_fg, ghost_button_style, hairline_divider_style,
+    header_icon_button_style, minimal_switch_button_style, minimal_switch_knob_style,
+    neutral_primary_button_style, outline_button_style, primary_button_style,
+    resolve_palette_preview_colors, rgb8, segmented_pill_style, shadcn_card_style,
+    shadcn_input_style, sidebar_nav_button_style, solid_shell_style, thin_scrollable_style,
     tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STRICT_WARNING_AMBER,
 };
@@ -217,7 +217,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(glass_shell_style(palette, 8.0))
+    .style(solid_shell_style(palette, 0.0))
     .into();
 
     if let Some(modal) = &app.ratchet_modal {
@@ -2867,7 +2867,7 @@ fn modal_backdrop_style(palette: ThemePalette) -> impl Fn(&Theme) -> container::
             a: if palette.is_dark { 0.62 } else { 0.36 },
         })),
         border: Border {
-            radius: 8.0.into(),
+            radius: 0.0.into(),
             ..Border::default()
         },
         shadow: Shadow::default(),

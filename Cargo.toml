@@ -26,7 +26,6 @@ dark-light = "1.1"
 thiserror = "2.0"
 rusqlite = { version = "0.32", features = ["bundled"] }
 iced = { version = "0.13", features = ["wgpu", "canvas", "svg", "image", "tokio", "advanced", "multi-window"] }
-window-vibrancy = "0.5"
 raw-window-handle = "0.6"
 active-win-pos-rs = "0.9"
 sysinfo = "0.32"
