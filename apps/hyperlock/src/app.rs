@@ -433,13 +433,13 @@ impl HyperlockApp {
     ) -> (Self, Task<Message>) {
         let mut status_banner: Option<String> = None;
 
-        let mut config = match AppConfig::load_or_init() {
-            Ok(cfg) => cfg,
+        let (mut config, mut config_dirty) = match AppConfig::load_or_init_with_prune_flag() {
+            Ok(pair) => pair,
             Err(err) => {
                 status_banner = Some(format!("Config por defecto ({err})"));
                 let mut fallback = AppConfig::default();
                 fallback.migrate_legacy_blocks();
-                fallback
+                (fallback, false)
             }
         };
 
@@ -463,7 +463,6 @@ impl HyperlockApp {
             .default_focus_rule()
             .is_some_and(|r| r.domains.is_empty() && r.apps.is_empty())
             && !db_rules.is_empty();
-        let mut config_dirty = false;
         if should_seed_from_db {
             let (domains, apps) = extract_blacklist_targets(&db_rules);
             if !domains.is_empty() || !apps.is_empty() {

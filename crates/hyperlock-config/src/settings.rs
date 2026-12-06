@@ -606,6 +606,7 @@ impl AppConfig {
             .into_iter()
             .map(BlockRule::normalized)
             .collect();
+        let _ = self.prune_redundant_manual_targets();
         self
     }
 
@@ -619,6 +620,21 @@ impl AppConfig {
         let default_rule =
             default_focus_rule_with_targets(lock_level, &self.blocked_domains, &self.blocked_apps);
         self.block_rules.push(default_rule);
+    }
+
+    /// Deduplicates manual `domains`/`apps` and removes entries already covered by attached `preset_ids`.
+    /// Returns `true` if at least one rule's `domains` or `apps` changed.
+    pub fn prune_redundant_manual_targets(&mut self) -> bool {
+        let mut changed = false;
+        for rule in &mut self.block_rules {
+            let before_domains = rule.domains.clone();
+            let before_apps = rule.apps.clone();
+            hyperlock_core::prune_manual_targets_covered_by_presets(rule);
+            if rule.domains != before_domains || rule.apps != before_apps {
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn default_focus_rule(&self) -> Option<&BlockRule> {
@@ -668,17 +684,27 @@ impl AppConfig {
         Self::load_from_path(&path)
     }
 
+    pub fn load_or_init_with_prune_flag() -> Result<(Self, bool), ConfigError> {
+        let path = default_config_path()?;
+        Self::load_from_path_with_prune_flag(&path)
+    }
+
     pub fn save(&self) -> Result<(), ConfigError> {
         let path = default_config_path()?;
         self.save_to_path(&path)
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
+        Self::load_from_path_with_prune_flag(path).map(|(cfg, _)| cfg)
+    }
+
+    pub fn load_from_path_with_prune_flag(path: &Path) -> Result<(Self, bool), ConfigError> {
         if !path.exists() {
             let mut defaults = Self::default();
             defaults.migrate_legacy_blocks();
+            let pruned = defaults.prune_redundant_manual_targets();
             defaults.save_to_path(path)?;
-            return Ok(defaults);
+            return Ok((defaults, pruned));
         }
         let raw = fs::read_to_string(path)?;
         let mut parsed: Self = toml::from_str(&raw)?;
@@ -688,7 +714,8 @@ impl AppConfig {
             }
         }
         parsed.migrate_legacy_blocks();
-        Ok(parsed.normalized())
+        let pruned = parsed.prune_redundant_manual_targets();
+        Ok((parsed.normalized(), pruned))
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), ConfigError> {
@@ -1347,5 +1374,48 @@ type = "during_focus"
         assert!(parsed_legacy.block_rules[0].preset_ids.is_empty());
         assert!(parsed_legacy.block_rules[0].excluded_domains.is_empty());
         assert!(parsed_legacy.block_rules[0].excluded_apps.is_empty());
+    }
+
+    #[test]
+    fn load_absorbs_redundant_manual_targets_covered_by_presets_while_preserving_custom_entries() {
+        let dir = temp_test_dir("prune_preset_overlap");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+[[block_rules]]
+id = "adult-rule"
+name = "Adult"
+enabled = true
+lock_level = "Level3"
+preset_ids = ["adult"]
+domains = ["pornhub.com", "https://www.Custom-Filter.org/path", "PORNHUB.COM"]
+
+[block_rules.mode]
+type = "always"
+"#,
+        )
+        .expect("write config with overlapping manual domain");
+
+        let (loaded, pruned) =
+            AppConfig::load_from_path_with_prune_flag(&path).expect("load and prune config");
+        assert!(pruned);
+        assert_eq!(loaded.block_rules.len(), 1);
+        let rule = &loaded.block_rules[0];
+        assert_eq!(rule.domains, vec!["custom-filter.org".to_string()]);
+        assert_eq!(rule.preset_ids, vec!["adult".to_string()]);
+
+        let resolved = hyperlock_core::resolve_rule_targets(rule);
+        assert!(resolved.domains.contains("pornhub.com"));
+        assert!(resolved.domains.contains("custom-filter.org"));
+
+        // Saving and reloading reports no further changes (pruned == false)
+        loaded.save_to_path(&path).expect("save pruned config");
+        let (reloaded, pruned_again) =
+            AppConfig::load_from_path_with_prune_flag(&path).expect("reload clean config");
+        assert!(!pruned_again);
+        assert_eq!(reloaded.block_rules[0].domains, rule.domains);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
