@@ -148,15 +148,17 @@ hyperlock/
 1. **System Tray / Notification Area (`tray-icon`):**
    - Launches into the System Tray / Notification Area using `OUT_DIR/tray_icon_64.rgba` (`64×64` HiDPI, explicit `.with_id("hyperlock.tray.v2")`, plus `set_icon()` shell refresh) and opens the **Focus Bubble** anchored near the notification area.
    - Left-clicking the tray icon toggles the **Focus Bubble** visibility without opening the menu (menu appears on right-click) and without disturbing running timers or locks.
-   - Localized tray context menu (refreshed live via `TrayMenuHandles`):
+   - Localized tray context menu (refreshed dynamically on discrete events via `TrayMenuHandles`):
      - `toggle_bubble`: *"Show / Hide Focus Bubble"* / *"Mostrar / Minimizar Focus Bubble"*
      - `open_configurator`: *"Configure Hyperlock..."* / *"Configurar Hyperlock..."*
      - `brain_dump`: *"Quick Capture (Brain Dump)"* / *"Captura Rápida (Brain Dump)"*
-     - `quit`: *"Quit and Restore Blocks"* / *"Salir y Restaurar Bloqueos"* (synchronously restores `hosts` and system mute state before exiting).
+     - Dynamic `Quota` pass items (`quota_start:<id>` / `quota_end:<id>`, rebuilt strictly on discrete state transitions — startup, rule edits, pass start/end/expiry, timer transitions, completed focus cycles, rollover, and language change — with zero 1 s tray polling).
+     - `quit`: *"Quit and Restore Blocks"* / *"Salir y Restaurar Bloqueos"* (synchronously revokes active quota passes, restores transient `hosts`, preserves persistent rules, and restores system mute state before exiting).
 2. **Watchers & Subscriptions (`subscriptions.rs`):**
-   - *Timer Tick (`1000 ms`):* Advances `TimerEngine` (`TimerCommand::Tick { idle_duration_ms }`), enforces `strict_break_mode` after `strict_break_grace_secs` (15 s + 5 s cooldown) emitting `StrictBreakReset`, chains 4-block cycles (`ShortBreak` on 1–3, `LongBreak` on 4), and dispatches `ChimeKind` / OS notifications asynchronously on `FocusCompleted` (skipped on Flow transitions), `CircuitBreakerReached`, and `BreakCompleted`.
+   - *Timer Tick (`1000 ms`):* Advances `TimerEngine` (`TimerCommand::TickWithPresence`), enforces `strict_break_mode` after `strict_break_grace_secs` (15 s + 5 s cooldown) emitting `StrictBreakReset`, chains 4-block cycles (`ShortBreak` on 1–3, `LongBreak` on 4), and dispatches `ChimeKind` / OS notifications asynchronously on `FocusCompleted` (skipped on Flow transitions), `CircuitBreakerReached`, and `BreakCompleted`.
+   - *Configurator Countdown Tick (`1000 ms`):* Conditionally subscribed **only** when the Configurator window is open AND either an `L2` ratchet friction modal (`60 s`) is active or `ConfigTab::Blocks` has a live active pass (`MM:SS`).
    - *Transition Animation Tick (`33 ms` / 30 fps):* Dynamically subscribed **only** while any finite `ActiveTransition` (`active_transition.is_some()`) is in flight, returning immediately to `0.0` glow and zero extra redraws at rest or when `transition_animations_enabled` is `false`.
-   - *Window Guard (`500 ms`):* Active during `Focus`, `AwaitingDecision`, `FlowExtension`, and `CircuitBreaker`. Queries `PlatformProvider::get_active_window()`, evaluates with `BlockerEngine`, and upon violation minimizes the offending window and raises the *Friction Curtain*.
+   - *Window Guard (`500 ms`):* Active during `Focus`, `AwaitingDecision`, `FlowExtension`, `CircuitBreaker`, and conditionally in `Idle`/Break whenever persistent/quota apps are effectively blocked or active passes/Detox rules exist.
    - *Global Hotkey (`global-hotkey`):* Listens for the configured shortcut (`Control+Shift+Space` by default) to open/focus `braindump.rs`.
 
 ---
@@ -262,12 +264,15 @@ Hyperlock models blocking as a set of **simultaneous, independent `BlockRule` en
    - **Temporal Pass Lifecycle & Refunds:** `start_pass` validates `rule.enabled`, `Quota` mode, `!is_focus_active`, `allow_during_breaks` during breaks, absence of an active pass, and clamps `actual_secs` to remaining daily balance. Entering `Focus`/`FlowExtension` (`revoke_passes_for_focus`), entering a disallowed break (`revoke_disallowed_passes_for_break`), manual end (`EndQuotaPass`), or clean exit (`Quit`) immediately revokes passes and refunds unused remaining seconds back to `consumed_secs` before persisting and reconciling `hosts`.
    - **Strictly Operational SQLite (`rule_quota_state` & `active_passes`):** Holds at most one mutable row per `rule_id` (`PRIMARY KEY`), overwritten on rollover with **zero daily history, streaks, or telemetry tables**. Startup prunes expired passes from SQLite and reconciles stale cycles cleanly.
    - **Selective `Idle`/Break App Watcher & Maintenance Loop:** `window_watcher_subscription` and `blocking_maintenance_subscription` (`5 s` interval) subscribe outside Focus **only** when persistent/quota apps are effectively blocked, an `ActivePass` is live, or a `Detox`/`Quota` rule is active — keeping zero idle overhead for users running only the default `DuringFocus` rule. Pass expirations emit a subtle OS notification and re-lock `hosts`.
-   - **Message Hooks Prepared for Phase 3:** `Message::StartQuotaPass(String)`, `Message::EndQuotaPass(String)`, and `Message::BlockingMaintenanceTick` are wired end-to-end.
+   - **Rule Cards UI, Interactive Ratchet Guards & Tray Controls (Phase 3):**
+     - **Settings → Blocking (`configurator.rs`, `blocking_ui.rs`):** Sober card-based UI (`shadcn/ui` Zinc Dark/Light Glass) displaying every independent `BlockRule` (`DuringFocus`, `Always`, `Detox`, `Quota`) alongside a dedicated bottom card for the `L3` Vault allowlist. Each card supports inline expand/collapse of its `domains`/`apps` lists (comma-separated manual add, Open Apps radar, Quick Packs, CSV/TXT import/export), inline/modal rule creation & editing, live Detox expiry + `+24h` extension, and current-cycle operational Quota status (`DailyFixed` / `EarnedByFocus` remaining minutes, today's completed focus cycles, `Open pass (Xm)` / live `End pass (MM:SS)` countdown) with zero historical logs, streaks, or telemetry.
+     - **Ratchet Dispatcher (`app.rs`):** Every mutation is classified via `RuleMutation` / `classify_rule_edit_mutation` and checked against `evaluate_rule_mutation`: hardening changes apply immediately; weakening changes route to real UI dialogs (`ConfirmL1` confirmation modal, `FrictionL2` 60 s countdown + paste-blocked confirmation phrase modal, `CooldownL3Request` / `CooldownL3Pending` 24 h cooldown request & cancel UI, or `Denied` notice banners for active focus, irreversible `L3` Detox, and exhausted `L2`/`L3` Quota). Deleting a rule cleans its operational SQLite rows (`rule_quota_state`, `active_passes`), and `default-focus` edits persist cleanly in `config.toml`.
+     - **Floating Pill Invariant:** The `320 × 52 px` floating pill remains strictly unchanged with zero quota counters, badges, or extra pass controls.
 
-5. **Phased Delivery Roadmap:**
+6. **Phased Delivery Roadmap:**
    - **Phase 1 (Complete):** Core rule schema, idempotent `config.toml` migration (`default-focus`), pure deterministic `EffectiveBlockSet` + `L1/L2/L3` ratchet guards (`now_utc: i64` injection), declarative `hosts` reconciler, and persistent-rule exit preservation.
-   - **Phase 2 (Current):** Pure local-time quota ledger (`DailyFixed` / `EarnedByFocus`), pass clamping & unused-second refunds, operational SQLite tables (`rule_quota_state`, `active_passes`), selective `Idle`/Break app watcher, maintenance expiry loop, and timer lifecycle hooks.
-   - **Phase 3 (Next):** Multi-rule management UI in **Settings → Blocking** and Tray quick pass actions (`StartQuotaPass` / `EndQuotaPass`, interactive `L1/L2/L3` friction & 24h cooldown dialogs).
+   - **Phase 2 (Complete):** Pure local-time quota ledger (`DailyFixed` / `EarnedByFocus`), pass clamping & unused-second refunds, operational SQLite tables (`rule_quota_state`, `active_passes`), selective `Idle`/Break app watcher, maintenance expiry loop, and timer lifecycle hooks.
+   - **Phase 3 (Complete):** Multi-rule cards UI in **Settings → Blocking**, interactive `L1/L2/L3` ratchet dialogs (`60 s` friction + 24 h cooldown), conditional 1 s Configurator countdown subscription, and discrete-event System Tray quick pass actions (`quota_start:` / `quota_end:`).
 
 ---
 
