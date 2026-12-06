@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,18 +15,22 @@ use uuid::Uuid;
 use hyperlock_config::{
     default_config_path, default_db_path, validate_webhook_url, AppConfig, BlockRuleRecord,
     BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference, ListMode,
-    NewBlockRule, NewFrictionLog, RuleType, SessionRecord, StatePalette, StrictBreakBehavior,
-    ThemePreference,
+    NewBlockRule, NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord,
+    StatePalette, StrictBreakBehavior, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
     append_note, compute_effective_block_set, compute_persistent_block_set,
-    default_brain_dump_path, expire_finished_detox_rules, BlockDecision, BlockRule, BlockerEngine,
+    compute_quota_cycle_start, default_brain_dump_path, expire_finished_detox_rules,
+    prune_expired_passes, quota_reset_hour, record_completed_focus_cycle,
+    revoke_disallowed_passes_for_break, revoke_pass, revoke_passes_for_focus,
+    rollover_all_quota_states, start_pass, ActivePass, BlockDecision, BlockRule, BlockerEngine,
     EffectiveBlockSet, EndOfFocusMode, EvaluationContext, EventPayload, EventSink, HyperlockEvent,
-    LockLevel, MultiEventSink, RuleKind, RuleMode, StrictBreakBehavior as CoreStrictBreakBehavior,
-    TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
+    LockLevel, MultiEventSink, PassError, RuleKind, RuleMode, RuleQuotaState,
+    StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
+    TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     anchor_point_in_monitor, classify_presence, default_platform_provider, open_path_in_os,
@@ -249,6 +254,12 @@ pub enum Message {
     DragSettleCheck(u64),
     SnapAnimationStep(u64, u8),
     PresenceSampled(UserPresence),
+    #[allow(dead_code)]
+    StartQuotaPass(String),
+    #[allow(dead_code)]
+    EndQuotaPass(String),
+    #[allow(dead_code)]
+    BlockingMaintenanceTick,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -346,6 +357,8 @@ pub struct HyperlockApp {
     pub mqtt_connection_state: MqttConnectionState,
     pub mqtt_port_input: String,
     pub mqtt_test_status: WebhookTestStatus,
+    pub quota_states: HashMap<String, RuleQuotaState>,
+    pub active_passes: Vec<ActivePass>,
 }
 
 impl HyperlockApp {
@@ -395,11 +408,30 @@ impl HyperlockApp {
             }
         }
         let now_utc = now_utc_secs();
+        let local_offset = local_utc_offset_secs();
         if !expire_finished_detox_rules(&mut config.block_rules, now_utc).is_empty() {
             config_dirty = true;
         }
         if config_dirty {
             let _ = config.save();
+        }
+
+        let mut quota_states = db.load_quota_states().unwrap_or_default();
+        let mut active_passes = db.load_active_passes().unwrap_or_default();
+        let expired_startup_passes = prune_expired_passes(&mut active_passes, now_utc);
+        for id in &expired_startup_passes {
+            let _ = db.delete_active_pass(id);
+        }
+        let rolled_startup = rollover_all_quota_states(
+            &config.block_rules,
+            &mut quota_states,
+            now_utc,
+            local_offset,
+        );
+        for id in &rolled_startup {
+            if let Some(st) = quota_states.get(id) {
+                let _ = db.upsert_quota_state(st);
+            }
         }
 
         let webhook_sink = Arc::new(WebhookSink::new(config.integrations.webhook.clone()));
@@ -435,7 +467,7 @@ impl HyperlockApp {
         let startup_effective = compute_effective_block_set(
             &config.block_rules,
             &EvaluationContext::idle(now_utc),
-            &[],
+            &active_passes,
         );
 
         let quick_preset = QuickPreset::from_mins(config.focus_duration_mins);
@@ -512,6 +544,8 @@ impl HyperlockApp {
             mqtt_connection_state,
             mqtt_port_input,
             mqtt_test_status: WebhookTestStatus::Idle,
+            quota_states,
+            active_passes,
         };
 
         let open_task = app.open_bubble_window();
@@ -579,9 +613,46 @@ impl HyperlockApp {
         }
     }
 
+    fn should_watch_windows(&self) -> bool {
+        if self.timer.is_lock_active() {
+            return true;
+        }
+        let now_utc = now_utc_secs();
+        let has_active_detox = self.config.block_rules.iter().any(|r| {
+            r.enabled
+                && matches!(
+                    r.mode,
+                    BlockingRuleMode::Detox { ends_at_utc } if now_utc < ends_at_utc
+                )
+        });
+        if !self.active_passes.is_empty() || has_active_detox {
+            return true;
+        }
+        let effective = compute_effective_block_set(
+            &self.config.block_rules,
+            &self.evaluation_context(),
+            &self.active_passes,
+        );
+        !effective.apps.is_empty()
+    }
+
+    fn has_blocking_maintenance(&self) -> bool {
+        if !self.active_passes.is_empty() {
+            return true;
+        }
+        self.config.block_rules.iter().any(|r| {
+            r.enabled
+                && matches!(
+                    r.mode,
+                    BlockingRuleMode::Detox { .. } | BlockingRuleMode::Quota { .. }
+                )
+        })
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         build_subscriptions(
-            self.timer.is_lock_active(),
+            self.should_watch_windows(),
+            self.has_blocking_maintenance(),
             self.capturing_hotkey,
             self.active_transition.is_some(),
         )
@@ -700,6 +771,7 @@ impl HyperlockApp {
                     self.strict_reminder_notice_until = None;
                     self.flow_nudge_notice_until = None;
                     self.last_presence = UserPresence::Active;
+                    self.revoke_passes_disallowed_for_break();
                     return self.release_locks_and_close_friction();
                 }
                 Task::none()
@@ -711,6 +783,7 @@ impl HyperlockApp {
                 self.timer.handle(TimerCommand::ContinueFlow);
                 self.evaluate_transition(&prev_state);
                 self.bubble_hovered = false;
+                self.revoke_all_passes_for_focus();
                 Task::none()
             }
             Message::SkipBreak => {
@@ -1669,6 +1742,9 @@ impl HyperlockApp {
                 self.last_presence = presence;
                 Task::none()
             }
+            Message::StartQuotaPass(rule_id) => self.start_quota_pass(&rule_id),
+            Message::EndQuotaPass(rule_id) => self.end_quota_pass(&rule_id),
+            Message::BlockingMaintenanceTick => self.on_blocking_maintenance_tick(),
         }
     }
 
@@ -1739,6 +1815,7 @@ impl HyperlockApp {
                 Task::none()
             }
             SubscriptionEvent::WindowWatchTick => self.on_window_watch_tick(),
+            SubscriptionEvent::BlockingMaintenanceTick => self.on_blocking_maintenance_tick(),
             SubscriptionEvent::Tray(action) => match action {
                 TrayAction::ToggleBubble => self.toggle_bubble_window(),
                 TrayAction::OpenConfigurator => self.open_configurator_window(),
@@ -2135,6 +2212,7 @@ impl HyperlockApp {
             });
         }
         self.evaluate_transition(&prev_state);
+        self.revoke_all_passes_for_focus();
 
         self.reconcile_effective_blocks()
     }
@@ -2245,9 +2323,22 @@ impl HyperlockApp {
         let event_task = match event {
             Some(TimerEvent::FocusCompleted { next_break: _ }) => {
                 self.flow_nudge_notice_until = None;
+                let updated_quota_ids = record_completed_focus_cycle(
+                    &self.config.block_rules,
+                    &mut self.quota_states,
+                    now_utc_secs(),
+                    local_utc_offset_secs(),
+                );
+                for id in &updated_quota_ids {
+                    if let Some(st) = self.quota_states.get(id) {
+                        let _ = self.db.upsert_quota_state(st);
+                    }
+                }
+
                 if matches!(self.timer.state(), TimerState::FlowExtension { .. }) {
                     // Focus -> Flow (AutoFlow) is 100% visual and completely silent.
                     self.bubble_hovered = false;
+                    self.revoke_all_passes_for_focus();
                     Task::none()
                 } else {
                     let lang = self.lang();
@@ -2272,6 +2363,7 @@ impl HyperlockApp {
                         notification,
                     )];
                     if !self.timer.is_lock_active() {
+                        self.revoke_passes_disallowed_for_break();
                         tasks.push(self.release_locks_and_close_friction());
                     } else if matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
                         && !self.bubble_visible
@@ -2286,6 +2378,7 @@ impl HyperlockApp {
                 self.flow_nudge_notice_until = None;
                 self.last_presence = UserPresence::Active;
                 self.last_presence_poll_at = None;
+                self.revoke_all_passes_for_focus();
                 Task::none()
             }
             Some(TimerEvent::ExtendedFlowNudge {
@@ -2393,6 +2486,7 @@ impl HyperlockApp {
             Some(TimerEvent::EnteredBreak(_)) => {
                 self.flow_nudge_notice_until = None;
                 self.last_presence = UserPresence::Active;
+                self.revoke_passes_disallowed_for_break();
                 self.release_locks_and_close_friction()
             }
             Some(TimerEvent::ReturnedToIdle) => {
@@ -2409,7 +2503,9 @@ impl HyperlockApp {
     }
 
     fn on_window_watch_tick(&mut self) -> Task<Message> {
-        if !self.timer.is_lock_active() {
+        let lock_active = self.timer.is_lock_active();
+        let effective = self.current_effective_block_set();
+        if !lock_active && effective.apps.is_empty() {
             return Task::none();
         }
 
@@ -2424,7 +2520,6 @@ impl HyperlockApp {
             return Task::none();
         }
 
-        let effective = self.current_effective_block_set();
         let matched_effective_app = effective.apps.iter().any(|target| {
             !target.is_empty() && (app_lower.contains(target) || title_lower.contains(target))
         });
@@ -2435,7 +2530,7 @@ impl HyperlockApp {
                 && (app_lower.contains(&rule.pattern) || title_lower.contains(&rule.pattern))
         });
 
-        let decision = if self.timer.lock_level() == LockLevel::Level3 {
+        let decision = if lock_active && self.timer.lock_level() == LockLevel::Level3 {
             if matched_effective_app {
                 let target = if !active.app_name.trim().is_empty() {
                     active.app_name.trim().to_string()
@@ -2587,12 +2682,186 @@ impl HyperlockApp {
 
     fn current_effective_block_set(&mut self) -> EffectiveBlockSet {
         let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+        let expired_passes = prune_expired_passes(&mut self.active_passes, now_utc);
+        for id in &expired_passes {
+            let _ = self.db.delete_active_pass(id);
+        }
+        let rolled = rollover_all_quota_states(
+            &self.config.block_rules,
+            &mut self.quota_states,
+            now_utc,
+            offset,
+        );
+        for id in &rolled {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+        }
         if !expire_finished_detox_rules(&mut self.config.block_rules, now_utc).is_empty() {
             let _ = self.config.save();
             self.lock_guard
                 .set_persistent_rules(self.config.block_rules.clone());
         }
-        compute_effective_block_set(&self.config.block_rules, &self.evaluation_context(), &[])
+        compute_effective_block_set(
+            &self.config.block_rules,
+            &self.evaluation_context(),
+            &self.active_passes,
+        )
+    }
+
+    fn revoke_all_passes_for_focus(&mut self) {
+        if self.active_passes.is_empty() {
+            return;
+        }
+        let revoked = revoke_passes_for_focus(
+            &mut self.active_passes,
+            &mut self.quota_states,
+            now_utc_secs(),
+        );
+        for id in &revoked {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+        }
+        if !revoked.is_empty() {
+            let _ = self.db.clear_active_passes();
+        }
+    }
+
+    fn revoke_passes_disallowed_for_break(&mut self) {
+        if self.active_passes.is_empty() {
+            return;
+        }
+        let revoked = revoke_disallowed_passes_for_break(
+            &self.config.block_rules,
+            &mut self.active_passes,
+            &mut self.quota_states,
+            now_utc_secs(),
+        );
+        for id in &revoked {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+            let _ = self.db.delete_active_pass(id);
+        }
+    }
+
+    fn start_quota_pass(&mut self, rule_id: &str) -> Task<Message> {
+        let Some(rule) = self
+            .config
+            .block_rules
+            .iter()
+            .find(|r| r.id == rule_id)
+            .cloned()
+        else {
+            self.set_status_banner(format!("{}", PassError::RuleNotFound));
+            return Task::none();
+        };
+
+        let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+        let reset_hour = match &rule.mode {
+            BlockingRuleMode::Quota { source, .. } => quota_reset_hour(source),
+            _ => {
+                self.set_status_banner(format!("{}", PassError::NotAQuotaRule));
+                return Task::none();
+            }
+        };
+
+        let ctx = self.evaluation_context();
+        let cycle_start = compute_quota_cycle_start(now_utc, reset_hour, offset);
+        let state = self
+            .quota_states
+            .entry(rule.id.clone())
+            .or_insert_with(|| RuleQuotaState::new(rule.id.clone(), cycle_start));
+
+        match start_pass(&rule, state, &mut self.active_passes, &ctx, offset) {
+            Ok(pass) => {
+                let _ = self.db.upsert_quota_state(state);
+                let _ = self.db.upsert_active_pass(&pass);
+                self.reconcile_effective_blocks()
+            }
+            Err(err) => {
+                self.set_status_banner(format!("{err}"));
+                Task::none()
+            }
+        }
+    }
+
+    fn end_quota_pass(&mut self, rule_id: &str) -> Task<Message> {
+        let revoked = revoke_pass(
+            rule_id,
+            &mut self.active_passes,
+            &mut self.quota_states,
+            now_utc_secs(),
+        );
+        if !revoked {
+            return Task::none();
+        }
+        if let Some(st) = self.quota_states.get(rule_id) {
+            let _ = self.db.upsert_quota_state(st);
+        }
+        let _ = self.db.delete_active_pass(rule_id);
+        self.reconcile_effective_blocks()
+    }
+
+    fn on_blocking_maintenance_tick(&mut self) -> Task<Message> {
+        let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+
+        let expired_passes = prune_expired_passes(&mut self.active_passes, now_utc);
+        for id in &expired_passes {
+            let _ = self.db.delete_active_pass(id);
+        }
+
+        let expired_detox = expire_finished_detox_rules(&mut self.config.block_rules, now_utc);
+        if !expired_detox.is_empty() {
+            let _ = self.config.save();
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+        }
+
+        let rolled_over = rollover_all_quota_states(
+            &self.config.block_rules,
+            &mut self.quota_states,
+            now_utc,
+            offset,
+        );
+        for id in &rolled_over {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+        }
+
+        let mut tasks = Vec::new();
+        if !expired_passes.is_empty() {
+            let (title, body) = match self.lang() {
+                Lang::Es => (
+                    "Pase temporal finalizado".to_string(),
+                    "El tiempo del pase terminó y el bloqueo volvió a activarse.".to_string(),
+                ),
+                Lang::En => (
+                    "Temporary pass ended".to_string(),
+                    "Pass time expired and rule blocking is active again.".to_string(),
+                ),
+            };
+            tasks.push(spawn_completion_alert(
+                Arc::clone(&self.platform),
+                None,
+                Some((title, body)),
+            ));
+        }
+
+        if !expired_passes.is_empty() || !expired_detox.is_empty() {
+            tasks.push(self.reconcile_effective_blocks());
+        }
+
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
+        }
     }
 
     fn reconcile_effective_blocks(&mut self) -> Task<Message> {
@@ -2621,6 +2890,7 @@ impl HyperlockApp {
 
     fn reconcile_persistent_on_exit(&mut self) {
         let now_utc = now_utc_secs();
+        self.revoke_all_passes_for_focus();
         let _ = expire_finished_detox_rules(&mut self.config.block_rules, now_utc);
         self.lock_guard
             .set_persistent_rules(self.config.block_rules.clone());
@@ -3429,6 +3699,10 @@ fn map_db_rules(records: &[BlockRuleRecord]) -> Vec<BlockRule> {
 
 fn now_utc_secs() -> i64 {
     Utc::now().timestamp()
+}
+
+fn local_utc_offset_secs() -> i64 {
+    i64::from(chrono::Local::now().offset().local_minus_utc())
 }
 
 fn extract_blacklist_targets(records: &[BlockRuleRecord]) -> (Vec<String>, Vec<String>) {

@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::blocker::normalize_domain;
 use crate::{LockLevel, TimerState};
@@ -455,6 +456,300 @@ pub fn request_l3_unlock(rule: &mut BlockRule, now_utc: i64) {
 
 pub fn cancel_l3_unlock(rule: &mut BlockRule) {
     rule.pending_unlock = None;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleQuotaState {
+    pub rule_id: String,
+    pub cycle_start_utc: i64,
+    pub completed_focus_cycles: u32,
+    pub consumed_secs: u32,
+}
+
+impl RuleQuotaState {
+    pub fn new(rule_id: impl Into<String>, cycle_start_utc: i64) -> Self {
+        Self {
+            rule_id: rule_id.into(),
+            cycle_start_utc,
+            completed_focus_cycles: 0,
+            consumed_secs: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PassError {
+    #[error("rule not found")]
+    RuleNotFound,
+    #[error("rule is disabled")]
+    RuleDisabled,
+    #[error("rule is not a quota rule")]
+    NotAQuotaRule,
+    #[error("pass is already active until {expires_at_utc}")]
+    AlreadyActive { expires_at_utc: i64 },
+    #[error("passes cannot be started while focus is active")]
+    FocusActive,
+    #[error("passes are disabled during breaks for this rule")]
+    BreaksDisallowed,
+    #[error("daily quota balance is exhausted")]
+    QuotaExhausted,
+}
+
+const SECS_PER_DAY: i64 = 86_400;
+const SECS_PER_HOUR: i64 = 3_600;
+
+/// Computes the most recent local `reset_hour:00:00` boundary converted back to Unix UTC seconds.
+pub fn compute_quota_cycle_start(now_utc: i64, reset_hour: u8, utc_offset_secs: i64) -> i64 {
+    let local_secs = now_utc.saturating_add(utc_offset_secs);
+    let local_day_start = local_secs.div_euclid(SECS_PER_DAY) * SECS_PER_DAY;
+    let reset_offset = i64::from(reset_hour.min(23)) * SECS_PER_HOUR;
+    let today_reset_local = local_day_start.saturating_add(reset_offset);
+    let cycle_start_local = if local_secs >= today_reset_local {
+        today_reset_local
+    } else {
+        today_reset_local.saturating_sub(SECS_PER_DAY)
+    };
+    cycle_start_local.saturating_sub(utc_offset_secs)
+}
+
+/// Resets quota counters if the current local cycle differs from `state.cycle_start_utc`.
+pub fn rollover_quota_if_needed(
+    state: &mut RuleQuotaState,
+    reset_hour: u8,
+    now_utc: i64,
+    utc_offset_secs: i64,
+) -> bool {
+    let expected = compute_quota_cycle_start(now_utc, reset_hour, utc_offset_secs);
+    if state.cycle_start_utc != expected {
+        state.cycle_start_utc = expected;
+        state.completed_focus_cycles = 0;
+        state.consumed_secs = 0;
+        true
+    } else {
+        false
+    }
+}
+
+pub fn quota_reset_hour(source: &QuotaSource) -> u8 {
+    match source {
+        QuotaSource::DailyFixed { reset_hour, .. }
+        | QuotaSource::EarnedByFocus { reset_hour, .. } => (*reset_hour).min(23),
+    }
+}
+
+/// Rolls over any existing `RuleQuotaState` entries for enabled/configured `Quota` rules.
+pub fn rollover_all_quota_states(
+    rules: &[BlockRule],
+    states: &mut HashMap<String, RuleQuotaState>,
+    now_utc: i64,
+    utc_offset_secs: i64,
+) -> Vec<String> {
+    let mut rolled_over = Vec::new();
+    for rule in rules {
+        if let RuleMode::Quota { source, .. } = &rule.mode {
+            let reset_hour = quota_reset_hour(source);
+            if let Some(state) = states.get_mut(&rule.id) {
+                if rollover_quota_if_needed(state, reset_hour, now_utc, utc_offset_secs) {
+                    rolled_over.push(rule.id.clone());
+                }
+            }
+        }
+    }
+    rolled_over
+}
+
+pub fn earned_budget_secs(source: &QuotaSource, state: &RuleQuotaState) -> u32 {
+    match source {
+        QuotaSource::DailyFixed { daily_minutes, .. } => daily_minutes.saturating_mul(60),
+        QuotaSource::EarnedByFocus {
+            pomodoros_per_reward,
+            reward_minutes,
+            daily_cap_minutes,
+            ..
+        } => {
+            let cycles = state.completed_focus_cycles / (*pomodoros_per_reward).max(1);
+            cycles
+                .saturating_mul(*reward_minutes)
+                .min(*daily_cap_minutes)
+                .saturating_mul(60)
+        }
+    }
+}
+
+pub fn remaining_budget_secs(source: &QuotaSource, state: &RuleQuotaState) -> u32 {
+    earned_budget_secs(source, state).saturating_sub(state.consumed_secs)
+}
+
+pub fn record_completed_focus_cycle(
+    rules: &[BlockRule],
+    states: &mut HashMap<String, RuleQuotaState>,
+    now_utc: i64,
+    utc_offset_secs: i64,
+) -> Vec<String> {
+    let mut updated_ids = Vec::new();
+    for rule in rules {
+        if !rule.enabled {
+            continue;
+        }
+        if let RuleMode::Quota {
+            source: QuotaSource::EarnedByFocus { reset_hour, .. },
+            ..
+        } = &rule.mode
+        {
+            let cycle_start = compute_quota_cycle_start(now_utc, *reset_hour, utc_offset_secs);
+            let state = states
+                .entry(rule.id.clone())
+                .or_insert_with(|| RuleQuotaState::new(rule.id.clone(), cycle_start));
+            rollover_quota_if_needed(state, *reset_hour, now_utc, utc_offset_secs);
+            state.completed_focus_cycles = state.completed_focus_cycles.saturating_add(1);
+            updated_ids.push(rule.id.clone());
+        }
+    }
+    updated_ids
+}
+
+pub fn start_pass(
+    rule: &BlockRule,
+    state: &mut RuleQuotaState,
+    active_passes: &mut Vec<ActivePass>,
+    ctx: &EvaluationContext,
+    utc_offset_secs: i64,
+) -> Result<ActivePass, PassError> {
+    if !rule.enabled {
+        return Err(PassError::RuleDisabled);
+    }
+    let RuleMode::Quota {
+        source,
+        pass_duration_minutes,
+        allow_during_breaks,
+    } = &rule.mode
+    else {
+        return Err(PassError::NotAQuotaRule);
+    };
+
+    if ctx.is_focus_active {
+        return Err(PassError::FocusActive);
+    }
+    if ctx.is_break_active && !allow_during_breaks {
+        return Err(PassError::BreaksDisallowed);
+    }
+
+    if let Some(existing) = active_passes
+        .iter()
+        .find(|p| p.rule_id == rule.id && ctx.now_utc < p.expires_at_utc)
+    {
+        return Err(PassError::AlreadyActive {
+            expires_at_utc: existing.expires_at_utc,
+        });
+    }
+
+    // Clear any stale expired entry for the same rule before starting a fresh pass.
+    active_passes.retain(|p| p.rule_id != rule.id);
+
+    let reset_hour = quota_reset_hour(source);
+    rollover_quota_if_needed(state, reset_hour, ctx.now_utc, utc_offset_secs);
+
+    let remaining = remaining_budget_secs(source, state);
+    if remaining == 0 {
+        return Err(PassError::QuotaExhausted);
+    }
+
+    let requested_secs = (*pass_duration_minutes).max(1).saturating_mul(60);
+    let actual_secs = requested_secs.min(remaining);
+    state.consumed_secs = state.consumed_secs.saturating_add(actual_secs);
+
+    let pass = ActivePass {
+        rule_id: rule.id.clone(),
+        started_at_utc: ctx.now_utc,
+        expires_at_utc: ctx.now_utc.saturating_add(i64::from(actual_secs)),
+    };
+    active_passes.push(pass.clone());
+    Ok(pass)
+}
+
+fn refund_unused_pass_secs(
+    pass: &ActivePass,
+    states: &mut HashMap<String, RuleQuotaState>,
+    now_utc: i64,
+) {
+    let unused_secs = u32::try_from((pass.expires_at_utc - now_utc).max(0)).unwrap_or(u32::MAX);
+    if unused_secs > 0 {
+        if let Some(state) = states.get_mut(&pass.rule_id) {
+            state.consumed_secs = state.consumed_secs.saturating_sub(unused_secs);
+        }
+    }
+}
+
+pub fn revoke_pass(
+    rule_id: &str,
+    active_passes: &mut Vec<ActivePass>,
+    states: &mut HashMap<String, RuleQuotaState>,
+    now_utc: i64,
+) -> bool {
+    let Some(pos) = active_passes.iter().position(|p| p.rule_id == rule_id) else {
+        return false;
+    };
+    let pass = active_passes.remove(pos);
+    refund_unused_pass_secs(&pass, states, now_utc);
+    true
+}
+
+pub fn revoke_passes_for_focus(
+    active_passes: &mut Vec<ActivePass>,
+    states: &mut HashMap<String, RuleQuotaState>,
+    now_utc: i64,
+) -> Vec<String> {
+    let mut revoked = Vec::with_capacity(active_passes.len());
+    for pass in active_passes.drain(..) {
+        refund_unused_pass_secs(&pass, states, now_utc);
+        revoked.push(pass.rule_id);
+    }
+    revoked
+}
+
+pub fn revoke_disallowed_passes_for_break(
+    rules: &[BlockRule],
+    active_passes: &mut Vec<ActivePass>,
+    states: &mut HashMap<String, RuleQuotaState>,
+    now_utc: i64,
+) -> Vec<String> {
+    let mut revoked = Vec::new();
+    let mut kept = Vec::with_capacity(active_passes.len());
+
+    for pass in active_passes.drain(..) {
+        let allowed_in_break = rules.iter().any(|r| {
+            r.id == pass.rule_id
+                && matches!(
+                    r.mode,
+                    RuleMode::Quota {
+                        allow_during_breaks: true,
+                        ..
+                    }
+                )
+        });
+        if allowed_in_break {
+            kept.push(pass);
+        } else {
+            refund_unused_pass_secs(&pass, states, now_utc);
+            revoked.push(pass.rule_id);
+        }
+    }
+
+    *active_passes = kept;
+    revoked
+}
+
+pub fn prune_expired_passes(active_passes: &mut Vec<ActivePass>, now_utc: i64) -> Vec<String> {
+    let mut expired = Vec::new();
+    active_passes.retain(|pass| {
+        if now_utc >= pass.expires_at_utc {
+            expired.push(pass.rule_id.clone());
+            false
+        } else {
+            true
+        }
+    });
+    expired
 }
 
 #[cfg(test)]
@@ -966,5 +1261,366 @@ mod tests {
                 wait_secs: L2_FRICTION_WAIT_SECS
             }
         );
+    }
+
+    #[test]
+    fn quota_cycle_start_handles_negative_and_positive_offsets_across_reset_hour() {
+        // UTC-5 (-18_000s), reset_hour = 4:
+        // Day 10_000 * 86_400: 03:30 local = 08:30 UTC
+        let base_day = 20_000 * SECS_PER_DAY;
+        let offset_utc_minus_5 = -5 * SECS_PER_HOUR;
+        let local_0330_in_utc = base_day + 3 * SECS_PER_HOUR + 1800 - offset_utc_minus_5;
+        let expected_prev_day_0400_utc =
+            base_day - SECS_PER_DAY + 4 * SECS_PER_HOUR - offset_utc_minus_5;
+        assert_eq!(
+            compute_quota_cycle_start(local_0330_in_utc, 4, offset_utc_minus_5),
+            expected_prev_day_0400_utc
+        );
+
+        // Exact 04:00 local = today's cycle start
+        let local_0400_in_utc = base_day + 4 * SECS_PER_HOUR - offset_utc_minus_5;
+        assert_eq!(
+            compute_quota_cycle_start(local_0400_in_utc, 4, offset_utc_minus_5),
+            local_0400_in_utc
+        );
+
+        // Positive offset UTC+2 (+7_200s), reset_hour = 22:
+        // 21:30 UTC == 23:30 local -> already passed today's 22:00 local (= 20:00 UTC)
+        let offset_utc_plus_2 = 2 * SECS_PER_HOUR;
+        let utc_2130 = base_day + 21 * SECS_PER_HOUR + 1800;
+        let expected_local_2200_utc = base_day + 22 * SECS_PER_HOUR - offset_utc_plus_2;
+        assert_eq!(
+            compute_quota_cycle_start(utc_2130, 22, offset_utc_plus_2),
+            expected_local_2200_utc
+        );
+    }
+
+    #[test]
+    fn quota_rollover_and_earned_budget_cap_work_deterministically() {
+        let base = 20_000 * SECS_PER_DAY;
+        let offset = -5 * SECS_PER_HOUR;
+        let source_fixed = QuotaSource::DailyFixed {
+            daily_minutes: 30,
+            reset_hour: 4,
+        };
+        let source_earned = QuotaSource::EarnedByFocus {
+            pomodoros_per_reward: 2,
+            reward_minutes: 15,
+            daily_cap_minutes: 25,
+            reset_hour: 4,
+        };
+
+        let rules = vec![
+            sample_rule(
+                "q-earned",
+                RuleMode::Quota {
+                    source: source_earned.clone(),
+                    pass_duration_minutes: 10,
+                    allow_during_breaks: false,
+                },
+                LockLevel::Level2,
+                "youtube.com",
+                "youtube",
+            ),
+            sample_rule(
+                "q-fixed",
+                RuleMode::Quota {
+                    source: source_fixed.clone(),
+                    pass_duration_minutes: 10,
+                    allow_during_breaks: false,
+                },
+                LockLevel::Level1,
+                "x.com",
+                "x",
+            ),
+        ];
+
+        let mut states = HashMap::new();
+        let t1 = base + 10 * SECS_PER_HOUR;
+        // 1st Pomodoro -> 1 cycle (< 2) => 0 earned mins
+        assert_eq!(
+            record_completed_focus_cycle(&rules, &mut states, t1, offset),
+            vec!["q-earned".to_string()]
+        );
+        assert_eq!(earned_budget_secs(&source_earned, &states["q-earned"]), 0);
+        assert_eq!(earned_budget_secs(&source_fixed, &states["q-earned"]), 1800);
+
+        // 2nd Pomodoro -> 2 cycles => 15 earned mins (900s)
+        record_completed_focus_cycle(&rules, &mut states, t1 + 60, offset);
+        assert_eq!(earned_budget_secs(&source_earned, &states["q-earned"]), 900);
+
+        // 4th Pomodoro -> would be 30 mins, capped at daily_cap_minutes = 25 (1500s)
+        record_completed_focus_cycle(&rules, &mut states, t1 + 120, offset);
+        record_completed_focus_cycle(&rules, &mut states, t1 + 180, offset);
+        assert_eq!(
+            earned_budget_secs(&source_earned, &states["q-earned"]),
+            1500
+        );
+        states.get_mut("q-earned").expect("exists").consumed_secs = 600;
+        assert_eq!(
+            remaining_budget_secs(&source_earned, &states["q-earned"]),
+            900
+        );
+
+        // Same cycle check: no rollover
+        assert!(!rollover_quota_if_needed(
+            states.get_mut("q-earned").expect("exists"),
+            4,
+            t1 + 3600,
+            offset
+        ));
+
+        // Cross local reset_hour next day -> resets completed_focus_cycles and consumed_secs
+        let next_day_after_reset = t1 + SECS_PER_DAY;
+        assert!(rollover_quota_if_needed(
+            states.get_mut("q-earned").expect("exists"),
+            4,
+            next_day_after_reset,
+            offset
+        ));
+        assert_eq!(states["q-earned"].completed_focus_cycles, 0);
+        assert_eq!(states["q-earned"].consumed_secs, 0);
+    }
+
+    #[test]
+    fn start_pass_clamps_duration_enforces_state_guards_and_refunds_on_revoke() {
+        let now = 20_000 * SECS_PER_DAY + 12 * SECS_PER_HOUR;
+        let offset = 0;
+        let cycle = compute_quota_cycle_start(now, 0, offset);
+
+        let rule_idle_only = sample_rule(
+            "q-idle",
+            RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 12, // 720s total
+                    reset_hour: 0,
+                },
+                pass_duration_minutes: 10, // 600s nominal
+                allow_during_breaks: false,
+            },
+            LockLevel::Level2,
+            "youtube.com",
+            "youtube",
+        );
+        let rule_break_ok = sample_rule(
+            "q-break",
+            RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 20,
+                    reset_hour: 0,
+                },
+                pass_duration_minutes: 5,
+                allow_during_breaks: true,
+            },
+            LockLevel::Level1,
+            "reddit.com",
+            "reddit",
+        );
+
+        let mut states = HashMap::from([
+            ("q-idle".to_string(), RuleQuotaState::new("q-idle", cycle)),
+            ("q-break".to_string(), RuleQuotaState::new("q-break", cycle)),
+        ]);
+        let mut active_passes = Vec::new();
+
+        // Rejected during Focus
+        let focus_ctx = EvaluationContext {
+            is_focus_active: true,
+            is_break_active: false,
+            is_idle: false,
+            now_utc: now,
+        };
+        assert_eq!(
+            start_pass(
+                &rule_idle_only,
+                states.get_mut("q-idle").expect("state"),
+                &mut active_passes,
+                &focus_ctx,
+                offset
+            ),
+            Err(PassError::FocusActive)
+        );
+
+        // Rejected during Break when allow_during_breaks == false; allowed when true
+        let break_ctx = EvaluationContext {
+            is_focus_active: false,
+            is_break_active: true,
+            is_idle: false,
+            now_utc: now,
+        };
+        assert_eq!(
+            start_pass(
+                &rule_idle_only,
+                states.get_mut("q-idle").expect("state"),
+                &mut active_passes,
+                &break_ctx,
+                offset
+            ),
+            Err(PassError::BreaksDisallowed)
+        );
+        let break_pass = start_pass(
+            &rule_break_ok,
+            states.get_mut("q-break").expect("state"),
+            &mut active_passes,
+            &break_ctx,
+            offset,
+        )
+        .expect("break pass allowed");
+        assert_eq!(break_pass.expires_at_utc, now + 300);
+
+        // Start in Idle on q-idle (consumes 600s out of 720s)
+        let idle_ctx = EvaluationContext::idle(now);
+        let first_pass = start_pass(
+            &rule_idle_only,
+            states.get_mut("q-idle").expect("state"),
+            &mut active_passes,
+            &idle_ctx,
+            offset,
+        )
+        .expect("idle pass starts");
+        assert_eq!(first_pass.expires_at_utc, now + 600);
+        assert_eq!(states["q-idle"].consumed_secs, 600);
+
+        // Duplicate active pass rejected
+        assert_eq!(
+            start_pass(
+                &rule_idle_only,
+                states.get_mut("q-idle").expect("state"),
+                &mut active_passes,
+                &EvaluationContext::idle(now + 100),
+                offset
+            ),
+            Err(PassError::AlreadyActive {
+                expires_at_utc: now + 600
+            })
+        );
+
+        // Revoking q-idle at now + 200s refunds 400s unused => consumed becomes 200s (520s left)
+        assert!(revoke_pass(
+            "q-idle",
+            &mut active_passes,
+            &mut states,
+            now + 200
+        ));
+        assert_eq!(states["q-idle"].consumed_secs, 200);
+
+        // Force remaining down to 120s and confirm next pass clamps from 600s -> 120s
+        states.get_mut("q-idle").expect("state").consumed_secs = 600;
+        let clamped_pass = start_pass(
+            &rule_idle_only,
+            states.get_mut("q-idle").expect("state"),
+            &mut active_passes,
+            &EvaluationContext::idle(now + 200),
+            offset,
+        )
+        .expect("clamped pass");
+        assert_eq!(clamped_pass.expires_at_utc, now + 200 + 120);
+        assert_eq!(states["q-idle"].consumed_secs, 720);
+
+        // Prune expired passes at q-break expiry (+300), leaving only q-idle (+320)
+        let pruned_break = prune_expired_passes(&mut active_passes, now + 300);
+        assert_eq!(pruned_break, vec!["q-break".to_string()]);
+        assert_eq!(active_passes.len(), 1);
+        assert_eq!(active_passes[0].rule_id, "q-idle");
+
+        // Prune q-idle at +320 -> empty
+        let pruned_idle = prune_expired_passes(&mut active_passes, now + 320);
+        assert_eq!(pruned_idle, vec!["q-idle".to_string()]);
+        assert!(active_passes.is_empty());
+
+        // Quota now exhausted (720/720 consumed) -> next start_pass rejected
+        assert_eq!(
+            start_pass(
+                &rule_idle_only,
+                states.get_mut("q-idle").expect("state"),
+                &mut active_passes,
+                &EvaluationContext::idle(now + 320),
+                offset
+            ),
+            Err(PassError::QuotaExhausted)
+        );
+    }
+
+    #[test]
+    fn revoke_helpers_and_prune_handle_break_focus_and_expiry_precisely() {
+        let now = 20_000 * SECS_PER_DAY + 10 * SECS_PER_HOUR;
+        let cycle = compute_quota_cycle_start(now, 0, 0);
+        let rules = vec![
+            sample_rule(
+                "q-idle",
+                RuleMode::Quota {
+                    source: QuotaSource::DailyFixed {
+                        daily_minutes: 20,
+                        reset_hour: 0,
+                    },
+                    pass_duration_minutes: 10,
+                    allow_during_breaks: false,
+                },
+                LockLevel::Level2,
+                "youtube.com",
+                "yt",
+            ),
+            sample_rule(
+                "q-break",
+                RuleMode::Quota {
+                    source: QuotaSource::DailyFixed {
+                        daily_minutes: 20,
+                        reset_hour: 0,
+                    },
+                    pass_duration_minutes: 10,
+                    allow_during_breaks: true,
+                },
+                LockLevel::Level1,
+                "reddit.com",
+                "reddit",
+            ),
+        ];
+
+        let mut states = HashMap::from([
+            (
+                "q-idle".to_string(),
+                RuleQuotaState {
+                    rule_id: "q-idle".to_string(),
+                    cycle_start_utc: cycle,
+                    completed_focus_cycles: 0,
+                    consumed_secs: 600,
+                },
+            ),
+            (
+                "q-break".to_string(),
+                RuleQuotaState {
+                    rule_id: "q-break".to_string(),
+                    cycle_start_utc: cycle,
+                    completed_focus_cycles: 0,
+                    consumed_secs: 600,
+                },
+            ),
+        ]);
+        let mut passes = vec![
+            ActivePass {
+                rule_id: "q-idle".to_string(),
+                started_at_utc: now,
+                expires_at_utc: now + 600,
+            },
+            ActivePass {
+                rule_id: "q-break".to_string(),
+                started_at_utc: now,
+                expires_at_utc: now + 600,
+            },
+        ];
+
+        // Entering Break revokes only q-idle and keeps q-break; refunds unused 450s on q-idle
+        let revoked_break =
+            revoke_disallowed_passes_for_break(&rules, &mut passes, &mut states, now + 150);
+        assert_eq!(revoked_break, vec!["q-idle".to_string()]);
+        assert_eq!(states["q-idle"].consumed_secs, 150);
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].rule_id, "q-break");
+
+        // Starting Focus revokes remaining q-break pass and refunds unused 300s
+        let revoked_focus = revoke_passes_for_focus(&mut passes, &mut states, now + 300);
+        assert_eq!(revoked_focus, vec!["q-break".to_string()]);
+        assert!(passes.is_empty());
+        assert_eq!(states["q-break"].consumed_secs, 300);
     }
 }

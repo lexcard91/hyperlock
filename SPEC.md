@@ -255,12 +255,19 @@ Hyperlock models blocking as a set of **simultaneous, independent `BlockRule` en
      | **`Quota`** | `RequiresConfirmation` | `Denied(QuotaLockedUntilReset)` if exhausted (`0s`); else `RequiresFriction(60)` | `Denied(QuotaLockedUntilReset)` if exhausted (`0s`); else 24h cooldown |
 
 3. **Declarative `hosts` & App Watch Reconciliation:**
-   - Every state transition (`BeginSession`, `FinishToBreak`, `SkipBreak`, `StopSession`), config save, startup boot, and exit evaluates `compute_effective_block_set` (or `compute_persistent_block_set` on shutdown) and calls `ActiveLockGuard::reconcile_blocks`, leaving untouched user lines and keeping `Always`/`Detox`/`Quota` entries active seamlessly. Foreground window watching queries `effective_set.apps`.
+   - Every state transition (`BeginSession`, `FinishToBreak`, `SkipBreak`, `StopSession`), pass activation/revocation/expiry, config save, startup boot, and exit evaluates `compute_effective_block_set(&config.block_rules, &ctx, &active_passes)` (or `compute_persistent_block_set` on shutdown) and calls `ActiveLockGuard::reconcile_blocks`, leaving untouched user lines and keeping `Always`/`Detox`/`Quota` entries active seamlessly. Foreground window watching queries `effective_set.apps`.
 
-4. **Phased Delivery Roadmap:**
-   - **Phase 1 (Current):** Core rule schema, idempotent `config.toml` migration (`default-focus`), pure deterministic `EffectiveBlockSet` + `L1/L2/L3` ratchet guards (`now_utc: i64` injection), declarative `hosts` reconciler, and persistent-rule exit preservation without breaking existing Focus/Configurator flows.
-   - **Phase 2:** SQLite persistence for daily `Quota` balances/passes (`DailyFixed` / `EarnedByFocus` resets) and background foreground app watcher during `Idle` / `ShortBreak` for persistent/quota rules.
-   - **Phase 3:** Multi-rule management UI in **Settings → Blocking** (create/edit `DuringFocus`/`Always`/`Detox`/`Quota` rules, pass activation flows, and interactive `L1/L2/L3` friction & 24h cooldown dialogs).
+4. **Quota Ledger, Pass Lifecycle & Operational Persistence (Phase 2):**
+   - **Local Cycle Math (`blocking.rs`):** `compute_quota_cycle_start(now_utc, reset_hour, utc_offset_secs)` calculates the latest `reset_hour:00:00` boundary in local time (`chrono::Local` offset injected into pure functions); `rollover_quota_if_needed` resets `completed_focus_cycles` and `consumed_secs` strictly in place across daily boundaries. `DailyFixed` grants fixed minutes per cycle, while `EarnedByFocus` grants `(completed_focus_cycles / pomodoros_per_reward) * reward_minutes` capped at `daily_cap_minutes` on legitimate `TimerEvent::FocusCompleted` completions only (never on `Stop`).
+   - **Temporal Pass Lifecycle & Refunds:** `start_pass` validates `rule.enabled`, `Quota` mode, `!is_focus_active`, `allow_during_breaks` during breaks, absence of an active pass, and clamps `actual_secs` to remaining daily balance. Entering `Focus`/`FlowExtension` (`revoke_passes_for_focus`), entering a disallowed break (`revoke_disallowed_passes_for_break`), manual end (`EndQuotaPass`), or clean exit (`Quit`) immediately revokes passes and refunds unused remaining seconds back to `consumed_secs` before persisting and reconciling `hosts`.
+   - **Strictly Operational SQLite (`rule_quota_state` & `active_passes`):** Holds at most one mutable row per `rule_id` (`PRIMARY KEY`), overwritten on rollover with **zero daily history, streaks, or telemetry tables**. Startup prunes expired passes from SQLite and reconciles stale cycles cleanly.
+   - **Selective `Idle`/Break App Watcher & Maintenance Loop:** `window_watcher_subscription` and `blocking_maintenance_subscription` (`5 s` interval) subscribe outside Focus **only** when persistent/quota apps are effectively blocked, an `ActivePass` is live, or a `Detox`/`Quota` rule is active — keeping zero idle overhead for users running only the default `DuringFocus` rule. Pass expirations emit a subtle OS notification and re-lock `hosts`.
+   - **Message Hooks Prepared for Phase 3:** `Message::StartQuotaPass(String)`, `Message::EndQuotaPass(String)`, and `Message::BlockingMaintenanceTick` are wired end-to-end.
+
+5. **Phased Delivery Roadmap:**
+   - **Phase 1 (Complete):** Core rule schema, idempotent `config.toml` migration (`default-focus`), pure deterministic `EffectiveBlockSet` + `L1/L2/L3` ratchet guards (`now_utc: i64` injection), declarative `hosts` reconciler, and persistent-rule exit preservation.
+   - **Phase 2 (Current):** Pure local-time quota ledger (`DailyFixed` / `EarnedByFocus`), pass clamping & unused-second refunds, operational SQLite tables (`rule_quota_state`, `active_passes`), selective `Idle`/Break app watcher, maintenance expiry loop, and timer lifecycle hooks.
+   - **Phase 3 (Next):** Multi-rule management UI in **Settings → Blocking** and Tray quick pass actions (`StartQuotaPass` / `EndQuotaPass`, interactive `L1/L2/L3` friction & 24h cooldown dialogs).
 
 ---
 

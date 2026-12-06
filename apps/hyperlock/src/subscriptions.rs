@@ -22,6 +22,7 @@ pub enum SubscriptionEvent {
     TimerTick,
     AnimationFrame,
     WindowWatchTick,
+    BlockingMaintenanceTick,
     Tray(TrayAction),
     HotkeyPressed,
     KeyEscape(window::Id),
@@ -43,7 +44,8 @@ pub const TRAY_ID_BRAIN_DUMP: &str = "brain_dump";
 pub const TRAY_ID_QUIT: &str = "quit";
 
 pub fn build_subscriptions(
-    lock_active: bool,
+    watch_windows: bool,
+    maintenance_active: bool,
     capturing_hotkey: bool,
     animating_transition: bool,
 ) -> Subscription<SubscriptionEvent> {
@@ -65,8 +67,12 @@ pub fn build_subscriptions(
         subs.push(hotkey_capture_subscription());
     }
 
-    if lock_active {
+    if watch_windows {
         subs.push(window_watcher_subscription());
+    }
+
+    if maintenance_active {
+        subs.push(blocking_maintenance_subscription());
     }
 
     Subscription::batch(subs)
@@ -149,6 +155,25 @@ fn window_watcher_subscription() -> Subscription<SubscriptionEvent> {
                 interval.tick().await;
                 if sender
                     .send(SubscriptionEvent::WindowWatchTick)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    })
+}
+
+fn blocking_maintenance_subscription() -> Subscription<SubscriptionEvent> {
+    Subscription::run(|| {
+        stream::channel(4, |mut sender| async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if sender
+                    .send(SubscriptionEvent::BlockingMaintenanceTick)
                     .await
                     .is_err()
                 {
