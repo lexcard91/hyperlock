@@ -227,11 +227,44 @@ pub trait PlatformProvider: Send + Sync {
   - **Open-App Radar (`list_open_windows`):** `EnumWindows` filtering `IsWindowVisible` and non-empty titles, excluding `WS_EX_TOOLWINDOW` and the current process, resolving executable names via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`, and deduplicating per app.
 - **macOS (`macos.rs`):** `NSApplicationActivationPolicy::Accessory` (hidden from Dock) + `active-win-pos-rs` + `CGEventSourceSecondsSinceLastEventType` + `NSScreen.visibleFrame` + AppleScript (`System Events` front window hiding & regular app radar) + `afplay` over cached WAV + silent notification via `osascript` + alert volume save/restore (`set volume alert volume 0`).
 - **Linux (`linux.rs`):** `active-win-pos-rs` on X11 with Wayland D-Bus fallbacks (KWin / GNOME Shell), `x11rb` (`_NET_WM_STATE_SKIP_TASKBAR` / `_NET_WORKAREA` / `_NET_CLIENT_LIST` radar / `screensaver::query_info` idle with `None` fallback), `pw-play`/`paplay`/`aplay` with silent fallback, and `zbus` over `org.freedesktop.Notifications` (`Inhibit` / `UnInhibit` + `Notify` with `suppress-sound: true`).
-- **`ActiveLockGuard` & `hosts` Recovery:** Skips helper calls when no domains are active, serializes `activate`/`deactivate`, offloads I/O off the UI thread (`tokio::task::spawn_blocking`), uses atomic writes with `fsync` + transient-lock retries, and cleans up orphaned temp files. Beyond `Drop`, `Quit`, `ctrlc`, and `HyperlockHelper` start/stop hooks, [`recover_orphaned_hosts_if_present`](crates/hyperlock-platform/src/guard.rs) scans on startup for stale `# >>> HYPERLOCK-START` blocks left by sudden power loss and cleans them automatically.
+- **`ActiveLockGuard` & Declarative `hosts` Reconciliation:** Skips helper calls when `effective_set.domains` matches the cached `last_applied_domains` (seeded on startup via read-only `read_applied_hosts_domains_in` so matching persistent rules never trigger spurious elevation), serializes `reconcile_blocks`, offloads I/O off the UI thread (`tokio::task::spawn_blocking`), uses atomic writes with `fsync` + transient-lock retries, and preserves persistent rules (`Always`, active `Detox`, and `Quota`) across `Quit`, `ctrlc`, and `Drop` while cleanly removing `DuringFocus` and restoring DND. Startup reconciliation expires finished `Detox` rules and cleans orphaned `# >>> HYPERLOCK-START` blocks automatically whenever no persistent rules expect them.
 
 ---
 
-## 6. Cross-Platform Distribution & CI/CD (`.github/workflows/release.yml`)
+## 6. Independent Blocking Rules Engine
+
+Hyperlock models blocking as a set of **simultaneous, independent `BlockRule` entries** (`crates/hyperlock-config/src/rules.rs`, `crates/hyperlock-core/src/blocking.rs`) whose union forms the live `EffectiveBlockSet` (`domains` + `apps`) enforced by the OS layer.
+
+1. **Four Independent Rule Modes (`RuleMode`):**
+   - **`DuringFocus`:** Active strictly while Focus/Pomodoro locks are engaged (`Focus`, `FlowExtension`, `AwaitingDecision`, `CircuitBreaker`). Automatically migrated from legacy blocklist fields / SQLite entries into the idempotent `"default-focus"` rule (`AppConfig::migrate_legacy_blocks`).
+   - **`Always`:** Enforced 24/7 across `Idle`, breaks, focus, and even after closing Hyperlock (`compute_persistent_block_set`).
+   - **`Detox { ends_at_utc }`:** Enforced 24/7 until exact Unix UTC timestamp `ends_at_utc`; auto-disabled deterministically via `expire_finished_detox_rules` once `now_utc >= ends_at_utc`.
+   - **`Quota { source, pass_duration_minutes, allow_during_breaks }`:** Blocked by default (`DailyFixed` or `EarnedByFocus` budget) and temporarily suspended only while a valid `ActivePass` (`now_utc < expires_at_utc`) is active under the **Idle-only default policy**:
+     - During `Focus` / `FlowExtension`, **Focus always takes absolute priority** (valid passes never unblock targets during focus).
+     - During breaks, blocked unless `allow_during_breaks == true` (defaults to `false`).
+     - In `Idle`, an unexpired `ActivePass` suspends that rule cleanly.
+
+2. **`L1 / L2 / L3` Ratchet Guard Matrix (`evaluate_rule_mutation`):**
+   - **Hardening mutations** (`AddTarget`, `Enable`, `RaiseLockLevel`, `ExtendDetox`, `TightenQuota`) are **always `Allowed`** across every level and state.
+   - **Weakening mutations** (`RemoveTarget`, `Disable`, `Delete`, `LowerLockLevel`, `ShortenDetox`, `LoosenQuota`, `BypassQuotaWhenEmpty`) enforce strict per-level ratchets:
+     | Mode | `Level1` | `Level2` | `Level3` |
+     | :--- | :--- | :--- | :--- |
+     | **`DuringFocus`** | `Allowed` | `Denied(DuringActiveFocus)` if focus active; else `Allowed` | `Denied(DuringActiveFocus)` if focus active; else `Allowed` |
+     | **`Always`** | `RequiresConfirmation` | `RequiresFriction { wait_secs: 60 }` | 24h cooldown (`RequiresCooldown(86_400)` → `CooldownPending` → `Allowed` at `unlocks_at_utc`; `request_l3_unlock` / `cancel_l3_unlock`) |
+     | **`Detox`** *(active)* | `RequiresConfirmation` | `RequiresFriction { wait_secs: 60 }` | `Denied(DetoxIrreversibleUntilExpiry { remaining_secs })` until `ends_at_utc` (`Allowed` once expired) |
+     | **`Quota`** | `RequiresConfirmation` | `Denied(QuotaLockedUntilReset)` if exhausted (`0s`); else `RequiresFriction(60)` | `Denied(QuotaLockedUntilReset)` if exhausted (`0s`); else 24h cooldown |
+
+3. **Declarative `hosts` & App Watch Reconciliation:**
+   - Every state transition (`BeginSession`, `FinishToBreak`, `SkipBreak`, `StopSession`), config save, startup boot, and exit evaluates `compute_effective_block_set` (or `compute_persistent_block_set` on shutdown) and calls `ActiveLockGuard::reconcile_blocks`, leaving untouched user lines and keeping `Always`/`Detox`/`Quota` entries active seamlessly. Foreground window watching queries `effective_set.apps`.
+
+4. **Phased Delivery Roadmap:**
+   - **Phase 1 (Current):** Core rule schema, idempotent `config.toml` migration (`default-focus`), pure deterministic `EffectiveBlockSet` + `L1/L2/L3` ratchet guards (`now_utc: i64` injection), declarative `hosts` reconciler, and persistent-rule exit preservation without breaking existing Focus/Configurator flows.
+   - **Phase 2:** SQLite persistence for daily `Quota` balances/passes (`DailyFixed` / `EarnedByFocus` resets) and background foreground app watcher during `Idle` / `ShortBreak` for persistent/quota rules.
+   - **Phase 3:** Multi-rule management UI in **Settings → Blocking** (create/edit `DuringFocus`/`Always`/`Detox`/`Quota` rules, pass activation flows, and interactive `L1/L2/L3` friction & 24h cooldown dialogs).
+
+---
+
+## 7. Cross-Platform Distribution & CI/CD (`.github/workflows/release.yml`)
 
 Triggered automatically on `v*` tags (e.g., `v0.3.0`) or manually via `workflow_dispatch`, built with `RUSTFLAGS="-D warnings"` and `Swatinem/rust-cache@v2`:
 

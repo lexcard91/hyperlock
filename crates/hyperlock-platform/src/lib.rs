@@ -19,7 +19,8 @@ use raw_window_handle::HasWindowHandle;
 
 pub use chime::ChimeKind;
 pub use guard::{
-    has_orphaned_hosts_block, recover_orphaned_hosts_if_present, ActiveLockGuard, HostsApplier,
+    has_orphaned_hosts_block, read_applied_hosts_domains_in, recover_orphaned_hosts_if_present,
+    ActiveLockGuard, HostsApplier,
 };
 pub use presence::{classify_presence, UserPresence};
 pub use snap::{

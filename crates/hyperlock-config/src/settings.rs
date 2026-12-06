@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use hyperlock_core::LockLevel;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::rules::{default_focus_rule_with_targets, BlockRule, RuleMode, DEFAULT_FOCUS_RULE_ID};
 use crate::ConfigError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -469,6 +471,12 @@ pub struct AppConfig {
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
     pub integrations: IntegrationsConfig,
+    #[serde(default)]
+    pub blocked_domains: Vec<String>,
+    #[serde(default)]
+    pub blocked_apps: Vec<String>,
+    #[serde(default = "Vec::new")]
+    pub block_rules: Vec<BlockRule>,
 }
 
 impl Default for AppConfig {
@@ -506,6 +514,9 @@ impl Default for AppConfig {
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
             integrations: IntegrationsConfig::default(),
+            blocked_domains: Vec::new(),
+            blocked_apps: Vec::new(),
+            block_rules: Vec::new(),
         }
     }
 }
@@ -590,7 +601,66 @@ impl AppConfig {
         self.integrations.mqtt.discovery_prefix =
             self.integrations.mqtt.effective_discovery_prefix();
         self.integrations.mqtt.device_id = self.integrations.mqtt.effective_device_id();
+        self.block_rules = self
+            .block_rules
+            .into_iter()
+            .map(BlockRule::normalized)
+            .collect();
         self
+    }
+
+    /// Idempotently migrates legacy blocklist fields into the default `DuringFocus` rule
+    /// whenever `block_rules` is currently empty.
+    pub fn migrate_legacy_blocks(&mut self) {
+        if !self.block_rules.is_empty() {
+            return;
+        }
+        let lock_level = LockLevel::try_from(self.default_lock_level).unwrap_or(LockLevel::Level1);
+        let default_rule =
+            default_focus_rule_with_targets(lock_level, &self.blocked_domains, &self.blocked_apps);
+        self.block_rules.push(default_rule);
+    }
+
+    pub fn default_focus_rule(&self) -> Option<&BlockRule> {
+        self.block_rules
+            .iter()
+            .find(|r| r.id == DEFAULT_FOCUS_RULE_ID)
+            .or_else(|| {
+                self.block_rules
+                    .iter()
+                    .find(|r| matches!(r.mode, RuleMode::DuringFocus))
+            })
+    }
+
+    pub fn default_focus_rule_mut(&mut self) -> Option<&mut BlockRule> {
+        if let Some(idx) = self
+            .block_rules
+            .iter()
+            .position(|r| r.id == DEFAULT_FOCUS_RULE_ID)
+        {
+            return self.block_rules.get_mut(idx);
+        }
+        let idx = self
+            .block_rules
+            .iter()
+            .position(|r| matches!(r.mode, RuleMode::DuringFocus))?;
+        self.block_rules.get_mut(idx)
+    }
+
+    pub fn sync_default_focus_targets(
+        &mut self,
+        raw_domains: &[String],
+        raw_apps: &[String],
+        lock_level: LockLevel,
+    ) {
+        let updated = default_focus_rule_with_targets(lock_level, raw_domains, raw_apps);
+        if let Some(rule) = self.default_focus_rule_mut() {
+            rule.domains = updated.domains;
+            rule.apps = updated.apps;
+            rule.lock_level = lock_level;
+        } else {
+            self.block_rules.insert(0, updated);
+        }
     }
 
     pub fn load_or_init() -> Result<Self, ConfigError> {
@@ -605,7 +675,8 @@ impl AppConfig {
 
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
         if !path.exists() {
-            let defaults = Self::default();
+            let mut defaults = Self::default();
+            defaults.migrate_legacy_blocks();
             defaults.save_to_path(path)?;
             return Ok(defaults);
         }
@@ -616,6 +687,7 @@ impl AppConfig {
                 parsed.bubble_placement = BubblePlacement::Anchor(parsed.bubble_anchor);
             }
         }
+        parsed.migrate_legacy_blocks();
         Ok(parsed.normalized())
     }
 
@@ -697,7 +769,9 @@ mod tests {
         let cfg_path = dir.join("nested").join("config.toml");
 
         let loaded = AppConfig::load_from_path(&cfg_path).expect("init default config");
-        assert_eq!(loaded, AppConfig::default());
+        let mut expected_default = AppConfig::default();
+        expected_default.migrate_legacy_blocks();
+        assert_eq!(loaded, expected_default);
         assert!(cfg_path.exists());
 
         let custom = AppConfig {
@@ -738,6 +812,9 @@ mod tests {
                 paused: "#F59E0B".to_string(),
             },
             integrations: IntegrationsConfig::default(),
+            blocked_domains: Vec::new(),
+            blocked_apps: Vec::new(),
+            block_rules: vec![default_focus_rule_with_targets(LockLevel::Level3, &[], &[])],
         };
         custom.save_to_path(&cfg_path).expect("save custom config");
 
@@ -1079,5 +1156,144 @@ timer_pause_enabled = true
 
         assert_eq!(legacy_with_pause.focus_duration_mins, 30);
         assert!(legacy_with_pause.transition_animations_enabled);
+    }
+
+    #[test]
+    fn legacy_toml_without_block_rules_migrates_idempotently() {
+        let dir = temp_test_dir("legacy_blocks");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+default_lock_level = 2
+blocked_domains = ["https://www.YouTube.com/watch", "reddit.com", "YOUTUBE.com"]
+blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
+"#,
+        )
+        .expect("write legacy config");
+
+        let mut loaded = AppConfig::load_from_path(&path).expect("load and migrate legacy config");
+        assert_eq!(loaded.block_rules.len(), 1);
+        let focus = loaded
+            .default_focus_rule()
+            .expect("default-focus rule created");
+        assert_eq!(focus.id, DEFAULT_FOCUS_RULE_ID);
+        assert_eq!(focus.mode, RuleMode::DuringFocus);
+        assert_eq!(focus.lock_level, LockLevel::Level2);
+        assert_eq!(focus.domains, vec!["reddit.com", "youtube.com"]);
+        assert_eq!(focus.apps, vec!["discord.exe", "steam"]);
+        assert!(focus.enabled);
+
+        // Calling migrate_legacy_blocks again must be a pure idempotent no-op.
+        loaded.blocked_domains.push("x.com".to_string());
+        loaded.migrate_legacy_blocks();
+        assert_eq!(loaded.block_rules.len(), 1);
+        assert_eq!(
+            loaded.default_focus_rule().expect("still exists").domains,
+            vec!["reddit.com", "youtube.com"]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn all_four_rule_modes_and_pending_unlock_roundtrip_in_toml() {
+        use crate::rules::{PendingUnlock, QuotaSource};
+
+        let cfg = AppConfig {
+            block_rules: vec![
+                default_focus_rule_with_targets(
+                    LockLevel::Level1,
+                    &["reddit.com".to_string()],
+                    &["steam".to_string()],
+                ),
+                BlockRule {
+                    id: "always-gambling".to_string(),
+                    name: "Always Blocked".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Always,
+                    lock_level: LockLevel::Level3,
+                    domains: vec!["bet365.com".to_string()],
+                    apps: vec![],
+                    pending_unlock: Some(PendingUnlock {
+                        requested_at_utc: 1_700_000_000,
+                        unlocks_at_utc: 1_700_086_400,
+                    }),
+                },
+                BlockRule {
+                    id: "detox-week".to_string(),
+                    name: "Social Detox".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Detox {
+                        ends_at_utc: 1_700_500_000,
+                    },
+                    lock_level: LockLevel::Level3,
+                    domains: vec!["tiktok.com".to_string()],
+                    apps: vec!["tiktok".to_string()],
+                    pending_unlock: None,
+                },
+                BlockRule {
+                    id: "quota-fixed".to_string(),
+                    name: "Daily Video".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Quota {
+                        source: QuotaSource::DailyFixed {
+                            daily_minutes: 30,
+                            reset_hour: 29, // verifies clamp to 23
+                        },
+                        pass_duration_minutes: 10,
+                        allow_during_breaks: false,
+                    },
+                    lock_level: LockLevel::Level2,
+                    domains: vec!["youtube.com".to_string()],
+                    apps: vec![],
+                    pending_unlock: None,
+                },
+                BlockRule {
+                    id: "quota-earned".to_string(),
+                    name: "Earned Gaming".to_string(),
+                    enabled: false,
+                    mode: RuleMode::Quota {
+                        source: QuotaSource::EarnedByFocus {
+                            pomodoros_per_reward: 2,
+                            reward_minutes: 15,
+                            daily_cap_minutes: 60,
+                            reset_hour: 4,
+                        },
+                        pass_duration_minutes: 15,
+                        allow_during_breaks: true,
+                    },
+                    lock_level: LockLevel::Level2,
+                    domains: vec![],
+                    apps: vec!["steam".to_string()],
+                    pending_unlock: None,
+                },
+            ],
+            ..AppConfig::default()
+        };
+
+        let toml_text = toml::to_string_pretty(&cfg).expect("serialize 4 rule modes");
+        let mut parsed: AppConfig = toml::from_str(&toml_text).expect("parse 4 rule modes");
+        parsed.migrate_legacy_blocks();
+        let parsed = parsed.normalized();
+
+        assert_eq!(parsed.block_rules.len(), 5);
+        assert_eq!(
+            parsed.block_rules[1].pending_unlock,
+            cfg.block_rules[1].pending_unlock
+        );
+        assert_eq!(
+            parsed.block_rules[3].mode,
+            RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 30,
+                    reset_hour: 23,
+                },
+                pass_duration_minutes: 10,
+                allow_during_breaks: false,
+            }
+        );
+        assert_eq!(parsed.block_rules[4].mode, cfg.block_rules[4].mode);
+        assert!(!parsed.block_rules[4].enabled);
     }
 }

@@ -1,4 +1,5 @@
 pub mod db;
+pub mod rules;
 pub mod settings;
 
 use thiserror::Error;
@@ -6,6 +7,10 @@ use thiserror::Error;
 pub use db::{
     default_db_path, BlockRuleRecord, Database, FrictionLogRecord, ListMode, NewBlockRule,
     NewFrictionLog, RuleType, SessionRecord,
+};
+pub use rules::{
+    default_focus_rule_with_targets, BlockRule, PendingUnlock, QuotaSource, RuleMode,
+    DEFAULT_FOCUS_RULE_ID,
 };
 pub use settings::{
     default_config_path, parse_hex_rgb, sanitize_device_id, validate_webhook_url, AppConfig,

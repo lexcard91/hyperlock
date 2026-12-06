@@ -21,16 +21,16 @@ use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
-    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, EndOfFocusMode,
-    EventPayload, EventSink, HyperlockEvent, LockLevel, MultiEventSink, RuleKind, RuleMode,
-    StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
-    TimerEvent, TimerState,
+    append_note, compute_effective_block_set, compute_persistent_block_set,
+    default_brain_dump_path, expire_finished_detox_rules, BlockDecision, BlockRule, BlockerEngine,
+    EffectiveBlockSet, EndOfFocusMode, EvaluationContext, EventPayload, EventSink, HyperlockEvent,
+    LockLevel, MultiEventSink, RuleKind, RuleMode, StrictBreakBehavior as CoreStrictBreakBehavior,
+    TimerCommand, TimerConfig, TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     anchor_point_in_monitor, classify_presence, default_platform_provider, open_path_in_os,
-    open_url_in_os, recover_orphaned_hosts_if_present, resolve_bubble_placement,
-    resolve_startup_position, select_target_monitor, ActiveLockGuard, ChimeKind, OpenAppInfo,
-    PlatformProvider, ServiceStatus, UserPresence,
+    open_url_in_os, resolve_bubble_placement, resolve_startup_position, select_target_monitor,
+    ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider, ServiceStatus, UserPresence,
 };
 
 use crate::diagnostics::{
@@ -356,11 +356,13 @@ impl HyperlockApp {
     ) -> (Self, Task<Message>) {
         let mut status_banner: Option<String> = None;
 
-        let config = match AppConfig::load_or_init() {
+        let mut config = match AppConfig::load_or_init() {
             Ok(cfg) => cfg,
             Err(err) => {
                 status_banner = Some(format!("Config por defecto ({err})"));
-                AppConfig::default()
+                let mut fallback = AppConfig::default();
+                fallback.migrate_legacy_blocks();
+                fallback
             }
         };
 
@@ -378,6 +380,28 @@ impl HyperlockApp {
         let rules = map_db_rules(&db_rules);
         let blocker = BlockerEngine::new(rules.clone());
 
+        let default_lock =
+            LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
+        let should_seed_from_db = config
+            .default_focus_rule()
+            .is_some_and(|r| r.domains.is_empty() && r.apps.is_empty())
+            && !db_rules.is_empty();
+        let mut config_dirty = false;
+        if should_seed_from_db {
+            let (domains, apps) = extract_blacklist_targets(&db_rules);
+            if !domains.is_empty() || !apps.is_empty() {
+                config.sync_default_focus_targets(&domains, &apps, default_lock);
+                config_dirty = true;
+            }
+        }
+        let now_utc = now_utc_secs();
+        if !expire_finished_detox_rules(&mut config.block_rules, now_utc).is_empty() {
+            config_dirty = true;
+        }
+        if config_dirty {
+            let _ = config.save();
+        }
+
         let webhook_sink = Arc::new(WebhookSink::new(config.integrations.webhook.clone()));
         let mqtt_sink = Arc::new(MqttSink::new(config.integrations.mqtt.clone()));
         let mqtt_connection_state = mqtt_sink.connection_state();
@@ -386,8 +410,6 @@ impl HyperlockApp {
             Arc::clone(&webhook_sink) as Arc<dyn EventSink>,
             Arc::clone(&mqtt_sink) as Arc<dyn EventSink>,
         ]));
-        let default_lock =
-            LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
         let timer = TimerEngine::new(timer_config_from_app(&config), default_lock)
             .with_event_sink(Arc::clone(&event_sink) as Arc<dyn EventSink>);
 
@@ -405,9 +427,16 @@ impl HyperlockApp {
         );
 
         let lock_guard = Arc::new(ActiveLockGuard::new(platform.clone()));
+        lock_guard.set_persistent_rules(config.block_rules.clone());
         if let Err(err) = ActiveLockGuard::install_ctrlc_handler(&lock_guard) {
             status_banner = Some(err);
         }
+
+        let startup_effective = compute_effective_block_set(
+            &config.block_rules,
+            &EvaluationContext::idle(now_utc),
+            &[],
+        );
 
         let quick_preset = QuickPreset::from_mins(config.focus_duration_mins);
         let selected_focus_mins = config.focus_duration_mins;
@@ -488,7 +517,8 @@ impl HyperlockApp {
         let open_task = app.open_bubble_window();
         let update_task = spawn_update_check();
         let service_task = spawn_service_status_check(Arc::clone(&app.platform));
-        let hosts_recovery_task = spawn_orphaned_hosts_recovery();
+        let hosts_recovery_task =
+            spawn_startup_reconcile(Arc::clone(&app.lock_guard), startup_effective);
         (
             app,
             Task::batch([open_task, update_task, service_task, hosts_recovery_task]),
@@ -625,6 +655,11 @@ impl HyperlockApp {
             Message::SelectLockLevel(level) => {
                 self.timer.set_lock_level(level);
                 self.config.default_lock_level = level.as_u8();
+                if let Some(rule) = self.config.default_focus_rule_mut() {
+                    rule.lock_level = level;
+                }
+                self.lock_guard
+                    .set_persistent_rules(self.config.block_rules.clone());
                 let _ = self.config.save();
                 Task::none()
             }
@@ -1159,6 +1194,7 @@ impl HyperlockApp {
                     } else {
                         self.new_rule_pattern.clear();
                         self.reload_rules();
+                        return self.reconcile_effective_blocks();
                     }
                 }
                 Task::none()
@@ -1166,11 +1202,12 @@ impl HyperlockApp {
             Message::AddQuickRule(kind, pattern) => {
                 if let Err(err) = self.insert_rule(kind, &pattern, self.new_rule_mode) {
                     self.set_status_banner(format!("No se pudo agregar: {err}"));
+                    Task::none()
                 } else {
                     self.reload_rules();
                     self.set_status_banner(format!("Agregado: {pattern}"));
+                    self.reconcile_effective_blocks()
                 }
-                Task::none()
             }
             Message::ApplyQuickPack(pack) => {
                 let mut added = 0usize;
@@ -1189,12 +1226,12 @@ impl HyperlockApp {
                 self.reload_rules();
                 let lang = self.lang();
                 self.set_status_banner(format!("{}: +{added}", pack.label_for(lang)));
-                Task::none()
+                self.reconcile_effective_blocks()
             }
             Message::DeleteRule(pattern) => {
                 let _ = self.db.delete_block_rule_by_pattern(&pattern);
                 self.reload_rules();
-                Task::none()
+                self.reconcile_effective_blocks()
             }
             Message::RefreshOpenWindows => self.spawn_refresh_open_windows(),
             Message::OpenWindowsRefreshed(apps) => {
@@ -1223,34 +1260,33 @@ impl HyperlockApp {
                 },
                 Message::RulesImported,
             ),
-            Message::RulesImported(res) => {
-                match res {
-                    Ok(Some(raw)) => {
-                        let entries =
-                            parse_rules_text(&raw, self.new_rule_kind, self.new_rule_mode);
-                        let mut imported = 0usize;
-                        for (kind, pat, mode) in entries {
-                            let exists = self.rules.iter().any(|r| {
-                                r.kind == kind
-                                    && r.mode == mode
-                                    && r.pattern.eq_ignore_ascii_case(&pat)
-                            });
-                            if !exists && self.insert_rule(kind, &pat, mode).is_ok() {
-                                imported += 1;
-                            }
-                        }
-                        self.reload_rules();
-                        if imported == 0 {
-                            self.set_status_banner(strings(self.lang()).banner_import_empty);
-                        } else {
-                            self.set_status_banner(format!("+{imported}"));
+            Message::RulesImported(res) => match res {
+                Ok(Some(raw)) => {
+                    let entries = parse_rules_text(&raw, self.new_rule_kind, self.new_rule_mode);
+                    let mut imported = 0usize;
+                    for (kind, pat, mode) in entries {
+                        let exists = self.rules.iter().any(|r| {
+                            r.kind == kind && r.mode == mode && r.pattern.eq_ignore_ascii_case(&pat)
+                        });
+                        if !exists && self.insert_rule(kind, &pat, mode).is_ok() {
+                            imported += 1;
                         }
                     }
-                    Ok(None) => {}
-                    Err(err) => self.set_status_banner(err),
+                    self.reload_rules();
+                    if imported == 0 {
+                        self.set_status_banner(strings(self.lang()).banner_import_empty);
+                        Task::none()
+                    } else {
+                        self.set_status_banner(format!("+{imported}"));
+                        self.reconcile_effective_blocks()
+                    }
                 }
-                Task::none()
-            }
+                Ok(None) => Task::none(),
+                Err(err) => {
+                    self.set_status_banner(err);
+                    Task::none()
+                }
+            },
             Message::ExportRules => {
                 let csv = format_rules_csv(&self.rules);
                 Task::perform(
@@ -1535,10 +1571,11 @@ impl HyperlockApp {
             }
             Message::LocksActivated(res) => {
                 if let Err(err) = res {
-                    eprintln!("[hyperlock] lock_guard.activate failed: {err}");
+                    eprintln!("[hyperlock] lock_guard.reconcile_blocks failed: {err}");
                     log_diagnostic("lock_activate", &err);
+                    let has_domains = !self.current_effective_block_set().domains.is_empty();
                     if cfg!(target_os = "windows")
-                        && !self.blocker.blacklisted_domains().is_empty()
+                        && has_domains
                         && self.service_status != ServiceStatus::Active
                     {
                         self.set_status_banner(strings(self.lang()).banner_svc_uac_hint);
@@ -1719,7 +1756,7 @@ impl HyperlockApp {
                             &Utc::now().to_rfc3339(),
                         );
                     }
-                    let _ = self.lock_guard.deactivate();
+                    self.reconcile_persistent_on_exit();
                     self.mqtt_sink.shutdown_blocking();
                     iced::exit()
                 }
@@ -1876,7 +1913,14 @@ impl HyperlockApp {
     }
 
     fn reset_defaults(&mut self) -> Task<Message> {
+        let existing_rules = std::mem::take(&mut self.config.block_rules);
         self.config = AppConfig::default();
+        if !existing_rules.is_empty() {
+            self.config.block_rules = existing_rules;
+        } else {
+            self.config.migrate_legacy_blocks();
+        }
+        self.reload_rules();
         self.active_transition = None;
         self.webhook_sink
             .update_config(self.config.integrations.webhook.clone());
@@ -2092,17 +2136,7 @@ impl HyperlockApp {
         }
         self.evaluate_transition(&prev_state);
 
-        let domains = self.blocker.blacklisted_domains();
-        let guard = Arc::clone(&self.lock_guard);
-        Task::perform(
-            async move {
-                match tokio::task::spawn_blocking(move || guard.activate(&domains)).await {
-                    Ok(res) => res,
-                    Err(err) => Err(format!("Error ejecutando bloqueo en segundo plano: {err}")),
-                }
-            },
-            Message::LocksActivated,
-        )
+        self.reconcile_effective_blocks()
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
@@ -2383,11 +2417,55 @@ impl HyperlockApp {
             return Task::none();
         };
 
-        let decision = self.blocker.evaluate_window(
-            &active.app_name,
-            &active.window_title,
-            self.timer.lock_level(),
-        );
+        let app_lower = active.app_name.trim().to_lowercase();
+        let title_lower = active.window_title.trim().to_lowercase();
+        if app_lower.contains("hyperlock") || title_lower.contains("hyperlock") {
+            self.last_valid_activity_at = Some(Instant::now());
+            return Task::none();
+        }
+
+        let effective = self.current_effective_block_set();
+        let matched_effective_app = effective.apps.iter().any(|target| {
+            !target.is_empty() && (app_lower.contains(target) || title_lower.contains(target))
+        });
+
+        let allowlisted = self.rules.iter().any(|rule| {
+            rule.mode == RuleMode::Allowlist
+                && rule.kind == RuleKind::App
+                && (app_lower.contains(&rule.pattern) || title_lower.contains(&rule.pattern))
+        });
+
+        let decision = if self.timer.lock_level() == LockLevel::Level3 {
+            if matched_effective_app {
+                let target = if !active.app_name.trim().is_empty() {
+                    active.app_name.trim().to_string()
+                } else {
+                    active.window_title.trim().to_string()
+                };
+                BlockDecision::Blocked {
+                    matched_pattern: None,
+                    target,
+                }
+            } else {
+                self.blocker.evaluate_window(
+                    &active.app_name,
+                    &active.window_title,
+                    LockLevel::Level3,
+                )
+            }
+        } else if matched_effective_app && !allowlisted {
+            let target = if !active.app_name.trim().is_empty() {
+                active.app_name.trim().to_string()
+            } else {
+                active.window_title.trim().to_string()
+            };
+            BlockDecision::Blocked {
+                matched_pattern: None,
+                target,
+            }
+        } else {
+            BlockDecision::Allowed
+        };
 
         match decision {
             BlockDecision::Allowed => {
@@ -2503,23 +2581,59 @@ impl HyperlockApp {
         self.release_locks_and_close_friction()
     }
 
-    fn release_locks_and_close_friction(&mut self) -> Task<Message> {
+    fn evaluation_context(&self) -> EvaluationContext {
+        EvaluationContext::from_timer_state(self.timer.state(), now_utc_secs())
+    }
+
+    fn current_effective_block_set(&mut self) -> EffectiveBlockSet {
+        let now_utc = now_utc_secs();
+        if !expire_finished_detox_rules(&mut self.config.block_rules, now_utc).is_empty() {
+            let _ = self.config.save();
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+        }
+        compute_effective_block_set(&self.config.block_rules, &self.evaluation_context(), &[])
+    }
+
+    fn reconcile_effective_blocks(&mut self) -> Task<Message> {
+        let effective = self.current_effective_block_set();
+        let dnd_enabled = self.timer.is_lock_active();
         let guard = Arc::clone(&self.lock_guard);
-        let deactivate_task = Task::perform(
+        let task = Task::perform(
             async move {
-                match tokio::task::spawn_blocking(move || guard.deactivate()).await {
+                match tokio::task::spawn_blocking(move || {
+                    guard.reconcile_blocks(&effective, dnd_enabled).map(|_| ())
+                })
+                .await
+                {
                     Ok(res) => res,
-                    Err(err) => Err(format!(
-                        "Error restaurando bloqueos en segundo plano: {err}"
-                    )),
+                    Err(err) => Err(format!("Error reconciliando bloqueos: {err}")),
                 }
             },
-            Message::LocksDeactivated,
+            if dnd_enabled {
+                Message::LocksActivated
+            } else {
+                Message::LocksDeactivated
+            },
         );
+        task
+    }
+
+    fn reconcile_persistent_on_exit(&mut self) {
+        let now_utc = now_utc_secs();
+        let _ = expire_finished_detox_rules(&mut self.config.block_rules, now_utc);
+        self.lock_guard
+            .set_persistent_rules(self.config.block_rules.clone());
+        let persistent = compute_persistent_block_set(&self.config.block_rules, now_utc);
+        let _ = self.lock_guard.reconcile_blocks(&persistent, false);
+    }
+
+    fn release_locks_and_close_friction(&mut self) -> Task<Message> {
+        let reconcile_task = self.reconcile_effective_blocks();
         if let Some(id) = self.friction_window.take() {
-            Task::batch([deactivate_task, window::close(id)])
+            Task::batch([reconcile_task, window::close(id)])
         } else {
-            deactivate_task
+            reconcile_task
         }
     }
 
@@ -2533,6 +2647,15 @@ impl HyperlockApp {
         let db_rules = self.db.list_block_rules().unwrap_or_default();
         self.rules = map_db_rules(&db_rules);
         self.blocker = BlockerEngine::new(self.rules.clone());
+
+        let (domains, apps) = extract_blacklist_targets(&db_rules);
+        let default_lock =
+            LockLevel::try_from(self.config.default_lock_level).unwrap_or(LockLevel::Level1);
+        self.config
+            .sync_default_focus_targets(&domains, &apps, default_lock);
+        let _ = self.config.save();
+        self.lock_guard
+            .set_persistent_rules(self.config.block_rules.clone());
     }
 
     fn current_bubble_size(&self) -> Size {
@@ -2956,7 +3079,7 @@ impl HyperlockApp {
     }
 
     fn launch_installer_and_exit(&mut self, saved_path: &std::path::Path) -> Task<Message> {
-        let _ = self.lock_guard.deactivate();
+        self.reconcile_persistent_on_exit();
         match launch_update_installer(saved_path) {
             Ok(true) => iced::exit(),
             Ok(false) => {
@@ -3022,11 +3145,20 @@ fn spawn_service_status_check(platform: Arc<dyn PlatformProvider>) -> Task<Messa
     )
 }
 
-fn spawn_orphaned_hosts_recovery() -> Task<Message> {
+fn spawn_startup_reconcile(
+    guard: Arc<ActiveLockGuard>,
+    startup_effective: EffectiveBlockSet,
+) -> Task<Message> {
+    let was_empty_expectation = startup_effective.domains.is_empty();
     Task::perform(
-        async {
-            match tokio::task::spawn_blocking(recover_orphaned_hosts_if_present).await {
-                Ok(res) => res,
+        async move {
+            match tokio::task::spawn_blocking(move || {
+                guard.reconcile_blocks(&startup_effective, false)
+            })
+            .await
+            {
+                Ok(Ok(changed)) => Ok(was_empty_expectation && changed),
+                Ok(Err(err)) => Err(err),
                 Err(err) => Err(format!("Error comprobando recuperación hosts: {err}")),
             }
         },
@@ -3293,6 +3425,25 @@ fn map_db_rules(records: &[BlockRuleRecord]) -> Vec<BlockRule> {
             },
         })
         .collect()
+}
+
+fn now_utc_secs() -> i64 {
+    Utc::now().timestamp()
+}
+
+fn extract_blacklist_targets(records: &[BlockRuleRecord]) -> (Vec<String>, Vec<String>) {
+    let mut domains = Vec::new();
+    let mut apps = Vec::new();
+    for rec in records {
+        if rec.list_mode != ListMode::Blacklist {
+            continue;
+        }
+        match rec.rule_type {
+            RuleType::Domain => domains.push(rec.pattern.clone()),
+            RuleType::App => apps.push(rec.pattern.clone()),
+        }
+    }
+    (domains, apps)
 }
 
 fn apply_step(current: u64, delta: i64, min: u64, max: u64) -> u64 {

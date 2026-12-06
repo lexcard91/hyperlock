@@ -1,4 +1,5 @@
 pub mod blocker;
+pub mod blocking;
 pub mod braindump;
 pub mod events;
 pub mod timer;
@@ -9,6 +10,13 @@ use thiserror::Error;
 pub use blocker::{
     generate_challenge, verify_challenge, BlockDecision, BlockRule, BlockerEngine, RuleKind,
     RuleMode, CHALLENGE_LEN, L1_WAIT_SECS, L3_WAIT_SECS,
+};
+pub use blocking::{
+    cancel_l3_unlock, compute_effective_block_set, compute_persistent_block_set,
+    evaluate_rule_mutation, expire_finished_detox_rules, normalize_app_target,
+    normalize_domain_target, request_l3_unlock, ActivePass, EffectiveBlockSet, EvaluationContext,
+    GuardDecision, GuardDenyReason, PendingUnlock, QuotaSource, RuleMutation,
+    DEFAULT_FOCUS_RULE_ID, L2_FRICTION_WAIT_SECS, L3_COOLDOWN_SECS,
 };
 pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
 pub use events::{
