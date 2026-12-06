@@ -820,4 +820,185 @@ mod tests {
         let dnd = platform.dnd_calls.lock().expect("dnd");
         assert_eq!(*dnd, vec![true, false]);
     }
+
+    struct TempFileHostsApplier {
+        path: std::path::PathBuf,
+        apply_writes: Mutex<usize>,
+        restore_writes: Mutex<usize>,
+    }
+
+    impl TempFileHostsApplier {
+        fn new(path: std::path::PathBuf) -> Self {
+            Self {
+                path,
+                apply_writes: Mutex::new(0),
+                restore_writes: Mutex::new(0),
+            }
+        }
+
+        fn assemble_hosts_content(existing: &str, domains: &[String]) -> String {
+            let line_ending = if existing.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let base = Self::strip_hyperlock_block(existing, line_ending);
+
+            let mut expanded = BTreeSet::new();
+            for raw in domains {
+                if let Some(root) = normalize_domain_target(raw) {
+                    expanded.insert(format!("www.{root}"));
+                    expanded.insert(root);
+                }
+            }
+
+            if expanded.is_empty() {
+                return base;
+            }
+
+            let block_capacity: usize = HOSTS_START_MARKER.len()
+                + HOSTS_END_MARKER.len()
+                + line_ending.len() * 3
+                + expanded
+                    .iter()
+                    .map(|h| 8 + h.len() + line_ending.len())
+                    .sum::<usize>();
+            let mut out = String::with_capacity(base.len() + block_capacity);
+            out.push_str(&base);
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push_str(line_ending);
+            }
+            out.push_str(HOSTS_START_MARKER);
+            out.push_str(line_ending);
+            for host in expanded {
+                out.push_str("0.0.0.0 ");
+                out.push_str(&host);
+                out.push_str(line_ending);
+            }
+            out.push_str(HOSTS_END_MARKER);
+            out.push_str(line_ending);
+            out
+        }
+
+        fn strip_hyperlock_block(existing: &str, line_ending: &str) -> String {
+            let had_trailing = existing.ends_with('\n');
+            let mut kept = Vec::new();
+            let mut inside = false;
+            for line in existing.lines() {
+                let trimmed = line.trim();
+                if !inside {
+                    if trimmed == HOSTS_START_MARKER {
+                        inside = true;
+                    } else {
+                        kept.push(line);
+                    }
+                } else if trimmed == HOSTS_END_MARKER {
+                    inside = false;
+                }
+            }
+            let mut out = kept.join(line_ending);
+            if had_trailing && !out.is_empty() {
+                out.push_str(line_ending);
+            }
+            out
+        }
+
+        fn atomic_write(&self, content: &str) -> Result<(), String> {
+            let tmp = self.path.with_extension("tmp");
+            std::fs::write(&tmp, content.as_bytes()).map_err(|e| format!("{e}"))?;
+            std::fs::rename(&tmp, &self.path).map_err(|e| format!("{e}"))
+        }
+    }
+
+    impl HostsApplier for TempFileHostsApplier {
+        fn apply(&self, domains: &[String]) -> Result<(), String> {
+            let existing = std::fs::read_to_string(&self.path).unwrap_or_default();
+            let rendered = Self::assemble_hosts_content(&existing, domains);
+            self.atomic_write(&rendered)?;
+            *self.apply_writes.lock().expect("apply writes") += 1;
+            Ok(())
+        }
+
+        fn restore(&self) -> Result<(), String> {
+            let existing = std::fs::read_to_string(&self.path).unwrap_or_default();
+            let line_ending = if existing.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            let cleaned = Self::strip_hyperlock_block(&existing, line_ending);
+            self.atomic_write(&cleaned)?;
+            *self.restore_writes.lock().expect("restore writes") += 1;
+            Ok(())
+        }
+
+        fn probe_applied_domains(&self) -> Option<BTreeSet<String>> {
+            read_applied_hosts_domains_in(&self.path)
+        }
+    }
+
+    #[test]
+    fn reconcile_hosts_1000_domains_single_atomic_write_no_duplicates_and_clean_restore() {
+        let dir = std::env::temp_dir().join(format!(
+            "hyperlock_1000_domains_test_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let hosts_path = dir.join("hosts");
+        let original = "127.0.0.1 localhost\n::1 localhost\n";
+        std::fs::write(&hosts_path, original).expect("seed hosts");
+
+        let platform = Arc::new(MockPlatform::default());
+        let applier = Arc::new(TempFileHostsApplier::new(hosts_path.clone()));
+        let guard = ActiveLockGuard::with_hosts_applier(platform, applier.clone());
+
+        let mut large_set = EffectiveBlockSet::default();
+        for i in 0..1_000 {
+            large_set.domains.insert(format!("site-{i:04}.example"));
+        }
+
+        assert!(guard.reconcile_hosts(&large_set).expect("apply 1000"));
+        assert_eq!(*applier.apply_writes.lock().expect("writes"), 1);
+
+        let written = std::fs::read_to_string(&hosts_path).expect("read written hosts");
+        let mut inside = false;
+        let mut host_lines = std::collections::HashSet::new();
+        let mut line_count = 0usize;
+        for line in written.lines() {
+            if line == HOSTS_START_MARKER {
+                inside = true;
+                continue;
+            }
+            if line == HOSTS_END_MARKER {
+                inside = false;
+                continue;
+            }
+            if inside {
+                line_count += 1;
+                assert!(line.starts_with("0.0.0.0 "));
+                assert!(
+                    host_lines.insert(line.to_string()),
+                    "duplicate line: {line}"
+                );
+            }
+        }
+        // 1,000 root domains + 1,000 www. aliases = 2,000 unique lines.
+        assert_eq!(line_count, 2_000);
+        assert_eq!(host_lines.len(), 2_000);
+        assert!(written.starts_with(original));
+        assert_eq!(
+            read_applied_hosts_domains_in(&hosts_path).expect("probe"),
+            large_set.domains
+        );
+
+        // Restoring returns original hosts verbatim in a single write.
+        assert!(guard
+            .reconcile_hosts(&EffectiveBlockSet::default())
+            .expect("restore"));
+        assert_eq!(*applier.restore_writes.lock().expect("restores"), 1);
+        let restored = std::fs::read_to_string(&hosts_path).expect("read restored");
+        assert_eq!(restored, original);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

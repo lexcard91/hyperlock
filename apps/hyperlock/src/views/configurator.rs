@@ -1,7 +1,7 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
     button, canvas, column, container, image, mouse_area, row, scrollable, stack, svg, text,
-    text_input, Space,
+    text_input, tooltip, Space,
 };
 use iced::{
     event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
@@ -9,9 +9,9 @@ use iced::{
 };
 
 use hyperlock_config::{
-    parse_hex_rgb, validate_webhook_url, BlockRule, BubbleAnchor, BubblePlacement,
-    EndOfFocusAction, LanguagePreference, QuotaSource, RuleMode as BlockingRuleMode, StatePalette,
-    StrictBreakBehavior, ThemePreference,
+    all_presets, parse_hex_rgb, validate_webhook_url, BlockRule, BlockingPreset, BubbleAnchor,
+    BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
+    RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemePreference,
 };
 use hyperlock_core::{HyperlockEvent, LockLevel, RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
@@ -20,28 +20,28 @@ use crate::app::{
     ConfigTab, HyperlockApp, Message, StateColorSlot, TimelineSegment, WebhookTestStatus,
 };
 use crate::blocking_ui::{
-    effective_remaining_quota_secs, format_cooldown_remaining, format_detox_remaining,
-    format_pass_countdown_mm_ss, format_quota_balance_mins, EditorQuotaSourceKind,
-    RatchetModalKind, RatchetModalState, RuleEditorDraft, RuleModeKind,
+    effective_remaining_quota_secs, filter_and_paginate_domains, format_cooldown_remaining,
+    format_detox_remaining, format_pass_countdown_mm_ss, format_quota_balance_mins,
+    EditorQuotaSourceKind, RatchetModalKind, RatchetModalState, RuleEditorDraft, RuleModeKind,
+    DOMAIN_FILTER_THRESHOLD, DOMAIN_PAGE_LIMIT,
 };
 use crate::i18n::{
     event_label, fmt_about_available, fmt_about_downloaded_in, fmt_about_downloading,
-    fmt_about_install_tag, fmt_about_up_to_date, fmt_detox_remaining_line,
-    fmt_l3_cooldown_pending_line, fmt_l3_unlocked_banner, fmt_proportional_preview,
-    fmt_quota_status_daily, fmt_quota_status_earned, fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait,
-    fmt_ratchet_l3_pending_body, fmt_rule_active_pass_btn, fmt_rule_count_summary,
-    fmt_rule_open_pass_btn, fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version,
-    strings, Lang,
+    fmt_about_install_tag, fmt_about_up_to_date, fmt_detox_remaining_line, fmt_domains_showing_of,
+    fmt_l3_cooldown_pending_line, fmt_l3_unlocked_banner, fmt_preset_summary_line,
+    fmt_proportional_preview, fmt_quota_status_daily, fmt_quota_status_earned,
+    fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait, fmt_ratchet_l3_pending_body,
+    fmt_rule_active_pass_btn, fmt_rule_count_summary, fmt_rule_open_pass_btn,
+    fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version, strings, Lang,
 };
 use crate::mqtt::MqttConnectionState;
-use crate::rules_io::QuickPack;
 use crate::theme::{
     badge_button_style, capsule_style, contrast_fg, ghost_button_style, glass_shell_style,
     hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
     minimal_switch_knob_style, neutral_primary_button_style, outline_button_style,
     primary_button_style, resolve_palette_preview_colors, rgb8, segmented_pill_style,
     shadcn_card_style, shadcn_input_style, sidebar_nav_button_style, thin_scrollable_style,
-    ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
     STRICT_WARNING_AMBER,
 };
 use crate::ui::icons::{self, IconKind};
@@ -1435,6 +1435,12 @@ fn expanded_rule_targets_drawer<'a>(
     .spacing(8)
     .align_y(Alignment::Center);
 
+    let filtered = filter_and_paginate_domains(
+        &rule.domains,
+        &app.rule_domain_filter,
+        app.rule_show_all_domains,
+    );
+
     let chips_area: Element<'a, Message> = if rule.domains.is_empty() && rule.apps.is_empty() {
         text(s.rule_targets_empty)
             .size(12)
@@ -1443,7 +1449,7 @@ fn expanded_rule_targets_drawer<'a>(
             .into()
     } else {
         let mut chips = row![].spacing(6).align_y(Alignment::Center);
-        for dom in &rule.domains {
+        for dom in &filtered.visible {
             chips = chips.push(
                 button(
                     row![
@@ -1465,7 +1471,7 @@ fn expanded_rule_targets_drawer<'a>(
                 .on_press(Message::RemoveTargetFromRule(
                     rule.id.clone(),
                     RuleKind::Domain,
-                    dom.clone(),
+                    (*dom).clone(),
                 )),
             );
         }
@@ -1498,21 +1504,15 @@ fn expanded_rule_targets_drawer<'a>(
         chips.wrap().into()
     };
 
-    let mut packs_row = row![].spacing(6);
-    for pack in QuickPack::ALL {
-        packs_row = packs_row.push(
-            button(
-                row![
-                    icons::lucide(IconKind::Plus, palette.text_muted, 10.0),
-                    text(pack.label_for(lang)).size(11).font(FONT_UI_MEDIUM),
-                ]
-                .spacing(4)
-                .align_y(Alignment::Center),
-            )
-            .padding([4, 8])
-            .style(outline_button_style(palette, false))
-            .on_press(Message::ApplyQuickPackToRule(rule.id.clone(), pack)),
-        );
+    let mut presets_row = row![].spacing(6);
+    for preset in all_presets() {
+        presets_row = presets_row.push(preset_chip_with_tooltip(
+            preset,
+            false,
+            lang,
+            palette,
+            Message::ApplyPresetToRule(rule.id.clone(), preset.id),
+        ));
     }
 
     let io_row = row![
@@ -1566,11 +1566,64 @@ fn expanded_rule_targets_drawer<'a>(
             .font(FONT_UI_SEMIBOLD)
             .color(palette.text_muted),
         add_bar,
-        chips_area,
-        packs_row.wrap(),
-        io_row,
     ]
     .spacing(8);
+
+    if rule.domains.len() > DOMAIN_FILTER_THRESHOLD {
+        drawer_col = drawer_col.push(
+            text_input(s.rule_search_placeholder, &app.rule_domain_filter)
+                .on_input(Message::RuleDomainFilterChanged)
+                .font(FONT_UI)
+                .padding([5, 10])
+                .size(12)
+                .style(shadcn_input_style(palette)),
+        );
+    }
+
+    drawer_col = drawer_col.push(chips_area);
+
+    if filtered.total_matching > DOMAIN_PAGE_LIMIT {
+        drawer_col = drawer_col.push(
+            row![
+                text(fmt_domains_showing_of(
+                    lang,
+                    filtered.visible.len(),
+                    filtered.total_matching
+                ))
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted)
+                .width(Length::Fill),
+                button(
+                    text(if app.rule_show_all_domains {
+                        s.rule_show_less
+                    } else {
+                        s.rule_show_all
+                    })
+                    .size(11)
+                    .font(FONT_UI_MEDIUM),
+                )
+                .padding([3, 9])
+                .style(outline_button_style(palette, app.rule_show_all_domains))
+                .on_press(Message::ToggleRuleShowAllDomains),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    drawer_col = drawer_col
+        .push(
+            column![
+                text(s.rule_merge_preset_title)
+                    .size(11)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_muted),
+                presets_row.wrap(),
+            ]
+            .spacing(6),
+        )
+        .push(io_row);
 
     if !app.open_windows.is_empty() {
         let mut radar_items = column![].spacing(4);
@@ -1616,6 +1669,64 @@ fn expanded_rule_targets_drawer<'a>(
     container(drawer_col).padding([10, 12]).into()
 }
 
+fn preset_chip_with_tooltip<'a>(
+    preset: &'static BlockingPreset,
+    selected: bool,
+    lang: Lang,
+    palette: ThemePalette,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let (label, desc) = match lang {
+        Lang::Es => (preset.name_es, preset.description_es),
+        Lang::En => (preset.name_en, preset.description_en),
+    };
+    let icon = if selected {
+        IconKind::Check
+    } else {
+        IconKind::Plus
+    };
+    let chip = button(
+        row![
+            icons::lucide(
+                icon,
+                if selected {
+                    palette.break_accent
+                } else {
+                    palette.text_muted
+                },
+                10.0,
+            ),
+            text(format!("{label} · {}", preset.domains.len()))
+                .size(11)
+                .font(if selected {
+                    FONT_UI_SEMIBOLD
+                } else {
+                    FONT_UI_MEDIUM
+                }),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(outline_button_style(palette, selected))
+    .on_press(on_press);
+
+    tooltip(
+        chip,
+        container(
+            text(desc)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_primary),
+        )
+        .padding([5, 8])
+        .style(tooltip_box_style(palette)),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
 fn rule_editor_card<'a>(
     editor: &'a RuleEditorDraft,
     lang: Lang,
@@ -1643,6 +1754,44 @@ fn rule_editor_card<'a>(
             .on_press(Message::CloseRuleEditor),
     ]
     .align_y(Alignment::Center);
+
+    let mut body = column![].spacing(10);
+
+    if !is_editing {
+        let mut preset_chips = row![].spacing(6);
+        for preset in all_presets() {
+            let selected = editor.selected_presets.contains(&preset.id);
+            preset_chips = preset_chips.push(preset_chip_with_tooltip(
+                preset,
+                selected,
+                lang,
+                palette,
+                Message::EditorTogglePreset(preset.id),
+            ));
+        }
+        let mut templates_col = column![
+            text(s.editor_lbl_templates)
+                .size(11)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_muted),
+            preset_chips.wrap(),
+        ]
+        .spacing(6);
+
+        if !editor.selected_presets.is_empty() {
+            templates_col = templates_col.push(
+                text(fmt_preset_summary_line(
+                    lang,
+                    editor.preset_domains.len(),
+                    editor.preset_apps.len(),
+                ))
+                .size(11)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.break_accent),
+            );
+        }
+        body = body.push(templates_col);
+    }
 
     let name_row = column![
         text(s.editor_lbl_name)
@@ -1718,7 +1867,7 @@ fn rule_editor_card<'a>(
     ]
     .spacing(4);
 
-    let mut body = column![name_row, mode_row, lock_row].spacing(10);
+    body = body.push(name_row).push(mode_row).push(lock_row);
 
     match editor.mode_kind {
         RuleModeKind::DuringFocus | RuleModeKind::Always => {}

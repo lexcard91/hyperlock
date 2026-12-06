@@ -1,6 +1,6 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use hyperlock_config::{BlockRule, QuotaSource, RuleMode};
+use hyperlock_config::{find_preset, BlockRule, QuotaSource, RuleMode, SuggestedRuleMode};
 use hyperlock_core::{
     compute_quota_cycle_start, normalize_app_target, normalize_domain_target, quota_reset_hour,
     remaining_budget_secs, rollover_quota_if_needed, ActivePass, EvaluationContext, LockLevel,
@@ -8,6 +8,44 @@ use hyperlock_core::{
 };
 
 use crate::i18n::{strings, Lang};
+
+pub const DOMAIN_FILTER_THRESHOLD: usize = 15;
+pub const DOMAIN_PAGE_LIMIT: usize = 25;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilteredDomains<'a> {
+    pub visible: Vec<&'a String>,
+    pub total_matching: usize,
+    pub total_all: usize,
+    pub truncated: bool,
+}
+
+pub fn filter_and_paginate_domains<'a>(
+    domains: &'a [String],
+    query: &str,
+    show_all: bool,
+) -> FilteredDomains<'a> {
+    let q = query.trim().to_ascii_lowercase();
+    let mut matching: Vec<&'a String> = if q.is_empty() {
+        domains.iter().collect()
+    } else {
+        domains
+            .iter()
+            .filter(|d| d.to_ascii_lowercase().contains(&q))
+            .collect()
+    };
+    let total_matching = matching.len();
+    let truncated = !show_all && total_matching > DOMAIN_PAGE_LIMIT;
+    if truncated {
+        matching.truncate(DOMAIN_PAGE_LIMIT);
+    }
+    FilteredDomains {
+        visible: matching,
+        total_matching,
+        total_all: domains.len(),
+        truncated,
+    }
+}
 
 pub fn format_detox_remaining(remaining_secs: i64, _lang: Lang) -> String {
     let secs = remaining_secs.max(0);
@@ -141,6 +179,9 @@ pub struct RuleEditorDraft {
     pub quota_allow_during_breaks: bool,
     pub initial_domains_input: String,
     pub initial_apps_input: String,
+    pub selected_presets: Vec<&'static str>,
+    pub preset_domains: Vec<String>,
+    pub preset_apps: Vec<String>,
     pub validation_error: Option<String>,
 }
 
@@ -162,8 +203,86 @@ impl RuleEditorDraft {
             quota_allow_during_breaks: true,
             initial_domains_input: String::new(),
             initial_apps_input: String::new(),
+            selected_presets: Vec::new(),
+            preset_domains: Vec::new(),
+            preset_apps: Vec::new(),
             validation_error: None,
         }
+    }
+
+    pub fn toggle_preset(&mut self, preset_id: &str, lang: Lang) {
+        let Some(preset) = find_preset(preset_id) else {
+            return;
+        };
+
+        if let Some(pos) = self.selected_presets.iter().position(|id| *id == preset.id) {
+            self.selected_presets.remove(pos);
+        } else {
+            let is_first = self.selected_presets.is_empty();
+            self.selected_presets.push(preset.id);
+            if is_first {
+                if self.name.trim().is_empty() {
+                    self.name = match lang {
+                        Lang::Es => preset.name_es.to_string(),
+                        Lang::En => preset.name_en.to_string(),
+                    };
+                }
+                self.lock_level = preset.suggested_lock_level;
+                match preset.suggested_mode {
+                    SuggestedRuleMode::DuringFocus => {
+                        self.mode_kind = RuleModeKind::DuringFocus;
+                    }
+                    SuggestedRuleMode::Always => {
+                        self.mode_kind = RuleModeKind::Always;
+                    }
+                    SuggestedRuleMode::DetoxDays(days) => {
+                        self.mode_kind = RuleModeKind::Detox;
+                        self.detox_hours_input = days.max(1).saturating_mul(24).to_string();
+                    }
+                    SuggestedRuleMode::QuotaDaily {
+                        daily_minutes,
+                        pass_duration_minutes,
+                    } => {
+                        self.mode_kind = RuleModeKind::Quota;
+                        self.quota_source_kind = EditorQuotaSourceKind::DailyFixed;
+                        self.quota_daily_mins_input = daily_minutes.to_string();
+                        self.quota_pass_mins_input = pass_duration_minutes.max(1).to_string();
+                        self.quota_reset_hour_input = "4".to_string();
+                        self.quota_allow_during_breaks = false;
+                    }
+                }
+            }
+        }
+
+        let mut domain_set = HashSet::new();
+        let mut combined_domains = Vec::new();
+        let mut app_set = HashSet::new();
+        let mut combined_apps = Vec::new();
+
+        for id in &self.selected_presets {
+            if let Some(p) = find_preset(id) {
+                for raw in p.domains {
+                    if let Some(norm) = normalize_domain_target(raw) {
+                        if domain_set.insert(norm.clone()) {
+                            combined_domains.push(norm);
+                        }
+                    }
+                }
+                for raw in p.apps {
+                    if let Some(norm) = normalize_app_target(raw) {
+                        if app_set.insert(norm.clone()) {
+                            combined_apps.push(norm);
+                        }
+                    }
+                }
+            }
+        }
+
+        combined_domains.sort();
+        combined_apps.sort();
+        self.preset_domains = combined_domains;
+        self.preset_apps = combined_apps;
+        self.validation_error = None;
     }
 
     pub fn from_rule(rule: &BlockRule, now_utc: i64) -> Self {
@@ -325,6 +444,8 @@ impl RuleEditorDraft {
         };
 
         if existing.is_none() {
+            domains.extend(self.preset_domains.iter().cloned());
+            apps.extend(self.preset_apps.iter().cloned());
             for part in self.initial_domains_input.split([',', ';', '\n']) {
                 if let Some(clean) = normalize_domain_target(part) {
                     domains.push(clean);
@@ -892,5 +1013,70 @@ mod tests {
         let focus_items = build_tray_quota_items(&rules, &states, &[], &focus_ctx, 0);
         assert!(!focus_items[0].enabled_in_tray);
         assert!(!focus_items[1].enabled_in_tray);
+    }
+
+    #[test]
+    fn rule_editor_draft_combines_multiple_presets_without_duplicates() {
+        let mut draft = RuleEditorDraft::new_default(LockLevel::Level1);
+        draft.toggle_preset("social", Lang::Es);
+        assert_eq!(draft.name, "Redes sociales");
+        assert_eq!(draft.mode_kind, RuleModeKind::Quota);
+        assert_eq!(draft.quota_daily_mins_input, "20");
+        assert_eq!(draft.quota_pass_mins_input, "10");
+        assert!(!draft.quota_allow_during_breaks);
+        assert_eq!(draft.lock_level, LockLevel::Level2);
+
+        let social_count = draft.preset_domains.len();
+        assert!(social_count >= 50);
+
+        // Selecting a second preset merges domains + apps while preserving first preset mode/lock/name.
+        draft.toggle_preset("gaming", Lang::Es);
+        assert_eq!(draft.name, "Redes sociales");
+        assert_eq!(draft.mode_kind, RuleModeKind::Quota);
+        assert_eq!(draft.lock_level, LockLevel::Level2);
+        assert!(draft.preset_domains.len() > social_count);
+        assert!(draft.preset_apps.len() >= 20);
+
+        // Deselecting social leaves gaming targets intact cleanly.
+        draft.toggle_preset("social", Lang::Es);
+        assert_eq!(draft.selected_presets, vec!["gaming"]);
+
+        draft.initial_domains_input = "example.com".to_string();
+        let built = draft
+            .to_block_rule(None, "rule-test", 1_700_000_000)
+            .expect("valid built rule");
+        assert!(built.domains.contains(&"example.com".to_string()));
+        assert!(built
+            .domains
+            .contains(&"store.steampowered.com".to_string()));
+        assert!(built.apps.contains(&"steam".to_string()));
+    }
+
+    #[test]
+    fn filter_and_paginate_domains_caps_large_lists_to_25_and_filters_substrings() {
+        let domains: Vec<String> = (0..60)
+            .map(|i| {
+                if i % 10 == 0 {
+                    format!("bet-{i:02}.com")
+                } else {
+                    format!("portal-{i:02}.net")
+                }
+            })
+            .collect();
+
+        let default_view = filter_and_paginate_domains(&domains, "", false);
+        assert_eq!(default_view.total_all, 60);
+        assert_eq!(default_view.total_matching, 60);
+        assert_eq!(default_view.visible.len(), DOMAIN_PAGE_LIMIT);
+        assert!(default_view.truncated);
+
+        let expanded_view = filter_and_paginate_domains(&domains, "", true);
+        assert_eq!(expanded_view.visible.len(), 60);
+        assert!(!expanded_view.truncated);
+
+        let filtered = filter_and_paginate_domains(&domains, "BET-", false);
+        assert_eq!(filtered.total_matching, 6);
+        assert_eq!(filtered.visible.len(), 6);
+        assert!(!filtered.truncated);
     }
 }

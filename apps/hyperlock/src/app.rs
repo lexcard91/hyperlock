@@ -13,11 +13,11 @@ use iced::{clipboard, window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
 
 use hyperlock_config::{
-    default_config_path, default_db_path, validate_webhook_url, AppConfig,
-    BlockRule as EngineBlockRule, BlockRuleRecord, BubbleAnchor, BubblePlacement, Database,
-    EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule, NewFrictionLog,
-    RuleMode as BlockingRuleMode, RuleType, SessionRecord, StatePalette, StrictBreakBehavior,
-    ThemePreference,
+    default_config_path, default_db_path, find_preset, merge_preset_into_rule,
+    validate_webhook_url, AppConfig, BlockRule as EngineBlockRule, BlockRuleRecord, BubbleAnchor,
+    BubblePlacement, Database, EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule,
+    NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord, StatePalette,
+    StrictBreakBehavior, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -51,10 +51,10 @@ use crate::diagnostics::{
 };
 use crate::i18n::{
     fmt_focus_done_body, fmt_guard_deny_reason, fmt_pass_ended_notice, fmt_pass_error_notice,
-    fmt_pass_started_notice, strings, Lang,
+    fmt_pass_started_notice, fmt_preset_merged_notice, strings, Lang,
 };
 use crate::mqtt::{MqttBridgeEvent, MqttCommand, MqttConnectionState, MqttSink};
-use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
+use crate::rules_io::{format_rules_csv, parse_rules_text};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::{ThemePalette, STRICT_WARNING_AMBER};
 use crate::updater::{
@@ -284,12 +284,15 @@ pub enum Message {
     EditorQuotaAllowBreaksToggled(bool),
     EditorInitialDomainsChanged(String),
     EditorInitialAppsChanged(String),
+    EditorTogglePreset(&'static str),
     SaveRuleEditor,
     RuleTargetKindChanged(RuleKind),
     RuleTargetInputChanged(String),
     AddTargetsToRule(String),
     AddSingleAppToRule(String, String),
-    ApplyQuickPackToRule(String, QuickPack),
+    ApplyPresetToRule(String, &'static str),
+    RuleDomainFilterChanged(String),
+    ToggleRuleShowAllDomains,
     RemoveTargetFromRule(String, RuleKind, String),
     ImportTargetsToRule(String),
     RuleTargetsImported(String, Result<Option<String>, String>),
@@ -404,6 +407,8 @@ pub struct HyperlockApp {
     pub blocks_notice: Option<String>,
     pub rule_target_kind: RuleKind,
     pub rule_target_input: String,
+    pub rule_domain_filter: String,
+    pub rule_show_all_domains: bool,
 }
 
 impl HyperlockApp {
@@ -596,6 +601,8 @@ impl HyperlockApp {
             blocks_notice: None,
             rule_target_kind: RuleKind::Domain,
             rule_target_input: String::new(),
+            rule_domain_filter: String::new(),
+            rule_show_all_domains: false,
         };
 
         app.sync_tray_quota_menu();
@@ -1700,6 +1707,8 @@ impl HyperlockApp {
             Message::EndQuotaPass(rule_id) => self.end_quota_pass(&rule_id),
             Message::BlockingMaintenanceTick => self.on_blocking_maintenance_tick(),
             Message::ToggleRuleExpanded(rule_id) => {
+                self.rule_domain_filter.clear();
+                self.rule_show_all_domains = false;
                 if self.expanded_rule_id.as_deref() == Some(rule_id.as_str()) {
                     self.expanded_rule_id = None;
                 } else {
@@ -1840,6 +1849,13 @@ impl HyperlockApp {
                 }
                 Task::none()
             }
+            Message::EditorTogglePreset(preset_id) => {
+                let lang = self.lang();
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.toggle_preset(preset_id, lang);
+                }
+                Task::none()
+            }
             Message::SaveRuleEditor => self.save_rule_editor(),
             Message::RuleTargetKindChanged(kind) => {
                 self.rule_target_kind = kind;
@@ -1872,25 +1888,44 @@ impl HyperlockApp {
                     Task::none()
                 }
             }
-            Message::ApplyQuickPackToRule(rule_id, pack) => {
-                let mut domain_entries = Vec::new();
-                let mut app_entries = Vec::new();
-                for (kind, pat) in pack.entries() {
-                    match kind {
-                        RuleKind::Domain => domain_entries.push((*pat).to_string()),
-                        RuleKind::App => app_entries.push((*pat).to_string()),
-                    }
-                }
-                let mut added =
-                    self.add_targets_to_rule(&rule_id, RuleKind::Domain, &domain_entries);
-                added += self.add_targets_to_rule(&rule_id, RuleKind::App, &app_entries);
+            Message::ApplyPresetToRule(rule_id, preset_id) => {
                 let lang = self.lang();
-                self.set_status_banner(format!("{}: +{added}", pack.label_for(lang)));
-                if added > 0 {
+                let Some(preset) = find_preset(preset_id) else {
+                    return Task::none();
+                };
+                let merge_res = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    Some(merge_preset_into_rule(rule, preset))
+                } else {
+                    None
+                };
+                let Some((added_d, added_a)) = merge_res else {
+                    return Task::none();
+                };
+                let preset_name = match lang {
+                    Lang::Es => preset.name_es,
+                    Lang::En => preset.name_en,
+                };
+                let msg = fmt_preset_merged_notice(lang, preset_name, added_d, added_a);
+                self.blocks_notice = Some(msg.clone());
+                self.set_status_banner(msg);
+                if added_d > 0 || added_a > 0 {
+                    let _ = self.config.save();
+                    self.lock_guard
+                        .set_persistent_rules(self.config.block_rules.clone());
                     self.reconcile_effective_blocks()
                 } else {
                     Task::none()
                 }
+            }
+            Message::RuleDomainFilterChanged(filter) => {
+                self.rule_domain_filter = filter;
+                Task::none()
+            }
+            Message::ToggleRuleShowAllDomains => {
+                self.rule_show_all_domains = !self.rule_show_all_domains;
+                Task::none()
             }
             Message::RemoveTargetFromRule(rule_id, kind, target) => {
                 self.blocks_notice = None;
@@ -3184,7 +3219,13 @@ impl HyperlockApp {
         let new_id = format!("rule-{}", &Uuid::new_v4().simple().to_string()[..12]);
         match draft.to_block_rule(None, &new_id, now_utc) {
             Ok(new_rule) => {
-                self.expanded_rule_id = Some(new_rule.id.clone());
+                self.rule_domain_filter.clear();
+                self.rule_show_all_domains = false;
+                if new_rule.domains.len() <= crate::blocking_ui::DOMAIN_FILTER_THRESHOLD {
+                    self.expanded_rule_id = Some(new_rule.id.clone());
+                } else {
+                    self.expanded_rule_id = None;
+                }
                 self.config.block_rules.push(new_rule);
                 let _ = self.config.save();
                 self.lock_guard

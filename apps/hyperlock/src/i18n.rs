@@ -116,10 +116,6 @@ pub struct Strings {
     pub open_apps_in_list: &'static str,
     pub btn_import: &'static str,
     pub btn_export: &'static str,
-    pub pack_social: &'static str,
-    pub pack_video: &'static str,
-    pub pack_news: &'static str,
-    pub pack_games: &'static str,
     pub add_web: &'static str,
     pub add_app: &'static str,
     pub add_web_placeholder: &'static str,
@@ -150,6 +146,11 @@ pub struct Strings {
     pub rule_targets_label: &'static str,
     pub rule_targets_empty: &'static str,
     pub rule_open_radar_btn: &'static str,
+    pub editor_lbl_templates: &'static str,
+    pub rule_merge_preset_title: &'static str,
+    pub rule_search_placeholder: &'static str,
+    pub rule_show_all: &'static str,
+    pub rule_show_less: &'static str,
     pub editor_title_new: &'static str,
     pub editor_title_edit: &'static str,
     pub editor_lbl_name: &'static str,
@@ -428,10 +429,6 @@ static STRINGS_ES: Strings = Strings {
     open_apps_in_list: "En lista",
     btn_import: "Importar (.txt/.csv)",
     btn_export: "Exportar (.csv)",
-    pack_social: "Redes sociales",
-    pack_video: "Video y streaming",
-    pack_news: "Noticias",
-    pack_games: "Juegos",
     add_web: "Web",
     add_app: "App",
     add_web_placeholder: "youtube.com, x.com...",
@@ -462,6 +459,11 @@ static STRINGS_ES: Strings = Strings {
     rule_targets_label: "Dominios y apps",
     rule_targets_empty: "Sin dominios ni apps en esta regla.",
     rule_open_radar_btn: "Apps abiertas",
+    editor_lbl_templates: "Plantillas por categoría",
+    rule_merge_preset_title: "Añadir categoría completa",
+    rule_search_placeholder: "Buscar en esta regla...",
+    rule_show_all: "Mostrar todos",
+    rule_show_less: "Mostrar menos",
     editor_title_new: "Nueva regla de bloqueo",
     editor_title_edit: "Editar regla",
     editor_lbl_name: "Nombre",
@@ -734,10 +736,6 @@ static STRINGS_EN: Strings = Strings {
     open_apps_in_list: "Listed",
     btn_import: "Import (.txt/.csv)",
     btn_export: "Export (.csv)",
-    pack_social: "Social media",
-    pack_video: "Video & streaming",
-    pack_news: "News",
-    pack_games: "Games",
     add_web: "Web",
     add_app: "App",
     add_web_placeholder: "youtube.com, x.com...",
@@ -768,6 +766,11 @@ static STRINGS_EN: Strings = Strings {
     rule_targets_label: "Domains & apps",
     rule_targets_empty: "No domains or apps in this rule.",
     rule_open_radar_btn: "Open apps",
+    editor_lbl_templates: "Category templates",
+    rule_merge_preset_title: "Merge full category",
+    rule_search_placeholder: "Search in this rule...",
+    rule_show_all: "Show all",
+    rule_show_less: "Show less",
     editor_title_new: "New blocking rule",
     editor_title_edit: "Edit rule",
     editor_lbl_name: "Name",
@@ -1105,8 +1108,48 @@ pub fn fmt_focus_done_body(
 
 pub fn fmt_rule_count_summary(lang: Lang, domains: usize, apps: usize) -> String {
     match lang {
-        Lang::Es => format!("{domains} webs · {apps} apps"),
-        Lang::En => format!("{domains} sites · {apps} apps"),
+        Lang::Es => format!("{domains} dominios · {apps} apps"),
+        Lang::En => format!("{domains} domains · {apps} apps"),
+    }
+}
+
+pub fn fmt_preset_summary_line(lang: Lang, domains: usize, apps: usize) -> String {
+    match lang {
+        Lang::Es => format!("+{domains} dominios y {apps} apps prellenados"),
+        Lang::En => format!("+{domains} domains & {apps} apps prefilled"),
+    }
+}
+
+pub fn fmt_preset_merged_notice(
+    lang: Lang,
+    preset_name: &str,
+    added_domains: usize,
+    added_apps: usize,
+) -> String {
+    match (added_domains, added_apps) {
+        (0, 0) => match lang {
+            Lang::Es => format!("«{preset_name}»: ya estaban incluidos."),
+            Lang::En => format!("\"{preset_name}\": already included."),
+        },
+        (d, 0) => match lang {
+            Lang::Es => format!("«{preset_name}»: +{d} dominios añadidos."),
+            Lang::En => format!("\"{preset_name}\": +{d} domains added."),
+        },
+        (0, a) => match lang {
+            Lang::Es => format!("«{preset_name}»: +{a} apps añadidas."),
+            Lang::En => format!("\"{preset_name}\": +{a} apps added."),
+        },
+        (d, a) => match lang {
+            Lang::Es => format!("«{preset_name}»: +{d} dominios y +{a} apps añadidos."),
+            Lang::En => format!("\"{preset_name}\": +{d} domains & +{a} apps added."),
+        },
+    }
+}
+
+pub fn fmt_domains_showing_of(lang: Lang, shown: usize, total: usize) -> String {
+    match lang {
+        Lang::Es => format!("Mostrando {shown} de {total}"),
+        Lang::En => format!("Showing {shown} of {total}"),
     }
 }
 
