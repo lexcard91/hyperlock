@@ -13,7 +13,9 @@ use hyperlock_config::{
     BubbleAnchor, BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
     RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemePreference,
 };
-use hyperlock_core::{resolve_rule_targets, HyperlockEvent, LockLevel, RuleKind, RuleMode};
+use hyperlock_core::{
+    find_allowlist_conflicts, resolve_rule_targets, HyperlockEvent, LockLevel, RuleKind, RuleMode,
+};
 use hyperlock_platform::ServiceStatus;
 
 use crate::app::{
@@ -27,12 +29,13 @@ use crate::blocking_ui::{
 };
 use crate::i18n::{
     event_label, fmt_about_available, fmt_about_downloaded_in, fmt_about_downloading,
-    fmt_about_install_tag, fmt_about_up_to_date, fmt_detox_remaining_line, fmt_domains_showing_of,
-    fmt_l3_cooldown_pending_line, fmt_l3_unlocked_banner, fmt_preset_summary_line,
-    fmt_proportional_preview, fmt_quota_status_daily, fmt_quota_status_earned,
-    fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait, fmt_ratchet_l3_pending_body,
-    fmt_rule_active_pass_btn, fmt_rule_count_summary, fmt_rule_open_pass_btn,
-    fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version, strings, Lang,
+    fmt_about_install_tag, fmt_about_up_to_date, fmt_allowlist_item_conflict_badge,
+    fmt_detox_remaining_line, fmt_domains_showing_of, fmt_l3_cooldown_pending_line,
+    fmt_l3_unlocked_banner, fmt_preset_summary_line, fmt_proportional_preview,
+    fmt_quota_status_daily, fmt_quota_status_earned, fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait,
+    fmt_ratchet_l3_pending_body, fmt_rule_active_pass_btn, fmt_rule_count_summary,
+    fmt_rule_open_pass_btn, fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version,
+    strings, Lang,
 };
 use crate::mqtt::MqttConnectionState;
 use crate::theme::{
@@ -2411,7 +2414,9 @@ where
 }
 
 fn l3_allowlist_card<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
-    let s = strings(app.lang());
+    let lang = app.lang();
+    let s = strings(lang);
+    let now_utc = chrono::Utc::now().timestamp();
     let kind_toggle = container(
         row![
             button(text(s.add_web).size(11).font(FONT_UI_MEDIUM))
@@ -2486,29 +2491,97 @@ fn l3_allowlist_card<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Elemen
                 RuleKind::App => s.kind_app_badge,
             };
             let pat = rule.pattern.clone();
-            badges = badges.push(
-                button(
-                    row![
-                        text(kind_prefix)
-                            .size(10)
-                            .font(FONT_UI_SEMIBOLD)
-                            .color(palette.text_muted),
-                        text(rule.pattern.as_str())
-                            .size(12)
-                            .font(FONT_UI_MEDIUM)
-                            .color(palette.text_primary),
-                        icons::lucide(IconKind::X, palette.text_muted, 10.0),
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 8])
-                .style(badge_button_style(palette, palette.break_accent))
-                .on_press(Message::DeleteRule(pat)),
+            let chip = button(
+                row![
+                    text(kind_prefix)
+                        .size(10)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_muted),
+                    text(rule.pattern.as_str())
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 8])
+            .style(badge_button_style(palette, palette.break_accent))
+            .on_press(Message::DeleteRule(pat));
+
+            let conflicts = find_allowlist_conflicts(
+                rule.kind,
+                &rule.pattern,
+                &app.config.block_rules,
+                now_utc,
             );
+            if conflicts.is_empty() {
+                badges = badges.push(chip);
+            } else {
+                let conflict_label = fmt_allowlist_item_conflict_badge(lang, &conflicts);
+                let conflict_pill = tooltip(
+                    container(
+                        row![
+                            icons::lucide(IconKind::ShieldAlert, STRICT_WARNING_AMBER, 10.0),
+                            text(conflict_label)
+                                .size(10)
+                                .font(FONT_UI_MEDIUM)
+                                .color(STRICT_WARNING_AMBER),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([3, 7])
+                    .style(capsule_style(palette, 6.0)),
+                    container(
+                        text(s.allowlist_conflict_tooltip)
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                    )
+                    .padding([5, 8])
+                    .style(tooltip_box_style(palette)),
+                    tooltip::Position::Top,
+                )
+                .gap(6);
+
+                badges = badges.push(
+                    row![chip, conflict_pill]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                );
+            }
         }
         badges.wrap().into()
     };
+
+    let mut body_col = column![add_bar].spacing(8);
+
+    if let Some(notice) = &app.allowlist_conflict_notice {
+        body_col = body_col.push(
+            container(
+                row![
+                    icons::lucide(IconKind::ShieldAlert, STRICT_WARNING_AMBER, 13.0),
+                    text(notice.as_str())
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(STRICT_WARNING_AMBER)
+                        .width(Length::Fill),
+                    button(icons::lucide(IconKind::X, palette.text_muted, 11.0))
+                        .padding([2, 4])
+                        .style(ghost_button_style(palette))
+                        .on_press(Message::DismissAllowlistNotice),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 10])
+            .style(capsule_style(palette, 7.0)),
+        );
+    }
+
+    body_col = body_col.push(badges_area);
 
     container(column![
         container(
@@ -2526,7 +2599,7 @@ fn l3_allowlist_card<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Elemen
         )
         .padding([9, 12]),
         hairline(palette),
-        container(column![add_bar, badges_area].spacing(8)).padding([10, 12]),
+        container(body_col).padding([10, 12]),
     ])
     .width(Length::Fill)
     .style(shadcn_card_style(palette, 10.0))

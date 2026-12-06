@@ -129,6 +129,7 @@ pub struct Strings {
     pub rule_cards_empty: &'static str,
     pub allowlist_card_title: &'static str,
     pub allowlist_card_desc: &'static str,
+    pub allowlist_conflict_tooltip: &'static str,
     pub mode_focus_label: &'static str,
     pub mode_always_label: &'static str,
     pub mode_detox_label: &'static str,
@@ -448,6 +449,7 @@ static STRINGS_ES: Strings = Strings {
     rule_cards_empty: "No hay reglas de bloqueo configuradas.",
     allowlist_card_title: "Permitidos en Bóveda L3",
     allowlist_card_desc: "Sitios y apps permitidos aun en nivel L3.",
+    allowlist_conflict_tooltip: "Este ítem coincide con un bloqueo explícito activo. Los bloqueos explícitos siempre tienen prioridad sobre Permitidos en Bóveda L3.",
     mode_focus_label: "Enfoque",
     mode_always_label: "Permanente",
     mode_detox_label: "Detox",
@@ -761,6 +763,7 @@ static STRINGS_EN: Strings = Strings {
     rule_cards_empty: "No blocking rules configured.",
     allowlist_card_title: "L3 Vault allowlist",
     allowlist_card_desc: "Sites & apps allowed even under L3 vault.",
+    allowlist_conflict_tooltip: "This item matches an active explicit block. Explicit blocks always take precedence over L3 Vault Allowlist.",
     mode_focus_label: "Focus",
     mode_always_label: "Permanent",
     mode_detox_label: "Detox",
@@ -1390,6 +1393,26 @@ pub fn fmt_pass_error_notice(lang: Lang, err: &hyperlock_core::PassError) -> Str
             Lang::Es => "Esta regla no permite abrir pases durante descansos.".to_string(),
             Lang::En => "This rule does not allow passes during breaks.".to_string(),
         },
+    }
+}
+
+pub fn fmt_allowlist_conflict_notice(lang: Lang, target: &str, rules: &[String]) -> String {
+    let joined = rules.join(", ");
+    match lang {
+        Lang::Es => format!(
+            "{target} está bloqueada por {joined}. Los bloqueos explícitos siempre tienen prioridad sobre Permitidos en Bóveda L3."
+        ),
+        Lang::En => format!(
+            "{target} is blocked by {joined}. Explicit blocks always take precedence over L3 Vault Allowlist."
+        ),
+    }
+}
+
+pub fn fmt_allowlist_item_conflict_badge(lang: Lang, rules: &[String]) -> String {
+    let joined = rules.join(", ");
+    match lang {
+        Lang::Es => format!("Bloqueada por {joined}"),
+        Lang::En => format!("Blocked by {joined}"),
     }
 }
 

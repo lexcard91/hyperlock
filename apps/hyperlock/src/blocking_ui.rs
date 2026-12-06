@@ -1157,4 +1157,120 @@ mod tests {
         assert_eq!(filtered.visible.len(), 6);
         assert!(!filtered.truncated);
     }
+
+    #[test]
+    fn allowlist_conflict_detector_and_precedence_cover_detox_quota_presets_and_exclusions() {
+        let now = 1_700_000_000;
+        let detox_rule = BlockRule {
+            id: "detox-gaming".to_string(),
+            name: "Detox Juegos".to_string(),
+            enabled: true,
+            mode: RuleMode::Detox {
+                ends_at_utc: now + 3_600,
+            },
+            lock_level: LockLevel::Level3,
+            domains: Vec::new(),
+            apps: Vec::new(),
+            preset_ids: vec!["gaming".to_string()], // includes steam & discord
+            excluded_domains: Vec::new(),
+            excluded_apps: vec!["discord".to_string()],
+            pending_unlock: None,
+        };
+        let quota_rule = BlockRule {
+            id: "quota-chat".to_string(),
+            name: "Cupo Chat".to_string(),
+            enabled: true,
+            mode: RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 20,
+                    reset_hour: 4,
+                },
+                pass_duration_minutes: 10,
+                allow_during_breaks: false,
+            },
+            lock_level: LockLevel::Level2,
+            domains: Vec::new(),
+            apps: vec!["slack".to_string()],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
+            pending_unlock: None,
+        };
+        let rules = vec![detox_rule, quota_rule];
+
+        // Conflict formatting in ES and EN
+        let conflicts =
+            hyperlock_core::find_allowlist_conflicts(RuleKind::App, "steam", &rules, now);
+        assert_eq!(conflicts, vec!["Detox Juegos".to_string()]);
+        let es_msg = crate::i18n::fmt_allowlist_conflict_notice(Lang::Es, "steam", &conflicts);
+        assert!(es_msg.contains("siempre tienen prioridad sobre Permitidos en Bóveda L3"));
+        let en_msg = crate::i18n::fmt_allowlist_conflict_notice(Lang::En, "steam", &conflicts);
+        assert!(en_msg.contains("always take precedence over L3 Vault Allowlist"));
+
+        // Excluded app ("discord") is omitted from conflicts
+        assert!(
+            hyperlock_core::find_allowlist_conflicts(RuleKind::App, "discord", &rules, now)
+                .is_empty()
+        );
+
+        // Runtime evaluation: "steam" and "slack" in L3 allowlist are STILL BLOCKED under Focus L3,
+        // while excluded "discord" in L3 allowlist is ALLOWED.
+        let allowlist = hyperlock_core::BlockerEngine::new(vec![
+            hyperlock_core::BlockRule {
+                kind: RuleKind::App,
+                pattern: "steam".to_string(),
+                mode: hyperlock_core::RuleMode::Allowlist,
+            },
+            hyperlock_core::BlockRule {
+                kind: RuleKind::App,
+                pattern: "slack".to_string(),
+                mode: hyperlock_core::RuleMode::Allowlist,
+            },
+            hyperlock_core::BlockRule {
+                kind: RuleKind::App,
+                pattern: "discord".to_string(),
+                mode: hyperlock_core::RuleMode::Allowlist,
+            },
+        ]);
+        let focus_ctx = EvaluationContext {
+            is_focus_active: true,
+            is_break_active: false,
+            is_idle: false,
+            now_utc: now,
+        };
+        let effective = hyperlock_core::compute_effective_block_set(&rules, &focus_ctx, &[]);
+        assert!(matches!(
+            hyperlock_core::evaluate_window_with_effective_blocks(
+                &effective,
+                &allowlist,
+                "steam",
+                "Store",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            hyperlock_core::BlockDecision::Blocked { .. }
+        ));
+        assert!(matches!(
+            hyperlock_core::evaluate_window_with_effective_blocks(
+                &effective,
+                &allowlist,
+                "Slack",
+                "Workspace",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            hyperlock_core::BlockDecision::Blocked { .. }
+        ));
+        assert_eq!(
+            hyperlock_core::evaluate_window_with_effective_blocks(
+                &effective,
+                &allowlist,
+                "Discord",
+                "Work call",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            hyperlock_core::BlockDecision::Allowed
+        );
+    }
 }

@@ -3,7 +3,9 @@ use std::collections::{BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::blocker::normalize_domain;
+use crate::blocker::{
+    contains_token, normalize_domain, strip_exe_suffix, BlockDecision, BlockerEngine, RuleKind,
+};
 use crate::{LockLevel, TimerState};
 
 pub const DEFAULT_FOCUS_RULE_ID: &str = "default-focus";
@@ -896,6 +898,157 @@ pub fn remove_rule_exception_app(rule: &mut BlockRule, app: &str) -> bool {
     rule.excluded_apps
         .retain(|existing| normalize_app_target(existing).as_deref() != Some(norm.as_str()));
     rule.excluded_apps.len() != before
+}
+
+const PROTECTED_SYSTEM_APPS: &[&str] = &[
+    "explorer",
+    "finder",
+    "dock",
+    "loginwindow",
+    "dwm",
+    "csrss",
+    "winlogon",
+    "taskmgr",
+    "gnome-shell",
+    "plasmashell",
+    "kwin",
+    "kwin_wayland",
+    "sway",
+    "hyprland",
+    "xfwm4",
+    "openbox",
+    "windowserver",
+];
+
+fn resolved_window_target(app_name: &str, window_title: &str) -> String {
+    if !app_name.trim().is_empty() {
+        app_name.trim().to_string()
+    } else if !window_title.trim().is_empty() {
+        window_title.trim().to_string()
+    } else {
+        "Unknown Application".to_string()
+    }
+}
+
+fn is_protected_system_app(app_stem: &str) -> bool {
+    PROTECTED_SYSTEM_APPS.contains(&app_stem)
+}
+
+/// Evaluates whether an active window/process must be blocked under strict **Deny > Allow** precedence:
+/// 1. Level 1 — Explicit active block (`effective.apps`): blocked unconditionally even if present in `l3_allowlist`.
+/// 2. Level 2 — L3 Vault (`ctx.is_focus_active && focus_lock_level == LockLevel::Level3`): only apps in
+///    `l3_allowlist` (plus critical OS / Hyperlock processes) are permitted.
+/// 3. Level 3 — Everything else (`Idle`, `Break`, `L1`, `L2`): permitted (`Allowed`).
+pub fn evaluate_window_with_effective_blocks(
+    effective: &EffectiveBlockSet,
+    l3_allowlist: &BlockerEngine,
+    app_name: &str,
+    window_title: &str,
+    ctx: &EvaluationContext,
+    focus_lock_level: LockLevel,
+) -> BlockDecision {
+    let app_lower = app_name.trim().to_lowercase();
+    let title_lower = window_title.trim().to_lowercase();
+    let app_stem = strip_exe_suffix(&app_lower);
+
+    // Hyperlock itself must never be locked out so the user can always interact with the cockpit/curtain.
+    if app_lower.contains("hyperlock") || title_lower.contains("hyperlock") {
+        return BlockDecision::Allowed;
+    }
+
+    // Level 1: Explicit active block rules (`EffectiveBlockSet`) take strict precedence over any allowlist.
+    if let Some(matched) = effective.apps.iter().find(|raw_target| {
+        let target_stem = strip_exe_suffix(raw_target);
+        !target_stem.is_empty()
+            && (app_stem.contains(target_stem)
+                || app_lower.contains(target_stem)
+                || contains_token(&title_lower, target_stem))
+    }) {
+        return BlockDecision::Blocked {
+            matched_pattern: Some(matched.clone()),
+            target: resolved_window_target(app_name, window_title),
+        };
+    }
+
+    // Level 2: L3 Vault (strict allowlist + protected OS shell processes) only during Focus/Flow L3.
+    if ctx.is_focus_active && focus_lock_level == LockLevel::Level3 {
+        if is_protected_system_app(app_stem)
+            || l3_allowlist.is_window_allowlisted(app_name, window_title)
+        {
+            return BlockDecision::Allowed;
+        }
+        return BlockDecision::Blocked {
+            matched_pattern: None,
+            target: resolved_window_target(app_name, window_title),
+        };
+    }
+
+    // Level 3: Rest (Idle, Break, Focus L1/L2) not blocked by Level 1.
+    BlockDecision::Allowed
+}
+
+/// Detects enabled blocking rules that currently cover `raw_target` (expanding `preset_ids` +
+/// manual targets and honoring `excluded_apps`/`excluded_domains`). Persistent rules (`Always`,
+/// active `Detox`, `Quota`) are ordered before `DuringFocus`.
+pub fn find_allowlist_conflicts(
+    target_kind: RuleKind,
+    raw_target: &str,
+    rules: &[BlockRule],
+    now_utc: i64,
+) -> Vec<String> {
+    let normalized = match target_kind {
+        RuleKind::App => normalize_app_target(raw_target),
+        RuleKind::Domain => normalize_domain_target(raw_target),
+    };
+    let Some(norm_target) = normalized else {
+        return Vec::new();
+    };
+
+    let mut matches: Vec<(u8, usize, String)> = Vec::new();
+    for (idx, rule) in rules.iter().enumerate() {
+        if !rule.enabled {
+            continue;
+        }
+        if let RuleMode::Detox { ends_at_utc } = rule.mode {
+            if now_utc >= ends_at_utc {
+                continue;
+            }
+        }
+
+        let resolved = resolve_rule_targets(rule);
+        let conflicts = match target_kind {
+            RuleKind::App => {
+                let target_stem = strip_exe_suffix(&norm_target);
+                !target_stem.is_empty()
+                    && resolved
+                        .apps
+                        .iter()
+                        .any(|app| strip_exe_suffix(app) == target_stem)
+            }
+            RuleKind::Domain => resolved
+                .domains
+                .iter()
+                .any(|dom| norm_target == *dom || norm_target.ends_with(&format!(".{dom}"))),
+        };
+
+        if conflicts {
+            let priority = match rule.mode {
+                RuleMode::Always | RuleMode::Detox { .. } | RuleMode::Quota { .. } => 0,
+                RuleMode::DuringFocus => 1,
+            };
+            matches.push((priority, idx, rule.name.clone()));
+        }
+    }
+
+    matches.sort_by_key(|(priority, idx, _)| (*priority, *idx));
+
+    let mut out = Vec::new();
+    for (_, _, name) in matches {
+        if !out.iter().any(|existing| existing == &name) {
+            out.push(name);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1855,5 +2008,312 @@ mod tests {
             &mut streaming_rule,
             "discord.exe"
         ));
+    }
+
+    fn sample_allowlist(apps: &[&str], domains: &[&str]) -> BlockerEngine {
+        let mut rules = Vec::new();
+        for a in apps {
+            rules.push(crate::blocker::BlockRule {
+                kind: RuleKind::App,
+                pattern: (*a).to_string(),
+                mode: crate::blocker::RuleMode::Allowlist,
+            });
+        }
+        for d in domains {
+            rules.push(crate::blocker::BlockRule {
+                kind: RuleKind::Domain,
+                pattern: (*d).to_string(),
+                mode: crate::blocker::RuleMode::Allowlist,
+            });
+        }
+        BlockerEngine::new(rules)
+    }
+
+    #[test]
+    fn strict_deny_over_allow_overrides_l3_allowlist_across_all_rule_modes_and_states() {
+        let now = 1_700_000_000;
+        let l3_allowlist = sample_allowlist(&["steam", "discord", "obsidian"], &["docs.rs"]);
+        let gaming_rule = BlockRule {
+            id: "gaming-always".to_string(),
+            name: "No Gaming".to_string(),
+            enabled: true,
+            mode: RuleMode::Always,
+            lock_level: LockLevel::Level3,
+            domains: Vec::new(),
+            apps: vec!["discord.exe".to_string()],
+            preset_ids: vec!["gaming".to_string()], // includes "steam"
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
+            pending_unlock: None,
+        };
+        let rules = vec![gaming_rule];
+
+        let focus_ctx = EvaluationContext {
+            is_focus_active: true,
+            is_break_active: false,
+            is_idle: false,
+            now_utc: now,
+        };
+        let effective_focus = compute_effective_block_set(&rules, &focus_ctx, &[]);
+
+        // Focus L3: Deny > Allow even when "steam" and "discord" are inside l3_allowlist
+        assert!(matches!(
+            evaluate_window_with_effective_blocks(
+                &effective_focus,
+                &l3_allowlist,
+                "Steam.exe",
+                "Library",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Blocked { .. }
+        ));
+        assert!(matches!(
+            evaluate_window_with_effective_blocks(
+                &effective_focus,
+                &l3_allowlist,
+                "Discord",
+                "General",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Blocked { .. }
+        ));
+
+        // Idle & Break & Focus L1/L2: Always rule still blocks even if app is in l3_allowlist
+        for (ctx, level) in [
+            (EvaluationContext::idle(now), LockLevel::Level3),
+            (
+                EvaluationContext {
+                    is_focus_active: false,
+                    is_break_active: true,
+                    is_idle: false,
+                    now_utc: now,
+                },
+                LockLevel::Level3,
+            ),
+            (focus_ctx, LockLevel::Level1),
+            (focus_ctx, LockLevel::Level2),
+        ] {
+            let eff = compute_effective_block_set(&rules, &ctx, &[]);
+            assert!(matches!(
+                evaluate_window_with_effective_blocks(
+                    &eff,
+                    &l3_allowlist,
+                    "Discord",
+                    "General",
+                    &ctx,
+                    level,
+                ),
+                BlockDecision::Blocked { .. }
+            ));
+        }
+
+        // Focus L3 positive control: app NOT in active rules & IN allowlist => Allowed
+        assert_eq!(
+            evaluate_window_with_effective_blocks(
+                &effective_focus,
+                &l3_allowlist,
+                "Obsidian",
+                "Notes",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Allowed
+        );
+        // Domain token in allowlist & not in active rules => Allowed
+        assert_eq!(
+            evaluate_window_with_effective_blocks(
+                &effective_focus,
+                &l3_allowlist,
+                "firefox",
+                "iced - docs.rs",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Allowed
+        );
+        // App NOT in active rules & NOT in allowlist during Focus L3 => Blocked by Vault
+        assert!(matches!(
+            evaluate_window_with_effective_blocks(
+                &effective_focus,
+                &l3_allowlist,
+                "spotify",
+                "Music",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Blocked {
+                matched_pattern: None,
+                ..
+            }
+        ));
+        // App NOT in active rules & NOT in allowlist during Idle => Allowed
+        assert_eq!(
+            evaluate_window_with_effective_blocks(
+                &compute_effective_block_set(&rules, &EvaluationContext::idle(now), &[]),
+                &l3_allowlist,
+                "spotify",
+                "Music",
+                &EvaluationContext::idle(now),
+                LockLevel::Level3,
+            ),
+            BlockDecision::Allowed
+        );
+    }
+
+    #[test]
+    fn rule_exception_plus_l3_allowlist_permits_app_unless_another_active_rule_blocks_it() {
+        let now = 1_700_000_000;
+        let l3_allowlist = sample_allowlist(&["discord", "steam"], &[]);
+        let mut gaming_with_exception = BlockRule {
+            id: "gaming-always".to_string(),
+            name: "Gaming Preset".to_string(),
+            enabled: true,
+            mode: RuleMode::Always,
+            lock_level: LockLevel::Level3,
+            domains: Vec::new(),
+            apps: Vec::new(),
+            preset_ids: vec!["gaming".to_string()], // has both discord & steam
+            excluded_domains: Vec::new(),
+            excluded_apps: vec!["discord".to_string()],
+            pending_unlock: None,
+        };
+        let focus_ctx = EvaluationContext {
+            is_focus_active: true,
+            is_break_active: false,
+            is_idle: false,
+            now_utc: now,
+        };
+
+        // Only gaming_with_exception active -> discord excluded + in l3_allowlist => Allowed in Focus L3
+        let eff = compute_effective_block_set(&[gaming_with_exception.clone()], &focus_ctx, &[]);
+        assert_eq!(
+            evaluate_window_with_effective_blocks(
+                &eff,
+                &l3_allowlist,
+                "Discord",
+                "Standup",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Allowed
+        );
+        // Steam is NOT excluded in gaming_with_exception -> Blocked in Focus L3 despite l3_allowlist
+        assert!(matches!(
+            evaluate_window_with_effective_blocks(
+                &eff,
+                &l3_allowlist,
+                "steam",
+                "Store",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Blocked { .. }
+        ));
+
+        // If a Quota rule without pass ALSO blocks discord, union still blocks discord in Focus L3
+        gaming_with_exception.enabled = true;
+        let quota_discord = sample_rule(
+            "q-chat",
+            RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 15,
+                    reset_hour: 4,
+                },
+                pass_duration_minutes: 5,
+                allow_during_breaks: false,
+            },
+            LockLevel::Level2,
+            "chat.example",
+            "discord",
+        );
+        let eff_multi =
+            compute_effective_block_set(&[gaming_with_exception, quota_discord], &focus_ctx, &[]);
+        assert!(matches!(
+            evaluate_window_with_effective_blocks(
+                &eff_multi,
+                &l3_allowlist,
+                "Discord",
+                "Standup",
+                &focus_ctx,
+                LockLevel::Level3,
+            ),
+            BlockDecision::Blocked { .. }
+        ));
+    }
+
+    #[test]
+    fn find_allowlist_conflicts_handles_presets_exclusions_disabled_and_persistent_priority() {
+        let now = 1_700_000_000;
+        let rules = vec![
+            BlockRule {
+                id: "focus-1".to_string(),
+                name: "Focus Rules".to_string(),
+                enabled: true,
+                mode: RuleMode::DuringFocus,
+                lock_level: LockLevel::Level1,
+                domains: vec!["youtube.com".to_string()],
+                apps: vec!["steam.exe".to_string()],
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "always-gaming".to_string(),
+                name: "Permanent Gaming".to_string(),
+                enabled: true,
+                mode: RuleMode::Always,
+                lock_level: LockLevel::Level3,
+                domains: Vec::new(),
+                apps: Vec::new(),
+                preset_ids: vec!["gaming".to_string()], // contains steam, excludes discord
+                excluded_domains: Vec::new(),
+                excluded_apps: vec!["discord".to_string()],
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "disabled-rule".to_string(),
+                name: "Disabled".to_string(),
+                enabled: false,
+                mode: RuleMode::Always,
+                lock_level: LockLevel::Level3,
+                domains: Vec::new(),
+                apps: vec!["steam".to_string()],
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "expired-detox".to_string(),
+                name: "Expired Detox".to_string(),
+                enabled: true,
+                mode: RuleMode::Detox {
+                    ends_at_utc: now - 10,
+                },
+                lock_level: LockLevel::Level3,
+                domains: Vec::new(),
+                apps: vec!["steam".to_string()],
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+        ];
+
+        // Persistent "Permanent Gaming" is ordered BEFORE DuringFocus "Focus Rules"; Disabled/Expired skipped
+        assert_eq!(
+            find_allowlist_conflicts(RuleKind::App, "Steam", &rules, now),
+            vec!["Permanent Gaming".to_string(), "Focus Rules".to_string()]
+        );
+        // Excluded app reports no conflict for Permanent Gaming
+        assert!(find_allowlist_conflicts(RuleKind::App, "Discord", &rules, now).is_empty());
+        // Subdomain conflicts with parent blocked domain
+        assert_eq!(
+            find_allowlist_conflicts(RuleKind::Domain, "music.youtube.com", &rules, now),
+            vec!["Focus Rules".to_string()]
+        );
     }
 }

@@ -26,15 +26,16 @@ use hyperlock_core::{
     add_rule_exception_app, add_rule_exception_domain, append_note, attach_preset_to_rule,
     cancel_l3_unlock, compute_effective_block_set, compute_persistent_block_set,
     compute_quota_cycle_start, default_brain_dump_path, detach_preset_from_rule,
-    evaluate_rule_mutation, expire_finished_detox_rules, normalize_app_target,
-    normalize_domain_target, prune_expired_passes, quota_reset_hour, record_completed_focus_cycle,
-    remove_rule_exception_app, remove_rule_exception_domain, request_l3_unlock,
-    revoke_disallowed_passes_for_break, revoke_pass, revoke_passes_for_focus,
-    rollover_all_quota_states, start_pass, ActivePass, BlockDecision, BlockRule, BlockerEngine,
-    EffectiveBlockSet, EndOfFocusMode, EvaluationContext, EventPayload, EventSink, GuardDecision,
-    HyperlockEvent, LockLevel, MultiEventSink, PassError, RuleKind, RuleMode, RuleMutation,
-    RuleQuotaState, StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig,
-    TimerEngine, TimerEvent, TimerState,
+    evaluate_rule_mutation, evaluate_window_with_effective_blocks, expire_finished_detox_rules,
+    find_allowlist_conflicts, normalize_app_target, normalize_domain_target, prune_expired_passes,
+    quota_reset_hour, record_completed_focus_cycle, remove_rule_exception_app,
+    remove_rule_exception_domain, request_l3_unlock, revoke_disallowed_passes_for_break,
+    revoke_pass, revoke_passes_for_focus, rollover_all_quota_states, start_pass, ActivePass,
+    BlockDecision, BlockRule, BlockerEngine, EffectiveBlockSet, EndOfFocusMode, EvaluationContext,
+    EventPayload, EventSink, GuardDecision, HyperlockEvent, LockLevel, MultiEventSink, PassError,
+    RuleKind, RuleMode, RuleMutation, RuleQuotaState,
+    StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
+    TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     anchor_point_in_monitor, classify_presence, default_platform_provider, open_path_in_os,
@@ -52,9 +53,9 @@ use crate::diagnostics::{
     read_recent_logs,
 };
 use crate::i18n::{
-    fmt_exception_added_notice, fmt_exception_removed_notice, fmt_focus_done_body,
-    fmt_guard_deny_reason, fmt_pass_ended_notice, fmt_pass_error_notice, fmt_pass_started_notice,
-    fmt_preset_attached_notice, fmt_preset_detached_notice, strings, Lang,
+    fmt_allowlist_conflict_notice, fmt_exception_added_notice, fmt_exception_removed_notice,
+    fmt_focus_done_body, fmt_guard_deny_reason, fmt_pass_ended_notice, fmt_pass_error_notice,
+    fmt_pass_started_notice, fmt_preset_attached_notice, fmt_preset_detached_notice, strings, Lang,
 };
 use crate::mqtt::{MqttBridgeEvent, MqttCommand, MqttConnectionState, MqttSink};
 use crate::rules_io::{format_rules_csv, parse_rules_text};
@@ -311,6 +312,7 @@ pub enum Message {
     RatchetRequestL3Unlock,
     RatchetCancelL3Unlock(String),
     RatchetDismiss,
+    DismissAllowlistNotice,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -383,6 +385,7 @@ pub struct HyperlockApp {
 
     pub new_rule_kind: RuleKind,
     pub new_rule_pattern: String,
+    pub allowlist_conflict_notice: Option<String>,
 
     pub open_windows: Vec<OpenAppInfo>,
     pub refreshing_open_windows: bool,
@@ -580,6 +583,7 @@ impl HyperlockApp {
             manual_hotkey_edit: false,
             new_rule_kind: RuleKind::Domain,
             new_rule_pattern: String::new(),
+            allowlist_conflict_notice: None,
             open_windows: Vec::new(),
             refreshing_open_windows: false,
             service_status: ServiceStatus::NotInstalled,
@@ -1335,14 +1339,38 @@ impl HyperlockApp {
             }
             Message::AddRule => {
                 let raw = self.new_rule_pattern.trim().to_string();
+                let kind = self.new_rule_kind;
                 if !raw.is_empty() {
-                    if let Err(err) =
-                        self.insert_rule(self.new_rule_kind, &raw, RuleMode::Allowlist)
-                    {
+                    if let Err(err) = self.insert_rule(kind, &raw, RuleMode::Allowlist) {
                         self.set_status_banner(format!("Regla inválida: {err}"));
                     } else {
                         self.new_rule_pattern.clear();
                         self.reload_rules();
+                        let display_target = match kind {
+                            RuleKind::App => {
+                                normalize_app_target(&raw).unwrap_or_else(|| raw.clone())
+                            }
+                            RuleKind::Domain => {
+                                normalize_domain_target(&raw).unwrap_or_else(|| raw.clone())
+                            }
+                        };
+                        let conflicts = find_allowlist_conflicts(
+                            kind,
+                            &raw,
+                            &self.config.block_rules,
+                            now_utc_secs(),
+                        );
+                        if !conflicts.is_empty() {
+                            let notice = fmt_allowlist_conflict_notice(
+                                self.lang(),
+                                &display_target,
+                                &conflicts,
+                            );
+                            self.allowlist_conflict_notice = Some(notice.clone());
+                            self.set_status_banner(notice);
+                        } else {
+                            self.allowlist_conflict_notice = None;
+                        }
                         return self.reconcile_effective_blocks();
                     }
                 }
@@ -1350,8 +1378,13 @@ impl HyperlockApp {
             }
             Message::DeleteRule(pattern) => {
                 let _ = self.db.delete_block_rule_by_pattern(&pattern);
+                self.allowlist_conflict_notice = None;
                 self.reload_rules();
                 self.reconcile_effective_blocks()
+            }
+            Message::DismissAllowlistNotice => {
+                self.allowlist_conflict_notice = None;
+                Task::none()
             }
             Message::RefreshOpenWindows => self.spawn_refresh_open_windows(),
             Message::OpenWindowsRefreshed(apps) => {
@@ -2913,9 +2946,9 @@ impl HyperlockApp {
     }
 
     fn on_window_watch_tick(&mut self) -> Task<Message> {
-        let lock_active = self.timer.is_lock_active();
+        let ctx = self.evaluation_context();
         let effective = self.current_effective_block_set();
-        if !lock_active && effective.apps.is_empty() {
+        if !ctx.is_focus_active && effective.apps.is_empty() {
             return Task::none();
         }
 
@@ -2923,54 +2956,14 @@ impl HyperlockApp {
             return Task::none();
         };
 
-        let app_lower = active.app_name.trim().to_lowercase();
-        let title_lower = active.window_title.trim().to_lowercase();
-        if app_lower.contains("hyperlock") || title_lower.contains("hyperlock") {
-            self.last_valid_activity_at = Some(Instant::now());
-            return Task::none();
-        }
-
-        let matched_effective_app = effective.apps.iter().any(|target| {
-            !target.is_empty() && (app_lower.contains(target) || title_lower.contains(target))
-        });
-
-        let allowlisted = self.rules.iter().any(|rule| {
-            rule.mode == RuleMode::Allowlist
-                && rule.kind == RuleKind::App
-                && (app_lower.contains(&rule.pattern) || title_lower.contains(&rule.pattern))
-        });
-
-        let decision = if lock_active && self.timer.lock_level() == LockLevel::Level3 {
-            if matched_effective_app {
-                let target = if !active.app_name.trim().is_empty() {
-                    active.app_name.trim().to_string()
-                } else {
-                    active.window_title.trim().to_string()
-                };
-                BlockDecision::Blocked {
-                    matched_pattern: None,
-                    target,
-                }
-            } else {
-                self.blocker.evaluate_window(
-                    &active.app_name,
-                    &active.window_title,
-                    LockLevel::Level3,
-                )
-            }
-        } else if matched_effective_app && !allowlisted {
-            let target = if !active.app_name.trim().is_empty() {
-                active.app_name.trim().to_string()
-            } else {
-                active.window_title.trim().to_string()
-            };
-            BlockDecision::Blocked {
-                matched_pattern: None,
-                target,
-            }
-        } else {
-            BlockDecision::Allowed
-        };
+        let decision = evaluate_window_with_effective_blocks(
+            &effective,
+            &self.blocker,
+            &active.app_name,
+            &active.window_title,
+            &ctx,
+            self.timer.lock_level(),
+        );
 
         match decision {
             BlockDecision::Allowed => {
