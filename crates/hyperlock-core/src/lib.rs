@@ -2,6 +2,7 @@ pub mod blocker;
 pub mod blocking;
 pub mod braindump;
 pub mod events;
+pub mod presets;
 pub mod timer;
 
 use serde::{Deserialize, Serialize};
@@ -12,11 +13,13 @@ pub use blocker::{
     RuleMode, CHALLENGE_LEN, L1_WAIT_SECS, L3_WAIT_SECS,
 };
 pub use blocking::{
-    cancel_l3_unlock, compute_effective_block_set, compute_persistent_block_set,
-    compute_quota_cycle_start, earned_budget_secs, evaluate_rule_mutation,
+    add_rule_exception_app, add_rule_exception_domain, attach_preset_to_rule, cancel_l3_unlock,
+    compute_effective_block_set, compute_persistent_block_set, compute_quota_cycle_start,
+    detach_preset_from_rule, earned_budget_secs, evaluate_rule_mutation,
     expire_finished_detox_rules, normalize_app_target, normalize_domain_target,
     prune_expired_passes, quota_reset_hour, record_completed_focus_cycle, remaining_budget_secs,
-    request_l3_unlock, revoke_disallowed_passes_for_break, revoke_pass, revoke_passes_for_focus,
+    remove_rule_exception_app, remove_rule_exception_domain, request_l3_unlock,
+    resolve_rule_targets, revoke_disallowed_passes_for_break, revoke_pass, revoke_passes_for_focus,
     rollover_all_quota_states, rollover_quota_if_needed, start_pass, ActivePass, EffectiveBlockSet,
     EvaluationContext, GuardDecision, GuardDenyReason, PassError, PendingUnlock, QuotaSource,
     RuleMutation, RuleQuotaState, DEFAULT_FOCUS_RULE_ID, L2_FRICTION_WAIT_SECS, L3_COOLDOWN_SECS,
@@ -24,6 +27,10 @@ pub use blocking::{
 pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
 pub use events::{
     EventPayload, EventSink, HyperlockEvent, MultiEventSink, NoopEventSink, TimerPhase,
+};
+pub use presets::{
+    all_presets, build_rule_from_preset, find_preset, BlockingPreset, PresetCategory,
+    SuggestedRuleMode,
 };
 pub use timer::{
     BreakKind, EndOfFocusMode, StrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,

@@ -33,6 +33,9 @@ pub fn default_focus_rule_with_targets(
         lock_level,
         domains: domains.into_iter().collect(),
         apps: apps.into_iter().collect(),
+        preset_ids: Vec::new(),
+        excluded_domains: Vec::new(),
+        excluded_apps: Vec::new(),
         pending_unlock: None,
     }
 }

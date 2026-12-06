@@ -143,11 +143,17 @@ pub struct Strings {
     pub btn_extend_detox_24h: &'static str,
     pub btn_cancel_l3_unlock: &'static str,
     pub detox_expired_badge: &'static str,
-    pub rule_targets_label: &'static str,
-    pub rule_targets_empty: &'static str,
     pub rule_open_radar_btn: &'static str,
     pub editor_lbl_templates: &'static str,
-    pub rule_merge_preset_title: &'static str,
+    pub rule_categories_title: &'static str,
+    pub rule_categories_empty: &'static str,
+    pub rule_add_category_title: &'static str,
+    pub rule_manual_targets_label: &'static str,
+    pub rule_manual_targets_empty: &'static str,
+    pub rule_exceptions_title: &'static str,
+    pub rule_exceptions_helper: &'static str,
+    pub rule_exceptions_empty: &'static str,
+    pub rule_exception_placeholder: &'static str,
     pub rule_search_placeholder: &'static str,
     pub rule_show_all: &'static str,
     pub rule_show_less: &'static str,
@@ -456,11 +462,17 @@ static STRINGS_ES: Strings = Strings {
     btn_extend_detox_24h: "+24h",
     btn_cancel_l3_unlock: "Cancelar solicitud",
     detox_expired_badge: "Finalizado",
-    rule_targets_label: "Dominios y apps",
-    rule_targets_empty: "Sin dominios ni apps en esta regla.",
     rule_open_radar_btn: "Apps abiertas",
-    editor_lbl_templates: "Plantillas por categoría",
-    rule_merge_preset_title: "Añadir categoría completa",
+    editor_lbl_templates: "Categorías sugeridas",
+    rule_categories_title: "Categorías",
+    rule_categories_empty: "Sin categorías vinculadas.",
+    rule_add_category_title: "Añadir categoría",
+    rule_manual_targets_label: "Dominios y apps manuales",
+    rule_manual_targets_empty: "Sin dominios ni apps manuales.",
+    rule_exceptions_title: "Excepciones",
+    rule_exceptions_helper: "Excluye sitios o apps puntuales de las categorías de esta regla.",
+    rule_exceptions_empty: "Sin excepciones activas.",
+    rule_exception_placeholder: "youtube.com, discord...",
     rule_search_placeholder: "Buscar en esta regla...",
     rule_show_all: "Mostrar todos",
     rule_show_less: "Mostrar menos",
@@ -763,11 +775,17 @@ static STRINGS_EN: Strings = Strings {
     btn_extend_detox_24h: "+24h",
     btn_cancel_l3_unlock: "Cancel request",
     detox_expired_badge: "Finished",
-    rule_targets_label: "Domains & apps",
-    rule_targets_empty: "No domains or apps in this rule.",
     rule_open_radar_btn: "Open apps",
     editor_lbl_templates: "Category templates",
-    rule_merge_preset_title: "Merge full category",
+    rule_categories_title: "Categories",
+    rule_categories_empty: "No linked categories.",
+    rule_add_category_title: "Add category",
+    rule_manual_targets_label: "Manual domains & apps",
+    rule_manual_targets_empty: "No manual domains or apps.",
+    rule_exceptions_title: "Exceptions",
+    rule_exceptions_helper: "Exclude specific sites or apps from this rule's categories.",
+    rule_exceptions_empty: "No active exceptions.",
+    rule_exception_placeholder: "youtube.com, discord...",
     rule_search_placeholder: "Search in this rule...",
     rule_show_all: "Show all",
     rule_show_less: "Show less",
@@ -1106,43 +1124,90 @@ pub fn fmt_focus_done_body(
     }
 }
 
-pub fn fmt_rule_count_summary(lang: Lang, domains: usize, apps: usize) -> String {
-    match lang {
-        Lang::Es => format!("{domains} dominios · {apps} apps"),
-        Lang::En => format!("{domains} domains · {apps} apps"),
-    }
-}
-
-pub fn fmt_preset_summary_line(lang: Lang, domains: usize, apps: usize) -> String {
-    match lang {
-        Lang::Es => format!("+{domains} dominios y {apps} apps prellenados"),
-        Lang::En => format!("+{domains} domains & {apps} apps prefilled"),
-    }
-}
-
-pub fn fmt_preset_merged_notice(
+pub fn fmt_rule_count_summary(
     lang: Lang,
-    preset_name: &str,
-    added_domains: usize,
-    added_apps: usize,
+    domains: usize,
+    apps: usize,
+    exceptions: usize,
 ) -> String {
-    match (added_domains, added_apps) {
-        (0, 0) => match lang {
-            Lang::Es => format!("«{preset_name}»: ya estaban incluidos."),
-            Lang::En => format!("\"{preset_name}\": already included."),
-        },
-        (d, 0) => match lang {
-            Lang::Es => format!("«{preset_name}»: +{d} dominios añadidos."),
-            Lang::En => format!("\"{preset_name}\": +{d} domains added."),
-        },
-        (0, a) => match lang {
-            Lang::Es => format!("«{preset_name}»: +{a} apps añadidas."),
-            Lang::En => format!("\"{preset_name}\": +{a} apps added."),
-        },
-        (d, a) => match lang {
-            Lang::Es => format!("«{preset_name}»: +{d} dominios y +{a} apps añadidos."),
-            Lang::En => format!("\"{preset_name}\": +{d} domains & +{a} apps added."),
-        },
+    if exceptions == 0 {
+        match lang {
+            Lang::Es => format!("{domains} dominios · {apps} apps"),
+            Lang::En => format!("{domains} domains · {apps} apps"),
+        }
+    } else {
+        match lang {
+            Lang::Es => {
+                let ex_label = if exceptions == 1 {
+                    "1 excepción".to_string()
+                } else {
+                    format!("{exceptions} excepciones")
+                };
+                format!("{domains} dominios · {apps} apps · {ex_label}")
+            }
+            Lang::En => {
+                let ex_label = if exceptions == 1 {
+                    "1 exception".to_string()
+                } else {
+                    format!("{exceptions} exceptions")
+                };
+                format!("{domains} domains · {apps} apps · {ex_label}")
+            }
+        }
+    }
+}
+
+pub fn fmt_preset_summary_line(
+    lang: Lang,
+    categories: usize,
+    domains: usize,
+    apps: usize,
+) -> String {
+    match lang {
+        Lang::Es => {
+            let cat_label = if categories == 1 {
+                "1 categoría vinculada".to_string()
+            } else {
+                format!("{categories} categorías vinculadas")
+            };
+            format!("{cat_label} ({domains} dominios · {apps} apps)")
+        }
+        Lang::En => {
+            let cat_label = if categories == 1 {
+                "1 linked category".to_string()
+            } else {
+                format!("{categories} linked categories")
+            };
+            format!("{cat_label} ({domains} domains · {apps} apps)")
+        }
+    }
+}
+
+pub fn fmt_preset_attached_notice(lang: Lang, preset_name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Categoría «{preset_name}» vinculada."),
+        Lang::En => format!("Category \"{preset_name}\" linked."),
+    }
+}
+
+pub fn fmt_preset_detached_notice(lang: Lang, preset_name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Categoría «{preset_name}» desvinculada."),
+        Lang::En => format!("Category \"{preset_name}\" detached."),
+    }
+}
+
+pub fn fmt_exception_added_notice(lang: Lang, target: &str) -> String {
+    match lang {
+        Lang::Es => format!("Excepción añadida: {target}"),
+        Lang::En => format!("Exception added: {target}"),
+    }
+}
+
+pub fn fmt_exception_removed_notice(lang: Lang, target: &str) -> String {
+    match lang {
+        Lang::Es => format!("Excepción eliminada: {target}"),
+        Lang::En => format!("Exception removed: {target}"),
     }
 }
 

@@ -103,10 +103,16 @@ pub struct BlockRule {
     pub enabled: bool,
     pub mode: RuleMode,
     pub lock_level: LockLevel,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub domains: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preset_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_domains: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_apps: Vec<String>,
     #[serde(default)]
     pub pending_unlock: Option<PendingUnlock>,
 }
@@ -138,6 +144,31 @@ impl BlockRule {
             }
         }
         self.apps = app_set.into_iter().collect();
+
+        let mut preset_set = BTreeSet::new();
+        for raw in &self.preset_ids {
+            let norm = raw.trim().to_ascii_lowercase();
+            if !norm.is_empty() {
+                preset_set.insert(norm);
+            }
+        }
+        self.preset_ids = preset_set.into_iter().collect();
+
+        let mut excluded_domain_set = BTreeSet::new();
+        for raw in &self.excluded_domains {
+            if let Some(norm) = normalize_domain_target(raw) {
+                excluded_domain_set.insert(norm);
+            }
+        }
+        self.excluded_domains = excluded_domain_set.into_iter().collect();
+
+        let mut excluded_app_set = BTreeSet::new();
+        for raw in &self.excluded_apps {
+            if let Some(norm) = normalize_app_target(raw) {
+                excluded_app_set.insert(norm);
+            }
+        }
+        self.excluded_apps = excluded_app_set.into_iter().collect();
 
         self
     }
@@ -223,17 +254,55 @@ impl EvaluationContext {
     }
 }
 
-fn insert_rule_targets(out: &mut EffectiveBlockSet, rule: &BlockRule) {
+pub fn resolve_rule_targets(rule: &BlockRule) -> EffectiveBlockSet {
+    let mut domains = BTreeSet::new();
+    let mut apps = BTreeSet::new();
+
+    for preset_id in &rule.preset_ids {
+        let norm_id = preset_id.trim().to_ascii_lowercase();
+        if let Some(preset) = crate::presets::find_preset(&norm_id) {
+            for raw in preset.domains {
+                if let Some(norm) = normalize_domain_target(raw) {
+                    domains.insert(norm);
+                }
+            }
+            for raw in preset.apps {
+                if let Some(norm) = normalize_app_target(raw) {
+                    apps.insert(norm);
+                }
+            }
+        }
+    }
+
     for raw in &rule.domains {
         if let Some(norm) = normalize_domain_target(raw) {
-            out.domains.insert(norm);
+            domains.insert(norm);
         }
     }
     for raw in &rule.apps {
         if let Some(norm) = normalize_app_target(raw) {
-            out.apps.insert(norm);
+            apps.insert(norm);
         }
     }
+
+    for raw in &rule.excluded_domains {
+        if let Some(norm) = normalize_domain_target(raw) {
+            domains.remove(&norm);
+        }
+    }
+    for raw in &rule.excluded_apps {
+        if let Some(norm) = normalize_app_target(raw) {
+            apps.remove(&norm);
+        }
+    }
+
+    EffectiveBlockSet { domains, apps }
+}
+
+fn insert_rule_targets(out: &mut EffectiveBlockSet, rule: &BlockRule) {
+    let resolved = resolve_rule_targets(rule);
+    out.domains.extend(resolved.domains);
+    out.apps.extend(resolved.apps);
 }
 
 pub fn compute_effective_block_set(
@@ -752,6 +821,83 @@ pub fn prune_expired_passes(active_passes: &mut Vec<ActivePass>, now_utc: i64) -
     expired
 }
 
+pub fn attach_preset_to_rule(rule: &mut BlockRule, preset_id: &str) -> bool {
+    let norm = preset_id.trim().to_ascii_lowercase();
+    if norm.is_empty() || crate::presets::find_preset(&norm).is_none() {
+        return false;
+    }
+    if rule
+        .preset_ids
+        .iter()
+        .any(|id| id.trim().eq_ignore_ascii_case(&norm))
+    {
+        return false;
+    }
+    rule.preset_ids.push(norm);
+    rule.preset_ids.sort();
+    true
+}
+
+pub fn detach_preset_from_rule(rule: &mut BlockRule, preset_id: &str) -> bool {
+    let norm = preset_id.trim().to_ascii_lowercase();
+    let before = rule.preset_ids.len();
+    rule.preset_ids
+        .retain(|id| !id.trim().eq_ignore_ascii_case(&norm));
+    rule.preset_ids.len() != before
+}
+
+pub fn add_rule_exception_domain(rule: &mut BlockRule, domain: &str) -> bool {
+    let Some(norm) = normalize_domain_target(domain) else {
+        return false;
+    };
+    if rule
+        .excluded_domains
+        .iter()
+        .any(|existing| normalize_domain_target(existing).as_deref() == Some(norm.as_str()))
+    {
+        return false;
+    }
+    rule.excluded_domains.push(norm);
+    rule.excluded_domains.sort();
+    true
+}
+
+pub fn remove_rule_exception_domain(rule: &mut BlockRule, domain: &str) -> bool {
+    let Some(norm) = normalize_domain_target(domain) else {
+        return false;
+    };
+    let before = rule.excluded_domains.len();
+    rule.excluded_domains
+        .retain(|existing| normalize_domain_target(existing).as_deref() != Some(norm.as_str()));
+    rule.excluded_domains.len() != before
+}
+
+pub fn add_rule_exception_app(rule: &mut BlockRule, app: &str) -> bool {
+    let Some(norm) = normalize_app_target(app) else {
+        return false;
+    };
+    if rule
+        .excluded_apps
+        .iter()
+        .any(|existing| normalize_app_target(existing).as_deref() == Some(norm.as_str()))
+    {
+        return false;
+    }
+    rule.excluded_apps.push(norm);
+    rule.excluded_apps.sort();
+    true
+}
+
+pub fn remove_rule_exception_app(rule: &mut BlockRule, app: &str) -> bool {
+    let Some(norm) = normalize_app_target(app) else {
+        return false;
+    };
+    let before = rule.excluded_apps.len();
+    rule.excluded_apps
+        .retain(|existing| normalize_app_target(existing).as_deref() != Some(norm.as_str()));
+    rule.excluded_apps.len() != before
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -771,6 +917,9 @@ mod tests {
             lock_level,
             domains: vec![dom.to_string()],
             apps: vec![app.to_string()],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         }
     }
@@ -1622,5 +1771,89 @@ mod tests {
         assert_eq!(revoked_focus, vec!["q-break".to_string()]);
         assert!(passes.is_empty());
         assert_eq!(states["q-break"].consumed_secs, 300);
+    }
+
+    #[test]
+    fn resolve_rule_targets_expands_presets_and_subtracts_rule_exceptions() {
+        let mut rule = BlockRule {
+            id: "streaming".to_string(),
+            name: "Video".to_string(),
+            enabled: true,
+            mode: RuleMode::DuringFocus,
+            lock_level: LockLevel::Level1,
+            domains: vec!["custom-focus-site.org".to_string()],
+            apps: vec!["customapp".to_string()],
+            preset_ids: vec!["streaming".to_string(), "unknown-category".to_string()],
+            excluded_domains: vec!["https://www.youtube.com/watch?v=123".to_string()],
+            excluded_apps: Vec::new(),
+            pending_unlock: None,
+        }
+        .normalized();
+
+        let resolved = resolve_rule_targets(&rule);
+        assert!(!resolved.domains.contains("youtube.com"));
+        assert!(resolved.domains.contains("twitch.tv"));
+        assert!(resolved.domains.contains("custom-focus-site.org"));
+        assert!(resolved.apps.contains("customapp"));
+
+        assert!(remove_rule_exception_domain(&mut rule, "youtube.com"));
+        assert!(resolve_rule_targets(&rule).domains.contains("youtube.com"));
+    }
+
+    #[test]
+    fn exception_in_one_rule_does_not_override_another_active_rule() {
+        let mut streaming_rule = BlockRule {
+            id: "rule-a".to_string(),
+            name: "Streaming".to_string(),
+            enabled: true,
+            mode: RuleMode::Always,
+            lock_level: LockLevel::Level2,
+            domains: Vec::new(),
+            apps: Vec::new(),
+            preset_ids: vec!["streaming".to_string()],
+            excluded_domains: vec!["youtube.com".to_string()],
+            excluded_apps: Vec::new(),
+            pending_unlock: None,
+        };
+        let social_or_youtube_rule = BlockRule {
+            id: "rule-b".to_string(),
+            name: "No YouTube".to_string(),
+            enabled: true,
+            mode: RuleMode::DuringFocus,
+            lock_level: LockLevel::Level1,
+            domains: vec!["youtube.com".to_string()],
+            apps: Vec::new(),
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
+            pending_unlock: None,
+        };
+
+        let rules = vec![streaming_rule.clone(), social_or_youtube_rule];
+        let idle_set = compute_effective_block_set(&rules, &EvaluationContext::idle(100), &[]);
+        assert!(!idle_set.domains.contains("youtube.com"));
+        assert!(idle_set.domains.contains("netflix.com"));
+
+        let focus_ctx = EvaluationContext {
+            is_focus_active: true,
+            is_break_active: false,
+            is_idle: false,
+            now_utc: 100,
+        };
+        let focus_set = compute_effective_block_set(&rules, &focus_ctx, &[]);
+        assert!(focus_set.domains.contains("youtube.com"));
+
+        let persistent = compute_persistent_block_set(&rules, 100);
+        assert!(!persistent.domains.contains("youtube.com"));
+        assert!(persistent.domains.contains("netflix.com"));
+
+        assert!(!attach_preset_to_rule(&mut streaming_rule, "streaming"));
+        assert!(attach_preset_to_rule(&mut streaming_rule, "social"));
+        assert!(detach_preset_from_rule(&mut streaming_rule, "streaming"));
+        assert!(add_rule_exception_app(&mut streaming_rule, "Discord.exe"));
+        assert!(remove_rule_exception_app(
+            &mut streaming_rule,
+            "discord.exe"
+        ));
     }
 }

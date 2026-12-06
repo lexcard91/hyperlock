@@ -13,20 +13,22 @@ use iced::{clipboard, window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
 
 use hyperlock_config::{
-    default_config_path, default_db_path, find_preset, merge_preset_into_rule,
-    validate_webhook_url, AppConfig, BlockRule as EngineBlockRule, BlockRuleRecord, BubbleAnchor,
-    BubblePlacement, Database, EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule,
-    NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord, StatePalette,
-    StrictBreakBehavior, ThemePreference,
+    default_config_path, default_db_path, find_preset, validate_webhook_url, AppConfig,
+    BlockRule as EngineBlockRule, BlockRuleRecord, BubbleAnchor, BubblePlacement, Database,
+    EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule, NewFrictionLog,
+    RuleMode as BlockingRuleMode, RuleType, SessionRecord, StatePalette, StrictBreakBehavior,
+    ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
-    append_note, cancel_l3_unlock, compute_effective_block_set, compute_persistent_block_set,
-    compute_quota_cycle_start, default_brain_dump_path, evaluate_rule_mutation,
-    expire_finished_detox_rules, normalize_app_target, normalize_domain_target,
-    prune_expired_passes, quota_reset_hour, record_completed_focus_cycle, request_l3_unlock,
+    add_rule_exception_app, add_rule_exception_domain, append_note, attach_preset_to_rule,
+    cancel_l3_unlock, compute_effective_block_set, compute_persistent_block_set,
+    compute_quota_cycle_start, default_brain_dump_path, detach_preset_from_rule,
+    evaluate_rule_mutation, expire_finished_detox_rules, normalize_app_target,
+    normalize_domain_target, prune_expired_passes, quota_reset_hour, record_completed_focus_cycle,
+    remove_rule_exception_app, remove_rule_exception_domain, request_l3_unlock,
     revoke_disallowed_passes_for_break, revoke_pass, revoke_passes_for_focus,
     rollover_all_quota_states, start_pass, ActivePass, BlockDecision, BlockRule, BlockerEngine,
     EffectiveBlockSet, EndOfFocusMode, EvaluationContext, EventPayload, EventSink, GuardDecision,
@@ -50,8 +52,9 @@ use crate::diagnostics::{
     read_recent_logs,
 };
 use crate::i18n::{
-    fmt_focus_done_body, fmt_guard_deny_reason, fmt_pass_ended_notice, fmt_pass_error_notice,
-    fmt_pass_started_notice, fmt_preset_merged_notice, strings, Lang,
+    fmt_exception_added_notice, fmt_exception_removed_notice, fmt_focus_done_body,
+    fmt_guard_deny_reason, fmt_pass_ended_notice, fmt_pass_error_notice, fmt_pass_started_notice,
+    fmt_preset_attached_notice, fmt_preset_detached_notice, strings, Lang,
 };
 use crate::mqtt::{MqttBridgeEvent, MqttCommand, MqttConnectionState, MqttSink};
 use crate::rules_io::{format_rules_csv, parse_rules_text};
@@ -290,7 +293,12 @@ pub enum Message {
     RuleTargetInputChanged(String),
     AddTargetsToRule(String),
     AddSingleAppToRule(String, String),
-    ApplyPresetToRule(String, &'static str),
+    AttachPresetToRule(String, &'static str),
+    DetachPresetFromRule(String, String),
+    RuleExceptionKindChanged(RuleKind),
+    RuleExceptionInputChanged(String),
+    AddExceptionToRule(String),
+    RemoveExceptionFromRule(String, RuleKind, String),
     RuleDomainFilterChanged(String),
     ToggleRuleShowAllDomains,
     RemoveTargetFromRule(String, RuleKind, String),
@@ -407,6 +415,8 @@ pub struct HyperlockApp {
     pub blocks_notice: Option<String>,
     pub rule_target_kind: RuleKind,
     pub rule_target_input: String,
+    pub rule_exception_kind: RuleKind,
+    pub rule_exception_input: String,
     pub rule_domain_filter: String,
     pub rule_show_all_domains: bool,
 }
@@ -601,6 +611,8 @@ impl HyperlockApp {
             blocks_notice: None,
             rule_target_kind: RuleKind::Domain,
             rule_target_input: String::new(),
+            rule_exception_kind: RuleKind::Domain,
+            rule_exception_input: String::new(),
             rule_domain_filter: String::new(),
             rule_show_all_domains: false,
         };
@@ -1714,6 +1726,7 @@ impl HyperlockApp {
                 } else {
                     self.expanded_rule_id = Some(rule_id);
                     self.rule_target_input.clear();
+                    self.rule_exception_input.clear();
                 }
                 Task::none()
             }
@@ -1888,29 +1901,96 @@ impl HyperlockApp {
                     Task::none()
                 }
             }
-            Message::ApplyPresetToRule(rule_id, preset_id) => {
+            Message::AttachPresetToRule(rule_id, preset_id) => {
                 let lang = self.lang();
                 let Some(preset) = find_preset(preset_id) else {
                     return Task::none();
                 };
-                let merge_res = if let Some(rule) =
+                let attached = if let Some(rule) =
                     self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
                 {
-                    Some(merge_preset_into_rule(rule, preset))
+                    attach_preset_to_rule(rule, preset.id)
                 } else {
-                    None
-                };
-                let Some((added_d, added_a)) = merge_res else {
-                    return Task::none();
+                    false
                 };
                 let preset_name = match lang {
                     Lang::Es => preset.name_es,
                     Lang::En => preset.name_en,
                 };
-                let msg = fmt_preset_merged_notice(lang, preset_name, added_d, added_a);
-                self.blocks_notice = Some(msg.clone());
-                self.set_status_banner(msg);
-                if added_d > 0 || added_a > 0 {
+                if attached {
+                    let msg = fmt_preset_attached_notice(lang, preset_name);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                    let _ = self.config.save();
+                    self.lock_guard
+                        .set_persistent_rules(self.config.block_rules.clone());
+                    self.reconcile_effective_blocks()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::DetachPresetFromRule(rule_id, preset_id) => {
+                self.blocks_notice = None;
+                self.dispatch_rule_mutation(PendingRatchetAction::DetachPreset {
+                    rule_id,
+                    preset_id,
+                })
+            }
+            Message::RuleExceptionKindChanged(kind) => {
+                self.rule_exception_kind = kind;
+                Task::none()
+            }
+            Message::RuleExceptionInputChanged(val) => {
+                self.rule_exception_input = val;
+                Task::none()
+            }
+            Message::AddExceptionToRule(rule_id) => {
+                self.blocks_notice = None;
+                let kind = self.rule_exception_kind;
+                let normalized = match kind {
+                    RuleKind::Domain => normalize_domain_target(&self.rule_exception_input),
+                    RuleKind::App => normalize_app_target(&self.rule_exception_input),
+                };
+                let Some(target) = normalized else {
+                    return Task::none();
+                };
+                let already_present = self
+                    .config
+                    .block_rules
+                    .iter()
+                    .find(|r| r.id == rule_id)
+                    .map(|rule| match kind {
+                        RuleKind::Domain => rule.excluded_domains.iter().any(|d| d == &target),
+                        RuleKind::App => rule.excluded_apps.iter().any(|a| a == &target),
+                    })
+                    .unwrap_or(false);
+                if already_present {
+                    self.rule_exception_input.clear();
+                    return Task::none();
+                }
+                self.dispatch_rule_mutation(PendingRatchetAction::AddException {
+                    rule_id,
+                    kind,
+                    target,
+                })
+            }
+            Message::RemoveExceptionFromRule(rule_id, kind, target) => {
+                self.blocks_notice = None;
+                let lang = self.lang();
+                let removed = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    match kind {
+                        RuleKind::Domain => remove_rule_exception_domain(rule, &target),
+                        RuleKind::App => remove_rule_exception_app(rule, &target),
+                    }
+                } else {
+                    false
+                };
+                if removed {
+                    let msg = fmt_exception_removed_notice(lang, &target);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
                     let _ = self.config.save();
                     self.lock_guard
                         .set_persistent_rules(self.config.block_rules.clone());
@@ -3157,6 +3237,9 @@ impl HyperlockApp {
                     lock_level: LockLevel::Level1,
                     domains: Vec::new(),
                     apps: Vec::new(),
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
                     pending_unlock: None,
                 },
             );
@@ -3264,7 +3347,9 @@ impl HyperlockApp {
                 }
             }
             PendingRatchetAction::DeleteRule { .. } => RuleMutation::Delete,
-            PendingRatchetAction::RemoveTarget { .. } => RuleMutation::RemoveTarget,
+            PendingRatchetAction::RemoveTarget { .. }
+            | PendingRatchetAction::DetachPreset { .. }
+            | PendingRatchetAction::AddException { .. } => RuleMutation::RemoveTarget,
             PendingRatchetAction::SaveRuleEdit { updated, .. } => {
                 classify_rule_edit_mutation(&rule, updated, now_utc)
             }
@@ -3376,6 +3461,54 @@ impl HyperlockApp {
                         RuleKind::App => rule.apps.retain(|a| a != &target),
                     }
                     rule.pending_unlock = None;
+                }
+            }
+            PendingRatchetAction::DetachPreset { rule_id, preset_id } => {
+                let lang = self.lang();
+                let detached = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    let changed = detach_preset_from_rule(rule, &preset_id);
+                    rule.pending_unlock = None;
+                    changed
+                } else {
+                    false
+                };
+                if detached {
+                    let preset_name = find_preset(&preset_id)
+                        .map(|p| match lang {
+                            Lang::Es => p.name_es,
+                            Lang::En => p.name_en,
+                        })
+                        .unwrap_or(preset_id.as_str());
+                    let msg = fmt_preset_detached_notice(lang, preset_name);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                }
+            }
+            PendingRatchetAction::AddException {
+                rule_id,
+                kind,
+                target,
+            } => {
+                let lang = self.lang();
+                let added = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    let changed = match kind {
+                        RuleKind::Domain => add_rule_exception_domain(rule, &target),
+                        RuleKind::App => add_rule_exception_app(rule, &target),
+                    };
+                    rule.pending_unlock = None;
+                    changed
+                } else {
+                    false
+                };
+                if added {
+                    self.rule_exception_input.clear();
+                    let msg = fmt_exception_added_notice(lang, &target);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
                 }
             }
             PendingRatchetAction::SaveRuleEdit {

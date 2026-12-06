@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use hyperlock_config::{find_preset, BlockRule, QuotaSource, RuleMode, SuggestedRuleMode};
 use hyperlock_core::{
@@ -179,9 +179,7 @@ pub struct RuleEditorDraft {
     pub quota_allow_during_breaks: bool,
     pub initial_domains_input: String,
     pub initial_apps_input: String,
-    pub selected_presets: Vec<&'static str>,
-    pub preset_domains: Vec<String>,
-    pub preset_apps: Vec<String>,
+    pub preset_ids: Vec<String>,
     pub validation_error: Option<String>,
 }
 
@@ -203,9 +201,7 @@ impl RuleEditorDraft {
             quota_allow_during_breaks: true,
             initial_domains_input: String::new(),
             initial_apps_input: String::new(),
-            selected_presets: Vec::new(),
-            preset_domains: Vec::new(),
-            preset_apps: Vec::new(),
+            preset_ids: Vec::new(),
             validation_error: None,
         }
     }
@@ -215,12 +211,16 @@ impl RuleEditorDraft {
             return;
         };
 
-        if let Some(pos) = self.selected_presets.iter().position(|id| *id == preset.id) {
-            self.selected_presets.remove(pos);
+        if let Some(pos) = self
+            .preset_ids
+            .iter()
+            .position(|id| id.eq_ignore_ascii_case(preset.id))
+        {
+            self.preset_ids.remove(pos);
         } else {
-            let is_first = self.selected_presets.is_empty();
-            self.selected_presets.push(preset.id);
-            if is_first {
+            let is_first = self.preset_ids.is_empty();
+            self.preset_ids.push(preset.id.to_string());
+            if is_first && self.editing_rule_id.is_none() {
                 if self.name.trim().is_empty() {
                     self.name = match lang {
                         Lang::Es => preset.name_es.to_string(),
@@ -254,34 +254,6 @@ impl RuleEditorDraft {
             }
         }
 
-        let mut domain_set = HashSet::new();
-        let mut combined_domains = Vec::new();
-        let mut app_set = HashSet::new();
-        let mut combined_apps = Vec::new();
-
-        for id in &self.selected_presets {
-            if let Some(p) = find_preset(id) {
-                for raw in p.domains {
-                    if let Some(norm) = normalize_domain_target(raw) {
-                        if domain_set.insert(norm.clone()) {
-                            combined_domains.push(norm);
-                        }
-                    }
-                }
-                for raw in p.apps {
-                    if let Some(norm) = normalize_app_target(raw) {
-                        if app_set.insert(norm.clone()) {
-                            combined_apps.push(norm);
-                        }
-                    }
-                }
-            }
-        }
-
-        combined_domains.sort();
-        combined_apps.sort();
-        self.preset_domains = combined_domains;
-        self.preset_apps = combined_apps;
         self.validation_error = None;
     }
 
@@ -291,6 +263,7 @@ impl RuleEditorDraft {
         draft.name = rule.name.clone();
         draft.mode_kind = RuleModeKind::from_mode(&rule.mode);
         draft.lock_level = rule.lock_level;
+        draft.preset_ids = rule.preset_ids.clone();
         match &rule.mode {
             RuleMode::Detox { ends_at_utc } => {
                 let remaining_secs = (*ends_at_utc - now_utc).max(0);
@@ -432,20 +405,29 @@ impl RuleEditorDraft {
             }
         };
 
-        let (id, enabled, mut domains, mut apps, pending_unlock) = match existing {
-            Some(prev) => (
-                prev.id.clone(),
-                prev.enabled,
-                prev.domains.clone(),
-                prev.apps.clone(),
-                prev.pending_unlock,
-            ),
-            None => (generated_id.to_string(), true, Vec::new(), Vec::new(), None),
-        };
+        let (id, enabled, mut domains, mut apps, excluded_domains, excluded_apps, pending_unlock) =
+            match existing {
+                Some(prev) => (
+                    prev.id.clone(),
+                    prev.enabled,
+                    prev.domains.clone(),
+                    prev.apps.clone(),
+                    prev.excluded_domains.clone(),
+                    prev.excluded_apps.clone(),
+                    prev.pending_unlock,
+                ),
+                None => (
+                    generated_id.to_string(),
+                    true,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                ),
+            };
 
         if existing.is_none() {
-            domains.extend(self.preset_domains.iter().cloned());
-            apps.extend(self.preset_apps.iter().cloned());
             for part in self.initial_domains_input.split([',', ';', '\n']) {
                 if let Some(clean) = normalize_domain_target(part) {
                     domains.push(clean);
@@ -466,6 +448,9 @@ impl RuleEditorDraft {
             lock_level: self.lock_level,
             domains,
             apps,
+            preset_ids: self.preset_ids.clone(),
+            excluded_domains,
+            excluded_apps,
             pending_unlock,
         }
         .normalized())
@@ -486,6 +471,15 @@ pub enum PendingRatchetAction {
         kind: RuleKind,
         target: String,
     },
+    DetachPreset {
+        rule_id: String,
+        preset_id: String,
+    },
+    AddException {
+        rule_id: String,
+        kind: RuleKind,
+        target: String,
+    },
     SaveRuleEdit {
         rule_id: String,
         updated: BlockRule,
@@ -498,6 +492,8 @@ impl PendingRatchetAction {
             Self::ToggleEnabled { rule_id, .. }
             | Self::DeleteRule { rule_id }
             | Self::RemoveTarget { rule_id, .. }
+            | Self::DetachPreset { rule_id, .. }
+            | Self::AddException { rule_id, .. }
             | Self::SaveRuleEdit { rule_id, .. } => rule_id,
         }
     }
@@ -626,6 +622,24 @@ pub fn classify_rule_edit_mutation(
         return RuleMutation::RemoveTarget;
     }
 
+    let orig_presets: BTreeSet<&String> = original.preset_ids.iter().collect();
+    let new_presets: BTreeSet<&String> = updated.preset_ids.iter().collect();
+    if !orig_presets.is_subset(&new_presets) {
+        return RuleMutation::RemoveTarget;
+    }
+
+    let orig_ex_domains: BTreeSet<&String> = original.excluded_domains.iter().collect();
+    let new_ex_domains: BTreeSet<&String> = updated.excluded_domains.iter().collect();
+    if !new_ex_domains.is_subset(&orig_ex_domains) {
+        return RuleMutation::RemoveTarget;
+    }
+
+    let orig_ex_apps: BTreeSet<&String> = original.excluded_apps.iter().collect();
+    let new_ex_apps: BTreeSet<&String> = updated.excluded_apps.iter().collect();
+    if !new_ex_apps.is_subset(&orig_ex_apps) {
+        return RuleMutation::RemoveTarget;
+    }
+
     // Check mode transitions and mode-specific weakening first.
     match (&original.mode, &updated.mode) {
         (
@@ -687,7 +701,12 @@ pub fn classify_rule_edit_mutation(
             return RuleMutation::TightenQuota;
         }
     }
-    if new_domains.len() > orig_domains.len() || new_apps.len() > orig_apps.len() {
+    if new_domains.len() > orig_domains.len()
+        || new_apps.len() > orig_apps.len()
+        || new_presets.len() > orig_presets.len()
+        || new_ex_domains.len() < orig_ex_domains.len()
+        || new_ex_apps.len() < orig_ex_apps.len()
+    {
         return RuleMutation::AddTarget;
     }
 
@@ -767,6 +786,9 @@ mod tests {
             lock_level,
             domains: vec!["x.com".to_string(), "reddit.com".to_string()],
             apps: vec!["discord".to_string()],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         }
     }
@@ -946,6 +968,9 @@ mod tests {
             lock_level: LockLevel::Level2,
             domains: vec!["x.com".to_string()],
             apps: vec![],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         };
         let q_no_breaks = BlockRule {
@@ -963,6 +988,9 @@ mod tests {
             lock_level: LockLevel::Level3,
             domains: vec![],
             apps: vec!["steam".to_string()],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         };
         let rules = vec![q_breaks, q_no_breaks];
@@ -1016,7 +1044,7 @@ mod tests {
     }
 
     #[test]
-    fn rule_editor_draft_combines_multiple_presets_without_duplicates() {
+    fn rule_editor_draft_stores_preset_ids_without_polluting_manual_targets() {
         let mut draft = RuleEditorDraft::new_default(LockLevel::Level1);
         draft.toggle_preset("social", Lang::Es);
         assert_eq!(draft.name, "Redes sociales");
@@ -1025,31 +1053,81 @@ mod tests {
         assert_eq!(draft.quota_pass_mins_input, "10");
         assert!(!draft.quota_allow_during_breaks);
         assert_eq!(draft.lock_level, LockLevel::Level2);
+        assert!(draft.initial_domains_input.is_empty());
+        assert!(draft.initial_apps_input.is_empty());
 
-        let social_count = draft.preset_domains.len();
-        assert!(social_count >= 50);
-
-        // Selecting a second preset merges domains + apps while preserving first preset mode/lock/name.
+        // Selecting a second preset combines IDs while preserving first preset mode/lock/name.
         draft.toggle_preset("gaming", Lang::Es);
         assert_eq!(draft.name, "Redes sociales");
         assert_eq!(draft.mode_kind, RuleModeKind::Quota);
         assert_eq!(draft.lock_level, LockLevel::Level2);
-        assert!(draft.preset_domains.len() > social_count);
-        assert!(draft.preset_apps.len() >= 20);
+        assert_eq!(draft.preset_ids, vec!["social", "gaming"]);
 
-        // Deselecting social leaves gaming targets intact cleanly.
+        // Deselecting social leaves gaming reference cleanly.
         draft.toggle_preset("social", Lang::Es);
-        assert_eq!(draft.selected_presets, vec!["gaming"]);
+        assert_eq!(draft.preset_ids, vec!["gaming"]);
 
         draft.initial_domains_input = "example.com".to_string();
         let built = draft
             .to_block_rule(None, "rule-test", 1_700_000_000)
             .expect("valid built rule");
-        assert!(built.domains.contains(&"example.com".to_string()));
-        assert!(built
-            .domains
-            .contains(&"store.steampowered.com".to_string()));
-        assert!(built.apps.contains(&"steam".to_string()));
+        assert_eq!(built.preset_ids, vec!["gaming"]);
+        assert_eq!(built.domains, vec!["example.com"]);
+        assert!(built.apps.is_empty());
+
+        let resolved = hyperlock_core::resolve_rule_targets(&built);
+        assert!(resolved.domains.contains("example.com"));
+        assert!(resolved.domains.contains("store.steampowered.com"));
+        assert!(resolved.apps.contains("steam"));
+    }
+
+    #[test]
+    fn classify_rule_edit_handles_presets_and_exceptions_with_ratchet_direction() {
+        let now = 1_700_000_000;
+        let mut orig = sample_rule(RuleMode::Always, LockLevel::Level2);
+        orig.preset_ids = vec!["streaming".to_string()];
+        orig.excluded_domains = vec!["youtube.com".to_string()];
+
+        // Attach preset = hardening
+        let mut attach = orig.clone();
+        attach.preset_ids.push("social".to_string());
+        assert_eq!(
+            classify_rule_edit_mutation(&orig, &attach, now),
+            RuleMutation::AddTarget
+        );
+
+        // Detach preset = weakening
+        let mut detach = orig.clone();
+        detach.preset_ids.clear();
+        assert_eq!(
+            classify_rule_edit_mutation(&orig, &detach, now),
+            RuleMutation::RemoveTarget
+        );
+
+        // Add exception = weakening
+        let mut add_ex = orig.clone();
+        add_ex.excluded_domains.push("twitch.tv".to_string());
+        assert_eq!(
+            classify_rule_edit_mutation(&orig, &add_ex, now),
+            RuleMutation::RemoveTarget
+        );
+
+        // Remove exception = hardening
+        let mut rem_ex = orig.clone();
+        rem_ex.excluded_domains.clear();
+        assert_eq!(
+            classify_rule_edit_mutation(&orig, &rem_ex, now),
+            RuleMutation::AddTarget
+        );
+
+        // Mixed edit (attaches social AND adds exception) = weakening
+        let mut mixed = orig.clone();
+        mixed.preset_ids.push("social".to_string());
+        mixed.excluded_apps.push("discord".to_string());
+        assert_eq!(
+            classify_rule_edit_mutation(&orig, &mixed, now),
+            RuleMutation::RemoveTarget
+        );
     }
 
     #[test]

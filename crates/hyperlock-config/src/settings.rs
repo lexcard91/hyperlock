@@ -1215,6 +1215,9 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
                     lock_level: LockLevel::Level3,
                     domains: vec!["bet365.com".to_string()],
                     apps: vec![],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
                     pending_unlock: Some(PendingUnlock {
                         requested_at_utc: 1_700_000_000,
                         unlocks_at_utc: 1_700_086_400,
@@ -1230,6 +1233,9 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
                     lock_level: LockLevel::Level3,
                     domains: vec!["tiktok.com".to_string()],
                     apps: vec!["tiktok".to_string()],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
                     pending_unlock: None,
                 },
                 BlockRule {
@@ -1247,6 +1253,9 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
                     lock_level: LockLevel::Level2,
                     domains: vec!["youtube.com".to_string()],
                     apps: vec![],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
                     pending_unlock: None,
                 },
                 BlockRule {
@@ -1266,6 +1275,9 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
                     lock_level: LockLevel::Level2,
                     domains: vec![],
                     apps: vec!["steam".to_string()],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
                     pending_unlock: None,
                 },
             ],
@@ -1295,5 +1307,45 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
         );
         assert_eq!(parsed.block_rules[4].mode, cfg.block_rules[4].mode);
         assert!(!parsed.block_rules[4].enabled);
+    }
+
+    #[test]
+    fn preset_references_and_exceptions_serialize_compactly_and_keep_legacy_toml_compat() {
+        let adult = crate::find_preset("adult").expect("adult preset");
+        let mut rule = crate::build_rule_from_preset(
+            adult,
+            "preset-adult".to_string(),
+            "Adult Guard".to_string(),
+            1_700_000_000,
+        );
+        hyperlock_core::add_rule_exception_domain(&mut rule, "reddit.com");
+
+        let cfg = AppConfig {
+            block_rules: vec![rule],
+            ..AppConfig::default()
+        };
+        let toml_text = toml::to_string_pretty(&cfg).expect("serialize preset rule");
+        assert!(toml_text.contains("preset_ids = [\"adult\"]"));
+        assert!(toml_text.contains("excluded_domains = [\"reddit.com\"]"));
+        assert!(!toml_text.contains("pornhub.com"));
+
+        // Legacy TOML missing preset_ids / excluded_domains / excluded_apps
+        let legacy_toml = r#"
+[[block_rules]]
+id = "legacy-focus"
+name = "Legacy"
+enabled = true
+lock_level = "Level1"
+domains = ["example.com"]
+
+[block_rules.mode]
+type = "during_focus"
+"#;
+        let parsed_legacy: AppConfig = toml::from_str(legacy_toml).expect("parse legacy rule");
+        let parsed_legacy = parsed_legacy.normalized();
+        assert_eq!(parsed_legacy.block_rules.len(), 1);
+        assert!(parsed_legacy.block_rules[0].preset_ids.is_empty());
+        assert!(parsed_legacy.block_rules[0].excluded_domains.is_empty());
+        assert!(parsed_legacy.block_rules[0].excluded_apps.is_empty());
     }
 }

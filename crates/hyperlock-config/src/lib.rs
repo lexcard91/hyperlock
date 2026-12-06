@@ -1,5 +1,4 @@
 pub mod db;
-pub mod presets;
 pub mod rules;
 pub mod settings;
 
@@ -9,9 +8,9 @@ pub use db::{
     default_db_path, BlockRuleRecord, Database, FrictionLogRecord, ListMode, NewBlockRule,
     NewFrictionLog, RuleType, SessionRecord,
 };
-pub use presets::{
-    all_presets, build_rule_from_preset, find_preset, merge_preset_into_rule, BlockingPreset,
-    PresetCategory, SuggestedRuleMode,
+pub use hyperlock_core::presets::{
+    self, all_presets, build_rule_from_preset, find_preset, BlockingPreset, PresetCategory,
+    SuggestedRuleMode,
 };
 pub use rules::{
     default_focus_rule_with_targets, BlockRule, PendingUnlock, QuotaSource, RuleMode,

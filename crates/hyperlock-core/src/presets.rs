@@ -1,10 +1,8 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-use hyperlock_core::blocking::{
-    normalize_app_target, normalize_domain_target, BlockRule, QuotaSource, RuleMode,
-};
-use hyperlock_core::LockLevel;
+use crate::blocking::{BlockRule, QuotaSource, RuleMode};
+use crate::LockLevel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PresetCategory {
@@ -292,46 +290,6 @@ pub fn find_preset(id: &str) -> Option<&'static BlockingPreset> {
     ALL_PRESETS.iter().find(|p| p.id == id)
 }
 
-pub fn merge_preset_into_rule(rule: &mut BlockRule, preset: &BlockingPreset) -> (usize, usize) {
-    let mut existing_domains: HashSet<String> = rule
-        .domains
-        .iter()
-        .map(|d| d.trim().to_ascii_lowercase())
-        .collect();
-    let mut added_domains = 0usize;
-    for raw in preset.domains {
-        if let Some(norm) = normalize_domain_target(raw) {
-            if existing_domains.insert(norm.clone()) {
-                rule.domains.push(norm);
-                added_domains += 1;
-            }
-        }
-    }
-    if added_domains > 0 {
-        rule.domains.sort();
-    }
-
-    let mut existing_apps: HashSet<String> = rule
-        .apps
-        .iter()
-        .map(|a| a.trim().to_ascii_lowercase())
-        .collect();
-    let mut added_apps = 0usize;
-    for raw in preset.apps {
-        if let Some(norm) = normalize_app_target(raw) {
-            if existing_apps.insert(norm.clone()) {
-                rule.apps.push(norm);
-                added_apps += 1;
-            }
-        }
-    }
-    if added_apps > 0 {
-        rule.apps.sort();
-    }
-
-    (added_domains, added_apps)
-}
-
 pub fn build_rule_from_preset(
     preset: &BlockingPreset,
     rule_id: String,
@@ -344,18 +302,20 @@ pub fn build_rule_from_preset(
         name.trim().to_string()
     };
 
-    let mut rule = BlockRule {
+    BlockRule {
         id: rule_id,
         name: clean_name,
         enabled: true,
         mode: preset.suggested_mode.to_rule_mode(now_utc),
         lock_level: preset.suggested_lock_level,
-        domains: Vec::with_capacity(preset.domains.len()),
-        apps: Vec::with_capacity(preset.apps.len()),
+        domains: Vec::new(),
+        apps: Vec::new(),
+        preset_ids: vec![preset.id.to_string()],
+        excluded_domains: Vec::new(),
+        excluded_apps: Vec::new(),
         pending_unlock: None,
-    };
-    merge_preset_into_rule(&mut rule, preset);
-    rule.normalized()
+    }
+    .normalized()
 }
 
 #[cfg(test)]
@@ -458,25 +418,32 @@ mod tests {
     }
 
     #[test]
-    fn merge_preset_into_rule_is_idempotent_and_deduplicates_case_insensitively() {
-        let gaming = find_preset("gaming").expect("gaming preset");
+    fn attach_preset_to_rule_is_idempotent_and_preserves_manual_targets() {
         let mut rule = BlockRule {
             id: "r1".to_string(),
             name: "Work".to_string(),
             enabled: true,
             mode: RuleMode::DuringFocus,
             lock_level: LockLevel::Level2,
-            domains: vec!["STEAMPOWERED.COM".to_string(), "example.com".to_string()],
-            apps: vec!["STEAM".to_string()],
+            domains: vec!["example.com".to_string()],
+            apps: vec!["customapp".to_string()],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         };
 
-        let (added_d1, added_a1) = merge_preset_into_rule(&mut rule, gaming);
-        assert_eq!(added_d1, gaming.domains.len() - 1);
-        assert_eq!(added_a1, gaming.apps.len() - 1);
+        assert!(crate::blocking::attach_preset_to_rule(&mut rule, "gaming"));
+        assert!(!crate::blocking::attach_preset_to_rule(&mut rule, "GAMING"));
+        assert_eq!(rule.preset_ids, vec!["gaming"]);
+        assert_eq!(rule.domains, vec!["example.com"]);
+        assert_eq!(rule.apps, vec!["customapp"]);
 
-        let (added_d2, added_a2) = merge_preset_into_rule(&mut rule, gaming);
-        assert_eq!((added_d2, added_a2), (0, 0));
+        let resolved = crate::blocking::resolve_rule_targets(&rule);
+        assert!(resolved.domains.contains("steampowered.com"));
+        assert!(resolved.domains.contains("example.com"));
+        assert!(resolved.apps.contains("steam"));
+        assert!(resolved.apps.contains("customapp"));
     }
 
     #[test]
@@ -487,7 +454,15 @@ mod tests {
         let adult_rule = build_rule_from_preset(adult, "r-adult".into(), "Adult".into(), now);
         assert_eq!(adult_rule.mode, RuleMode::Always);
         assert_eq!(adult_rule.lock_level, LockLevel::Level3);
-        assert_eq!(adult_rule.domains.len(), adult.domains.len());
+        assert_eq!(adult_rule.preset_ids, vec!["adult"]);
+        assert!(adult_rule.domains.is_empty());
+        assert!(adult_rule.apps.is_empty());
+        assert_eq!(
+            crate::blocking::resolve_rule_targets(&adult_rule)
+                .domains
+                .len(),
+            adult.domains.len()
+        );
 
         let social = find_preset("social").expect("social");
         let social_rule = build_rule_from_preset(social, "r-social".into(), "Social".into(), now);
@@ -503,6 +478,7 @@ mod tests {
             }
         ));
         assert_eq!(social_rule.lock_level, LockLevel::Level2);
+        assert_eq!(social_rule.preset_ids, vec!["social"]);
 
         let shopping = find_preset("shopping").expect("shopping");
         let shop_rule = build_rule_from_preset(shopping, "r-shop".into(), "Shop".into(), now);
@@ -513,10 +489,12 @@ mod tests {
             }
         );
         assert_eq!(shop_rule.lock_level, LockLevel::Level2);
+        assert_eq!(shop_rule.preset_ids, vec!["shopping"]);
 
         let streaming = find_preset("streaming").expect("streaming");
         let stream_rule = build_rule_from_preset(streaming, "r-stream".into(), "Video".into(), now);
         assert_eq!(stream_rule.mode, RuleMode::DuringFocus);
         assert_eq!(stream_rule.lock_level, LockLevel::Level1);
+        assert_eq!(stream_rule.preset_ids, vec!["streaming"]);
     }
 }

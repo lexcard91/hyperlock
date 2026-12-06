@@ -9,11 +9,11 @@ use iced::{
 };
 
 use hyperlock_config::{
-    all_presets, parse_hex_rgb, validate_webhook_url, BlockRule, BlockingPreset, BubbleAnchor,
-    BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
+    all_presets, find_preset, parse_hex_rgb, validate_webhook_url, BlockRule, BlockingPreset,
+    BubbleAnchor, BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
     RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemePreference,
 };
-use hyperlock_core::{HyperlockEvent, LockLevel, RuleKind, RuleMode};
+use hyperlock_core::{resolve_rule_targets, HyperlockEvent, LockLevel, RuleKind, RuleMode};
 use hyperlock_platform::ServiceStatus;
 
 use crate::app::{
@@ -1094,34 +1094,63 @@ fn block_rule_card<'a>(
         IconKind::ChevronRight
     };
 
+    let resolved = resolve_rule_targets(rule);
+    let exceptions_count = rule.excluded_domains.len() + rule.excluded_apps.len();
+
+    let mut title_info_col = column![
+        row![
+            text(rule.name.as_str())
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(if rule.enabled {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                }),
+            mode_pill,
+            lock_pill,
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        text(fmt_rule_count_summary(
+            lang,
+            resolved.domains.len(),
+            resolved.apps.len(),
+            exceptions_count,
+        ))
+        .size(11)
+        .font(FONT_UI)
+        .color(palette.text_muted),
+    ]
+    .spacing(3);
+
+    if !rule.preset_ids.is_empty() {
+        let mut cat_badges = row![].spacing(4);
+        for preset_id in &rule.preset_ids {
+            if let Some(preset) = find_preset(preset_id) {
+                let label = match lang {
+                    Lang::Es => preset.name_es,
+                    Lang::En => preset.name_en,
+                };
+                cat_badges = cat_badges.push(
+                    container(
+                        text(format!("{label} · {}", preset.domains.len()))
+                            .size(10)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                    )
+                    .padding([2, 6])
+                    .style(capsule_style(palette, 6.0)),
+                );
+            }
+        }
+        title_info_col = title_info_col.push(cat_badges.wrap());
+    }
+
     let header_left = button(
         row![
             icons::lucide(chevron, palette.text_muted, 13.0),
-            column![
-                row![
-                    text(rule.name.as_str())
-                        .size(13)
-                        .font(FONT_UI_SEMIBOLD)
-                        .color(if rule.enabled {
-                            palette.text_primary
-                        } else {
-                            palette.text_muted
-                        }),
-                    mode_pill,
-                    lock_pill,
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                text(fmt_rule_count_summary(
-                    lang,
-                    rule.domains.len(),
-                    rule.apps.len()
-                ))
-                .size(11)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-            ]
-            .spacing(2),
+            title_info_col,
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -1381,6 +1410,104 @@ fn expanded_rule_targets_drawer<'a>(
     let lang = app.lang();
     let s = strings(lang);
 
+    // 1. Categorías (referencias a preset_ids, sin volcar URLs internas)
+    let mut attached_categories = row![].spacing(6).align_y(Alignment::Center);
+    let mut has_attached_presets = false;
+    for preset_id in &rule.preset_ids {
+        if let Some(preset) = find_preset(preset_id) {
+            has_attached_presets = true;
+            let (label, desc) = match lang {
+                Lang::Es => (preset.name_es, preset.description_es),
+                Lang::En => (preset.name_en, preset.description_en),
+            };
+            let chip = button(
+                row![
+                    text(format!("{label} · {}", preset.domains.len()))
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 8])
+            .style(badge_button_style(palette, palette.break_accent))
+            .on_press(Message::DetachPresetFromRule(
+                rule.id.clone(),
+                preset.id.to_string(),
+            ));
+
+            attached_categories = attached_categories.push(
+                tooltip(
+                    chip,
+                    container(
+                        text(desc)
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                    )
+                    .padding([5, 8])
+                    .style(tooltip_box_style(palette)),
+                    tooltip::Position::Top,
+                )
+                .gap(6),
+            );
+        }
+    }
+
+    let attached_block: Element<'a, Message> = if has_attached_presets {
+        attached_categories.wrap().into()
+    } else {
+        text(s.rule_categories_empty)
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.text_muted)
+            .into()
+    };
+
+    let mut available_presets_row = row![].spacing(6);
+    let mut has_available_presets = false;
+    for preset in all_presets() {
+        let already_attached = rule
+            .preset_ids
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(preset.id));
+        if !already_attached {
+            has_available_presets = true;
+            available_presets_row = available_presets_row.push(preset_chip_with_tooltip(
+                preset,
+                false,
+                lang,
+                palette,
+                Message::AttachPresetToRule(rule.id.clone(), preset.id),
+            ));
+        }
+    }
+
+    let mut categories_section = column![
+        text(s.rule_categories_title)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_muted),
+        attached_block,
+    ]
+    .spacing(6);
+
+    if has_available_presets {
+        categories_section = categories_section.push(
+            column![
+                text(s.rule_add_category_title)
+                    .size(10)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_muted),
+                available_presets_row.wrap(),
+            ]
+            .spacing(4),
+        );
+    }
+
+    // 2. Dominios y apps manuales
     let kind_toggle = container(
         row![
             button(text(s.add_web).size(11).font(FONT_UI_MEDIUM))
@@ -1442,7 +1569,7 @@ fn expanded_rule_targets_drawer<'a>(
     );
 
     let chips_area: Element<'a, Message> = if rule.domains.is_empty() && rule.apps.is_empty() {
-        text(s.rule_targets_empty)
+        text(s.rule_manual_targets_empty)
             .size(12)
             .font(FONT_UI)
             .color(palette.text_muted)
@@ -1504,17 +1631,6 @@ fn expanded_rule_targets_drawer<'a>(
         chips.wrap().into()
     };
 
-    let mut presets_row = row![].spacing(6);
-    for preset in all_presets() {
-        presets_row = presets_row.push(preset_chip_with_tooltip(
-            preset,
-            false,
-            lang,
-            palette,
-            Message::ApplyPresetToRule(rule.id.clone(), preset.id),
-        ));
-    }
-
     let io_row = row![
         button(
             row![
@@ -1560,14 +1676,15 @@ fn expanded_rule_targets_drawer<'a>(
     .spacing(6)
     .align_y(Alignment::Center);
 
-    let mut drawer_col = column![
-        text(s.rule_targets_label)
+    let mut drawer_col = column![categories_section, hairline(palette)].spacing(8);
+
+    drawer_col = drawer_col.push(
+        text(s.rule_manual_targets_label)
             .size(11)
             .font(FONT_UI_SEMIBOLD)
             .color(palette.text_muted),
-        add_bar,
-    ]
-    .spacing(8);
+    );
+    drawer_col = drawer_col.push(add_bar);
 
     if rule.domains.len() > DOMAIN_FILTER_THRESHOLD {
         drawer_col = drawer_col.push(
@@ -1612,18 +1729,147 @@ fn expanded_rule_targets_drawer<'a>(
         );
     }
 
-    drawer_col = drawer_col
-        .push(
+    drawer_col = drawer_col.push(io_row);
+
+    // 3. Excepciones por regla (si tiene categorías vinculadas o ya tiene excepciones)
+    if !rule.preset_ids.is_empty()
+        || !rule.excluded_domains.is_empty()
+        || !rule.excluded_apps.is_empty()
+    {
+        let ex_kind_toggle = container(
+            row![
+                button(text(s.add_web).size(11).font(FONT_UI_MEDIUM))
+                    .padding([4, 8])
+                    .style(segmented_pill_style(
+                        palette,
+                        app.rule_exception_kind == RuleKind::Domain,
+                    ))
+                    .on_press(Message::RuleExceptionKindChanged(RuleKind::Domain)),
+                button(text(s.add_app).size(11).font(FONT_UI_MEDIUM))
+                    .padding([4, 8])
+                    .style(segmented_pill_style(
+                        palette,
+                        app.rule_exception_kind == RuleKind::App,
+                    ))
+                    .on_press(Message::RuleExceptionKindChanged(RuleKind::App)),
+            ]
+            .spacing(2),
+        )
+        .padding(2)
+        .style(capsule_style(palette, 7.0));
+
+        let ex_add_bar = row![
+            ex_kind_toggle,
+            text_input(
+                if app.rule_exception_kind == RuleKind::Domain {
+                    s.rule_exception_placeholder
+                } else {
+                    s.add_app_placeholder
+                },
+                &app.rule_exception_input,
+            )
+            .on_input(Message::RuleExceptionInputChanged)
+            .on_submit(Message::AddExceptionToRule(rule.id.clone()))
+            .font(FONT_UI)
+            .padding([6, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+            button(
+                container(icons::lucide(IconKind::Plus, palette.accent_fg, 13.0))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::Fixed(28.0))
+            .height(Length::Fixed(28.0))
+            .padding(0)
+            .style(primary_button_style(palette, 7.0, None))
+            .on_press(Message::AddExceptionToRule(rule.id.clone())),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        let ex_chips: Element<'a, Message> =
+            if rule.excluded_domains.is_empty() && rule.excluded_apps.is_empty() {
+                text(s.rule_exceptions_empty)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted)
+                    .into()
+            } else {
+                let mut ex_row = row![].spacing(6).align_y(Alignment::Center);
+                for dom in &rule.excluded_domains {
+                    ex_row = ex_row.push(
+                        button(
+                            row![
+                                text(s.kind_web_badge)
+                                    .size(10)
+                                    .font(FONT_UI_SEMIBOLD)
+                                    .color(palette.text_muted),
+                                text(dom.as_str())
+                                    .size(12)
+                                    .font(FONT_UI_MEDIUM)
+                                    .color(palette.text_primary),
+                                icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                            ]
+                            .spacing(5)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([4, 8])
+                        .style(badge_button_style(palette, STRICT_WARNING_AMBER))
+                        .on_press(Message::RemoveExceptionFromRule(
+                            rule.id.clone(),
+                            RuleKind::Domain,
+                            dom.clone(),
+                        )),
+                    );
+                }
+                for app_name in &rule.excluded_apps {
+                    ex_row = ex_row.push(
+                        button(
+                            row![
+                                text(s.kind_app_badge)
+                                    .size(10)
+                                    .font(FONT_UI_SEMIBOLD)
+                                    .color(palette.text_muted),
+                                text(app_name.as_str())
+                                    .size(12)
+                                    .font(FONT_UI_MEDIUM)
+                                    .color(palette.text_primary),
+                                icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                            ]
+                            .spacing(5)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([4, 8])
+                        .style(badge_button_style(palette, STRICT_WARNING_AMBER))
+                        .on_press(Message::RemoveExceptionFromRule(
+                            rule.id.clone(),
+                            RuleKind::App,
+                            app_name.clone(),
+                        )),
+                    );
+                }
+                ex_row.wrap().into()
+            };
+
+        drawer_col = drawer_col.push(hairline(palette)).push(
             column![
-                text(s.rule_merge_preset_title)
+                text(s.rule_exceptions_title)
                     .size(11)
                     .font(FONT_UI_SEMIBOLD)
                     .color(palette.text_muted),
-                presets_row.wrap(),
+                text(s.rule_exceptions_helper)
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+                ex_add_bar,
+                ex_chips,
             ]
             .spacing(6),
-        )
-        .push(io_row);
+        );
+    }
 
     if !app.open_windows.is_empty() {
         let mut radar_items = column![].spacing(4);
@@ -1757,10 +2003,13 @@ fn rule_editor_card<'a>(
 
     let mut body = column![].spacing(10);
 
-    if !is_editing {
+    {
         let mut preset_chips = row![].spacing(6);
         for preset in all_presets() {
-            let selected = editor.selected_presets.contains(&preset.id);
+            let selected = editor
+                .preset_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(preset.id));
             preset_chips = preset_chips.push(preset_chip_with_tooltip(
                 preset,
                 selected,
@@ -1778,12 +2027,21 @@ fn rule_editor_card<'a>(
         ]
         .spacing(6);
 
-        if !editor.selected_presets.is_empty() {
+        if !editor.preset_ids.is_empty() {
+            let mut preview_domains = std::collections::BTreeSet::new();
+            let mut preview_apps = std::collections::BTreeSet::new();
+            for id in &editor.preset_ids {
+                if let Some(p) = find_preset(id) {
+                    preview_domains.extend(p.domains.iter().copied());
+                    preview_apps.extend(p.apps.iter().copied());
+                }
+            }
             templates_col = templates_col.push(
                 text(fmt_preset_summary_line(
                     lang,
-                    editor.preset_domains.len(),
-                    editor.preset_apps.len(),
+                    editor.preset_ids.len(),
+                    preview_domains.len(),
+                    preview_apps.len(),
                 ))
                 .size(11)
                 .font(FONT_UI_MEDIUM)

@@ -772,6 +772,9 @@ mod tests {
             lock_level: LockLevel::Level3,
             domains: vec!["youtube.com".to_string()],
             apps: vec![],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         };
         let focus_rule = BlockRule {
@@ -782,6 +785,9 @@ mod tests {
             lock_level: LockLevel::Level1,
             domains: vec!["reddit.com".to_string()],
             apps: vec![],
+            preset_ids: Vec::new(),
+            excluded_domains: Vec::new(),
+            excluded_apps: Vec::new(),
             pending_unlock: None,
         };
 
