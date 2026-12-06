@@ -644,7 +644,7 @@ impl AppConfig {
             .or_else(|| {
                 self.block_rules
                     .iter()
-                    .find(|r| matches!(r.mode, RuleMode::DuringFocus))
+                    .find(|r| matches!(r.mode, RuleMode::DuringFocus { .. }))
             })
     }
 
@@ -659,7 +659,7 @@ impl AppConfig {
         let idx = self
             .block_rules
             .iter()
-            .position(|r| matches!(r.mode, RuleMode::DuringFocus))?;
+            .position(|r| matches!(r.mode, RuleMode::DuringFocus { .. }))?;
         self.block_rules.get_mut(idx)
     }
 
@@ -1205,7 +1205,12 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
             .default_focus_rule()
             .expect("default-focus rule created");
         assert_eq!(focus.id, DEFAULT_FOCUS_RULE_ID);
-        assert_eq!(focus.mode, RuleMode::DuringFocus);
+        assert_eq!(
+            focus.mode,
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            }
+        );
         assert_eq!(focus.lock_level, LockLevel::Level2);
         assert_eq!(focus.domains, vec!["reddit.com", "youtube.com"]);
         assert_eq!(focus.apps, vec!["discord", "steam"]);
@@ -1374,6 +1379,25 @@ type = "during_focus"
         assert!(parsed_legacy.block_rules[0].preset_ids.is_empty());
         assert!(parsed_legacy.block_rules[0].excluded_domains.is_empty());
         assert!(parsed_legacy.block_rules[0].excluded_apps.is_empty());
+        assert_eq!(
+            parsed_legacy.block_rules[0].mode,
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            }
+        );
+
+        let mut break_focus_cfg = parsed_legacy;
+        break_focus_cfg.block_rules[0].mode = RuleMode::DuringFocus {
+            include_breaks: true,
+        };
+        let encoded = toml::to_string_pretty(&break_focus_cfg).expect("serialize include_breaks");
+        let reparsed: AppConfig = toml::from_str(&encoded).expect("roundtrip include_breaks");
+        assert_eq!(
+            reparsed.block_rules[0].mode,
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            }
+        );
     }
 
     #[test]

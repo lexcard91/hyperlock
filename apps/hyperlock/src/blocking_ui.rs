@@ -124,7 +124,7 @@ impl RuleModeKind {
 
     pub fn from_mode(mode: &RuleMode) -> Self {
         match mode {
-            RuleMode::DuringFocus => Self::DuringFocus,
+            RuleMode::DuringFocus { .. } => Self::DuringFocus,
             RuleMode::Always => Self::Always,
             RuleMode::Detox { .. } => Self::Detox,
             RuleMode::Quota { .. } => Self::Quota,
@@ -171,6 +171,7 @@ pub struct RuleEditorDraft {
     pub editing_rule_id: Option<String>,
     pub name: String,
     pub mode_kind: RuleModeKind,
+    pub include_breaks: bool,
     pub lock_level: LockLevel,
     pub detox_hours_input: String,
     pub quota_source_kind: EditorQuotaSourceKind,
@@ -193,6 +194,7 @@ impl RuleEditorDraft {
             editing_rule_id: None,
             name: String::new(),
             mode_kind: RuleModeKind::Always,
+            include_breaks: false,
             lock_level: default_lock,
             detox_hours_input: "24".to_string(),
             quota_source_kind: EditorQuotaSourceKind::DailyFixed,
@@ -304,7 +306,10 @@ impl RuleEditorDraft {
                     }
                 }
             }
-            RuleMode::DuringFocus | RuleMode::Always => {}
+            RuleMode::DuringFocus { include_breaks } => {
+                draft.include_breaks = *include_breaks;
+            }
+            RuleMode::Always => {}
         }
         draft
     }
@@ -321,7 +326,9 @@ impl RuleEditorDraft {
         }
 
         let mode = match self.mode_kind {
-            RuleModeKind::DuringFocus => RuleMode::DuringFocus,
+            RuleModeKind::DuringFocus => RuleMode::DuringFocus {
+                include_breaks: self.include_breaks,
+            },
             RuleModeKind::Always => RuleMode::Always,
             RuleModeKind::Detox => {
                 let hours = self
@@ -669,11 +676,22 @@ pub fn classify_rule_edit_mutation(
         ) if *old_end > now_utc => {
             return RuleMutation::ShortenDetox;
         }
-        (RuleMode::Always, RuleMode::DuringFocus) | (RuleMode::Always, RuleMode::Quota { .. }) => {
+        (RuleMode::Always, RuleMode::DuringFocus { .. })
+        | (RuleMode::Always, RuleMode::Quota { .. }) => {
             return RuleMutation::Disable;
         }
-        (RuleMode::Quota { .. }, RuleMode::DuringFocus) => {
+        (RuleMode::Quota { .. }, RuleMode::DuringFocus { .. }) => {
             return RuleMutation::LoosenQuota;
+        }
+        (
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            },
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            },
+        ) => {
+            return RuleMutation::RemoveTarget;
         }
         (RuleMode::Quota { .. }, RuleMode::Quota { .. }) => {
             if is_quota_loosened(&original.mode, &updated.mode) == Some(true) {
@@ -706,6 +724,17 @@ pub fn classify_rule_edit_mutation(
         if is_quota_loosened(&original.mode, &updated.mode) == Some(false) {
             return RuleMutation::TightenQuota;
         }
+    }
+    if let (
+        RuleMode::DuringFocus {
+            include_breaks: false,
+        },
+        RuleMode::DuringFocus {
+            include_breaks: true,
+        },
+    ) = (&original.mode, &updated.mode)
+    {
+        return RuleMutation::AddTarget;
     }
     if new_domains.len() > orig_domains.len()
         || new_apps.len() > orig_apps.len()
@@ -859,7 +888,9 @@ pub fn apply_target_batch_to_rule(
                     id: String::new(),
                     name: String::new(),
                     enabled: true,
-                    mode: RuleMode::DuringFocus,
+                    mode: RuleMode::DuringFocus {
+                        include_breaks: false,
+                    },
                     lock_level: LockLevel::Level1,
                     domains: Vec::new(),
                     apps: Vec::new(),
@@ -1447,7 +1478,9 @@ mod tests {
                 id: "focus".to_string(),
                 name: "Trabajo".to_string(),
                 enabled: true,
-                mode: RuleMode::DuringFocus,
+                mode: RuleMode::DuringFocus {
+                    include_breaks: false,
+                },
                 lock_level: LockLevel::Level1,
                 domains: vec!["reddit.com".to_string()],
                 apps: Vec::new(),
@@ -1538,5 +1571,42 @@ mod tests {
             .expect("built rule");
         assert_eq!(built.apps, vec!["customapp".to_string()]);
         assert_eq!(built.domains, vec!["custom.org".to_string()]);
+    }
+
+    #[test]
+    fn during_focus_include_breaks_draft_and_mutation_classification() {
+        let now = 1_700_000_000;
+        let base_false = sample_rule(
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            },
+            LockLevel::Level2,
+        );
+        let mut draft = RuleEditorDraft::from_rule(&base_false, now);
+        assert!(!draft.include_breaks);
+        draft.include_breaks = true;
+        let hardened = draft
+            .to_block_rule(Some(&base_false), &base_false.id, now)
+            .expect("hardened rule");
+        assert_eq!(
+            hardened.mode,
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            }
+        );
+
+        let mutation_harden = classify_rule_edit_mutation(&base_false, &hardened, now);
+        assert!(mutation_harden.is_hardening());
+        assert_eq!(mutation_harden, RuleMutation::AddTarget);
+
+        let mut draft_back = RuleEditorDraft::from_rule(&hardened, now);
+        assert!(draft_back.include_breaks);
+        draft_back.include_breaks = false;
+        let weakened = draft_back
+            .to_block_rule(Some(&hardened), &hardened.id, now)
+            .expect("weakened rule");
+        let mutation_weaken = classify_rule_edit_mutation(&hardened, &weakened, now);
+        assert!(!mutation_weaken.is_hardening());
+        assert_eq!(mutation_weaken, RuleMutation::RemoveTarget);
     }
 }

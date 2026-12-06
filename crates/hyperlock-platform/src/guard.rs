@@ -781,7 +781,9 @@ mod tests {
             id: "default-focus".to_string(),
             name: "Focus".to_string(),
             enabled: true,
-            mode: RuleMode::DuringFocus,
+            mode: RuleMode::DuringFocus {
+                include_breaks: false,
+            },
             lock_level: LockLevel::Level1,
             domains: vec!["reddit.com".to_string()],
             apps: vec![],

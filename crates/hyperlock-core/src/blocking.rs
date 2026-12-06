@@ -61,7 +61,10 @@ impl QuotaSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RuleMode {
-    DuringFocus,
+    DuringFocus {
+        #[serde(default)]
+        include_breaks: bool,
+    },
     Always,
     Detox {
         ends_at_utc: i64,
@@ -322,7 +325,9 @@ pub fn compute_effective_block_set(
         let active = match &rule.mode {
             RuleMode::Always => true,
             RuleMode::Detox { ends_at_utc } => ctx.now_utc < *ends_at_utc,
-            RuleMode::DuringFocus => ctx.is_focus_active,
+            RuleMode::DuringFocus { include_breaks } => {
+                ctx.is_focus_active || (*include_breaks && ctx.is_break_active)
+            }
             RuleMode::Quota {
                 allow_during_breaks,
                 ..
@@ -357,7 +362,7 @@ pub fn compute_persistent_block_set(rules: &[BlockRule], now_utc: i64) -> Effect
             RuleMode::Always => true,
             RuleMode::Detox { ends_at_utc } => now_utc < *ends_at_utc,
             RuleMode::Quota { .. } => true,
-            RuleMode::DuringFocus => false,
+            RuleMode::DuringFocus { .. } => false,
         };
         if persistent {
             insert_rule_targets(&mut out, rule);
@@ -453,18 +458,22 @@ pub fn evaluate_rule_mutation(
 
     // Weakening mutations:
     match &rule.mode {
-        RuleMode::DuringFocus => match rule.lock_level {
-            LockLevel::Level1 => GuardDecision::Allowed,
-            LockLevel::Level2 | LockLevel::Level3 => {
-                if ctx.is_focus_active {
-                    GuardDecision::Denied {
-                        reason: GuardDenyReason::DuringActiveFocus,
+        RuleMode::DuringFocus { include_breaks } => {
+            let is_during_focus_locked =
+                ctx.is_focus_active || (*include_breaks && ctx.is_break_active);
+            match rule.lock_level {
+                LockLevel::Level1 => GuardDecision::Allowed,
+                LockLevel::Level2 | LockLevel::Level3 => {
+                    if is_during_focus_locked {
+                        GuardDecision::Denied {
+                            reason: GuardDenyReason::DuringActiveFocus,
+                        }
+                    } else {
+                        GuardDecision::Allowed
                     }
-                } else {
-                    GuardDecision::Allowed
                 }
             }
-        },
+        }
 
         RuleMode::Always => match rule.lock_level {
             LockLevel::Level1 => GuardDecision::RequiresConfirmation,
@@ -1036,7 +1045,7 @@ pub fn find_allowlist_conflicts(
         if conflicts {
             let priority = match rule.mode {
                 RuleMode::Always | RuleMode::Detox { .. } | RuleMode::Quota { .. } => 0,
-                RuleMode::DuringFocus => 1,
+                RuleMode::DuringFocus { .. } => 1,
             };
             matches.push((priority, idx, rule.name.clone()));
         }
@@ -1375,7 +1384,9 @@ mod tests {
         let rules = vec![
             sample_rule(
                 "focus",
-                RuleMode::DuringFocus,
+                RuleMode::DuringFocus {
+                    include_breaks: false,
+                },
                 LockLevel::Level1,
                 "reddit.com",
                 "steam",
@@ -1582,7 +1593,9 @@ mod tests {
         let mut rules = vec![
             sample_rule(
                 "focus",
-                RuleMode::DuringFocus,
+                RuleMode::DuringFocus {
+                    include_breaks: false,
+                },
                 LockLevel::Level1,
                 "a.com",
                 "app_a",
@@ -1663,7 +1676,9 @@ mod tests {
             RuleMutation::TightenQuota,
         ];
         let modes = [
-            RuleMode::DuringFocus,
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            },
             RuleMode::Always,
             RuleMode::Detox {
                 ends_at_utc: now + 3600,
@@ -1703,7 +1718,15 @@ mod tests {
         };
 
         // L1
-        let l1_focus = sample_rule("f1", RuleMode::DuringFocus, LockLevel::Level1, "a.com", "a");
+        let l1_focus = sample_rule(
+            "f1",
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            },
+            LockLevel::Level1,
+            "a.com",
+            "a",
+        );
         assert_eq!(
             evaluate_rule_mutation(&l1_focus, &RuleMutation::Disable, &focus_ctx, None),
             GuardDecision::Allowed
@@ -1715,7 +1738,15 @@ mod tests {
         );
 
         // L2
-        let l2_focus = sample_rule("f2", RuleMode::DuringFocus, LockLevel::Level2, "a.com", "a");
+        let l2_focus = sample_rule(
+            "f2",
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            },
+            LockLevel::Level2,
+            "a.com",
+            "a",
+        );
         assert_eq!(
             evaluate_rule_mutation(&l2_focus, &RuleMutation::RemoveTarget, &focus_ctx, None),
             GuardDecision::Denied {
@@ -2224,7 +2255,9 @@ mod tests {
             id: "streaming".to_string(),
             name: "Video".to_string(),
             enabled: true,
-            mode: RuleMode::DuringFocus,
+            mode: RuleMode::DuringFocus {
+                include_breaks: false,
+            },
             lock_level: LockLevel::Level1,
             domains: vec!["custom-focus-site.org".to_string()],
             apps: vec!["customapp".to_string()],
@@ -2264,7 +2297,9 @@ mod tests {
             id: "rule-b".to_string(),
             name: "No YouTube".to_string(),
             enabled: true,
-            mode: RuleMode::DuringFocus,
+            mode: RuleMode::DuringFocus {
+                include_breaks: false,
+            },
             lock_level: LockLevel::Level1,
             domains: vec!["youtube.com".to_string()],
             apps: Vec::new(),
@@ -2543,7 +2578,9 @@ mod tests {
                 id: "focus-1".to_string(),
                 name: "Focus Rules".to_string(),
                 enabled: true,
-                mode: RuleMode::DuringFocus,
+                mode: RuleMode::DuringFocus {
+                    include_breaks: false,
+                },
                 lock_level: LockLevel::Level1,
                 domains: vec!["youtube.com".to_string()],
                 apps: vec!["steam.exe".to_string()],
@@ -2757,7 +2794,9 @@ mod tests {
                 id: "other-focus".to_string(),
                 name: "Enfoque".to_string(),
                 enabled: true,
-                mode: RuleMode::DuringFocus,
+                mode: RuleMode::DuringFocus {
+                    include_breaks: false,
+                },
                 lock_level: LockLevel::Level1,
                 domains: vec!["twitch.tv".to_string()],
                 apps: Vec::new(),
@@ -2840,5 +2879,126 @@ mod tests {
             now
         )
         .is_empty());
+    }
+
+    #[test]
+    fn during_focus_include_breaks_effective_persistent_and_ratchet_guards() {
+        let now = 1_700_000_000;
+        let focus_no_breaks = sample_rule(
+            "focus-classic",
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            },
+            LockLevel::Level2,
+            "classic.com",
+            "classicapp",
+        );
+        let focus_with_breaks_l2 = sample_rule(
+            "focus-breaks-l2",
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            },
+            LockLevel::Level2,
+            "strictbreak.com",
+            "strictapp",
+        );
+        let focus_with_breaks_l3 = sample_rule(
+            "focus-breaks-l3",
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            },
+            LockLevel::Level3,
+            "vaultbreak.com",
+            "vaultapp",
+        );
+        let focus_with_breaks_l1 = sample_rule(
+            "focus-breaks-l1",
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            },
+            LockLevel::Level1,
+            "l1break.com",
+            "l1app",
+        );
+
+        let rules = vec![
+            focus_no_breaks.clone(),
+            focus_with_breaks_l2.clone(),
+            focus_with_breaks_l3.clone(),
+        ];
+
+        let break_state = TimerState::ShortBreak {
+            remaining_secs: 300,
+            total_secs: 300,
+        };
+        let break_ctx = EvaluationContext::from_timer_state(&break_state, now);
+        let eff_break = compute_effective_block_set(&rules, &break_ctx, &[]);
+        assert!(!eff_break.domains.contains("classic.com"));
+        assert!(!eff_break.apps.contains("classicapp"));
+        assert!(eff_break.domains.contains("strictbreak.com"));
+        assert!(eff_break.apps.contains("strictapp"));
+        assert!(eff_break.domains.contains("vaultbreak.com"));
+
+        // Idle: neither include_breaks=false nor include_breaks=true blocks
+        let idle_ctx = EvaluationContext::idle(now);
+        let eff_idle = compute_effective_block_set(&rules, &idle_ctx, &[]);
+        assert!(eff_idle.domains.is_empty());
+        assert!(eff_idle.apps.is_empty());
+
+        // Shutdown persistent block set always excludes DuringFocus even when include_breaks == true
+        let persistent = compute_persistent_block_set(&rules, now);
+        assert!(persistent.domains.is_empty());
+        assert!(persistent.apps.is_empty());
+
+        // Ratchet guards during ShortBreak: L2/L3 deny weakening when include_breaks == true; hardening allowed
+        assert_eq!(
+            evaluate_rule_mutation(
+                &focus_with_breaks_l2,
+                &RuleMutation::RemoveTarget,
+                &break_ctx,
+                None
+            ),
+            GuardDecision::Denied {
+                reason: GuardDenyReason::DuringActiveFocus
+            }
+        );
+        assert_eq!(
+            evaluate_rule_mutation(
+                &focus_with_breaks_l3,
+                &RuleMutation::Disable,
+                &break_ctx,
+                None
+            ),
+            GuardDecision::Denied {
+                reason: GuardDenyReason::DuringActiveFocus
+            }
+        );
+        assert_eq!(
+            evaluate_rule_mutation(
+                &focus_with_breaks_l3,
+                &RuleMutation::AddTarget,
+                &break_ctx,
+                None
+            ),
+            GuardDecision::Allowed
+        );
+        assert_eq!(
+            evaluate_rule_mutation(
+                &focus_no_breaks,
+                &RuleMutation::RemoveTarget,
+                &break_ctx,
+                None
+            ),
+            GuardDecision::Allowed
+        );
+        assert_eq!(
+            evaluate_rule_mutation(
+                &focus_with_breaks_l1,
+                &RuleMutation::RemoveTarget,
+                &break_ctx,
+                None
+            ),
+            GuardDecision::Allowed
+        );
     }
 }

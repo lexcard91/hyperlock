@@ -1031,7 +1031,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
 
 fn rule_mode_badge_label(mode: &BlockingRuleMode, s: &crate::i18n::Strings) -> &'static str {
     match mode {
-        BlockingRuleMode::DuringFocus => s.mode_focus_label,
+        BlockingRuleMode::DuringFocus { .. } => s.mode_focus_label,
         BlockingRuleMode::Always => s.mode_always_label,
         BlockingRuleMode::Detox { .. } => s.mode_detox_label,
         BlockingRuleMode::Quota { .. } => s.mode_quota_label,
@@ -1067,7 +1067,7 @@ fn block_rule_card<'a>(
     let expanded = app.expanded_rule_id.as_deref() == Some(rule.id.as_str());
 
     let mode_color = match &rule.mode {
-        BlockingRuleMode::DuringFocus => palette.focus_accent,
+        BlockingRuleMode::DuringFocus { .. } => palette.focus_accent,
         BlockingRuleMode::Always => palette.text_muted,
         BlockingRuleMode::Detox { .. } => STRICT_WARNING_AMBER,
         BlockingRuleMode::Quota { .. } => palette.break_accent,
@@ -1196,12 +1196,16 @@ fn block_rule_card<'a>(
 
     // Operational state row (zero daily history / zero streaks / zero analytics)
     let status_row: Option<Element<'a, Message>> = match &rule.mode {
-        BlockingRuleMode::DuringFocus => Some(
+        BlockingRuleMode::DuringFocus { include_breaks } => Some(
             container(
-                text(s.mode_focus_desc)
-                    .size(11)
-                    .font(FONT_UI)
-                    .color(palette.text_muted),
+                text(if *include_breaks {
+                    s.mode_focus_breaks_desc
+                } else {
+                    s.mode_focus_desc
+                })
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
             )
             .padding([6, 12])
             .into(),
@@ -2140,7 +2144,32 @@ fn rule_editor_card<'a>(
     body = body.push(name_row).push(mode_row).push(lock_row);
 
     match editor.mode_kind {
-        RuleModeKind::DuringFocus | RuleModeKind::Always => {}
+        RuleModeKind::DuringFocus => {
+            body = body.push(
+                row![
+                    column![
+                        text(s.editor_lbl_focus_include_breaks)
+                            .size(12)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                        text(s.editor_hint_focus_include_breaks)
+                            .size(10)
+                            .font(FONT_UI)
+                            .color(palette.text_muted),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    minimal_switch(
+                        editor.include_breaks,
+                        Message::EditorFocusIncludeBreaksToggled(!editor.include_breaks),
+                        palette,
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        RuleModeKind::Always => {}
         RuleModeKind::Detox => {
             let presets = row![
                 detox_preset_btn(s.editor_detox_1d, 24, &editor.detox_hours_input, palette),

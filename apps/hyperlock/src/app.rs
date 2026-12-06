@@ -287,6 +287,7 @@ pub enum Message {
     EditorQuotaPassMinsChanged(String),
     EditorQuotaResetHourChanged(String),
     EditorQuotaAllowBreaksToggled(bool),
+    EditorFocusIncludeBreaksToggled(bool),
     EditorInitialDomainsChanged(String),
     EditorInitialAppsChanged(String),
     EditorTogglePreset(&'static str),
@@ -1876,6 +1877,12 @@ impl HyperlockApp {
             Message::EditorQuotaAllowBreaksToggled(allow) => {
                 if let Some(ed) = self.rule_editor.as_mut() {
                     ed.quota_allow_during_breaks = allow;
+                }
+                Task::none()
+            }
+            Message::EditorFocusIncludeBreaksToggled(include) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.include_breaks = include;
                 }
                 Task::none()
             }

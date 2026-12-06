@@ -32,7 +32,9 @@ pub enum SuggestedRuleMode {
 impl SuggestedRuleMode {
     pub fn to_rule_mode(self, now_utc: i64) -> RuleMode {
         match self {
-            Self::DuringFocus => RuleMode::DuringFocus,
+            Self::DuringFocus => RuleMode::DuringFocus {
+                include_breaks: false,
+            },
             Self::Always => RuleMode::Always,
             Self::DetoxDays(days) => {
                 let secs = i64::from(days.max(1)).saturating_mul(86_400);
@@ -423,7 +425,9 @@ mod tests {
             id: "r1".to_string(),
             name: "Work".to_string(),
             enabled: true,
-            mode: RuleMode::DuringFocus,
+            mode: RuleMode::DuringFocus {
+                include_breaks: false,
+            },
             lock_level: LockLevel::Level2,
             domains: vec!["example.com".to_string()],
             apps: vec!["customapp".to_string()],
@@ -493,7 +497,12 @@ mod tests {
 
         let streaming = find_preset("streaming").expect("streaming");
         let stream_rule = build_rule_from_preset(streaming, "r-stream".into(), "Video".into(), now);
-        assert_eq!(stream_rule.mode, RuleMode::DuringFocus);
+        assert_eq!(
+            stream_rule.mode,
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            }
+        );
         assert_eq!(stream_rule.lock_level, LockLevel::Level1);
         assert_eq!(stream_rule.preset_ids, vec!["streaming"]);
     }

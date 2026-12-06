@@ -29,7 +29,9 @@ pub fn default_focus_rule_with_targets(
         id: DEFAULT_FOCUS_RULE_ID.to_string(),
         name: "Focus".to_string(),
         enabled: true,
-        mode: RuleMode::DuringFocus,
+        mode: RuleMode::DuringFocus {
+            include_breaks: false,
+        },
         lock_level,
         domains: domains.into_iter().collect(),
         apps: apps.into_iter().collect(),
