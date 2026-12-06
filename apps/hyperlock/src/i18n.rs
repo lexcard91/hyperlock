@@ -155,6 +155,11 @@ pub struct Strings {
     pub rule_exceptions_helper: &'static str,
     pub rule_exceptions_empty: &'static str,
     pub rule_exception_placeholder: &'static str,
+    pub target_already_in_rule: &'static str,
+    pub target_added_notice: &'static str,
+    pub target_restored_notice: &'static str,
+    pub exception_already_excluded: &'static str,
+    pub exception_is_manual: &'static str,
     pub rule_search_placeholder: &'static str,
     pub rule_show_all: &'static str,
     pub rule_show_less: &'static str,
@@ -475,6 +480,11 @@ static STRINGS_ES: Strings = Strings {
     rule_exceptions_helper: "Excluye sitios o apps puntuales de las categorías de esta regla.",
     rule_exceptions_empty: "Sin excepciones activas.",
     rule_exception_placeholder: "youtube.com, discord...",
+    target_already_in_rule: "Ya está en esta regla.",
+    target_added_notice: "Añadido.",
+    target_restored_notice: "Quitado de excepciones; vuelve a estar bloqueado.",
+    exception_already_excluded: "Ya está en excepciones.",
+    exception_is_manual: "Es una entrada manual; quítala de la lista manual para desbloquearla.",
     rule_search_placeholder: "Buscar en esta regla...",
     rule_show_all: "Mostrar todos",
     rule_show_less: "Mostrar menos",
@@ -789,6 +799,11 @@ static STRINGS_EN: Strings = Strings {
     rule_exceptions_helper: "Exclude specific sites or apps from this rule's categories.",
     rule_exceptions_empty: "No active exceptions.",
     rule_exception_placeholder: "youtube.com, discord...",
+    target_already_in_rule: "Already in this rule.",
+    target_added_notice: "Added.",
+    target_restored_notice: "Removed from exceptions; blocked again.",
+    exception_already_excluded: "Already in exceptions.",
+    exception_is_manual: "This is a manual entry; remove it from the manual list to unblock it.",
     rule_search_placeholder: "Search in this rule...",
     rule_show_all: "Show all",
     rule_show_less: "Show less",
@@ -1414,6 +1429,67 @@ pub fn fmt_allowlist_item_conflict_badge(lang: Lang, rules: &[String]) -> String
         Lang::Es => format!("Bloqueada por {joined}"),
         Lang::En => format!("Blocked by {joined}"),
     }
+}
+
+pub fn fmt_target_covered_by_preset(lang: Lang, preset_name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Ya está cubierto por la categoría {preset_name}."),
+        Lang::En => format!("Already covered by the {preset_name} category."),
+    }
+}
+
+pub fn fmt_target_overlap_note(lang: Lang, base: &str, rule_names: &[String]) -> String {
+    let joined = rule_names.join(", ");
+    match lang {
+        Lang::Es => format!("{base} Nota: también está bloqueado por {joined}."),
+        Lang::En => format!("{base} Note: also blocked by {joined}."),
+    }
+}
+
+pub fn fmt_target_batch_parts(
+    lang: Lang,
+    added: usize,
+    restored: usize,
+    already_covered: usize,
+) -> String {
+    let mut parts = Vec::new();
+    if added > 0 {
+        parts.push(match lang {
+            Lang::Es => {
+                if added == 1 {
+                    "1 añadido".to_string()
+                } else {
+                    format!("{added} añadidos")
+                }
+            }
+            Lang::En => format!("{added} added"),
+        });
+    }
+    if restored > 0 {
+        parts.push(match lang {
+            Lang::Es => {
+                if restored == 1 {
+                    "1 restaurado de excepciones".to_string()
+                } else {
+                    format!("{restored} restaurados de excepciones")
+                }
+            }
+            Lang::En => format!("{restored} restored from exceptions"),
+        });
+    }
+    if already_covered > 0 {
+        parts.push(match lang {
+            Lang::Es => {
+                if already_covered == 1 {
+                    "1 ya cubierto".to_string()
+                } else {
+                    format!("{already_covered} ya cubiertos")
+                }
+            }
+            Lang::En => format!("{already_covered} already covered"),
+        });
+    }
+    parts.join(" · ")
 }
 
 #[cfg(test)]

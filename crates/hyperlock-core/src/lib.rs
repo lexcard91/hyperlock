@@ -13,17 +13,20 @@ pub use blocker::{
     RuleMode, CHALLENGE_LEN, L1_WAIT_SECS, L3_WAIT_SECS,
 };
 pub use blocking::{
-    add_rule_exception_app, add_rule_exception_domain, attach_preset_to_rule, cancel_l3_unlock,
-    compute_effective_block_set, compute_persistent_block_set, compute_quota_cycle_start,
-    detach_preset_from_rule, earned_budget_secs, evaluate_rule_mutation,
-    evaluate_window_with_effective_blocks, expire_finished_detox_rules, find_allowlist_conflicts,
-    normalize_app_target, normalize_domain_target, prune_expired_passes, quota_reset_hour,
-    record_completed_focus_cycle, remaining_budget_secs, remove_rule_exception_app,
-    remove_rule_exception_domain, request_l3_unlock, resolve_rule_targets,
-    revoke_disallowed_passes_for_break, revoke_pass, revoke_passes_for_focus,
-    rollover_all_quota_states, rollover_quota_if_needed, start_pass, ActivePass, EffectiveBlockSet,
-    EvaluationContext, GuardDecision, GuardDenyReason, PassError, PendingUnlock, QuotaSource,
-    RuleMutation, RuleQuotaState, DEFAULT_FOCUS_RULE_ID, L2_FRICTION_WAIT_SECS, L3_COOLDOWN_SECS,
+    add_manual_target_to_rule, add_rule_exception_app, add_rule_exception_domain,
+    attach_preset_to_rule, cancel_l3_unlock, compute_effective_block_set,
+    compute_persistent_block_set, compute_quota_cycle_start, detach_preset_from_rule,
+    earned_budget_secs, evaluate_rule_mutation, evaluate_window_with_effective_blocks,
+    expire_finished_detox_rules, find_allowlist_conflicts, find_overlapping_rules,
+    normalize_app_target, normalize_domain_target, prune_expired_passes,
+    prune_manual_targets_covered_by_presets, quota_reset_hour, record_completed_focus_cycle,
+    remaining_budget_secs, remove_rule_exception_app, remove_rule_exception_domain,
+    request_l3_unlock, resolve_rule_targets, revoke_disallowed_passes_for_break, revoke_pass,
+    revoke_passes_for_focus, rollover_all_quota_states, rollover_quota_if_needed, start_pass,
+    validate_exception_addition, ActivePass, EffectiveBlockSet, EvaluationContext,
+    ExceptionAddCheck, GuardDecision, GuardDenyReason, PassError, PendingUnlock, QuotaSource,
+    RuleMutation, RuleOverlap, RuleQuotaState, TargetAddOutcome, TargetKind, DEFAULT_FOCUS_RULE_ID,
+    L2_FRICTION_WAIT_SECS, L3_COOLDOWN_SECS,
 };
 pub use braindump::{append_note, append_note_to_path, default_brain_dump_path};
 pub use events::{

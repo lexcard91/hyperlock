@@ -1181,7 +1181,7 @@ blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
         assert_eq!(focus.mode, RuleMode::DuringFocus);
         assert_eq!(focus.lock_level, LockLevel::Level2);
         assert_eq!(focus.domains, vec!["reddit.com", "youtube.com"]);
-        assert_eq!(focus.apps, vec!["discord.exe", "steam"]);
+        assert_eq!(focus.apps, vec!["discord", "steam"]);
         assert!(focus.enabled);
 
         // Calling migrate_legacy_blocks again must be a pure idempotent no-op.

@@ -52,10 +52,11 @@ impl BlockerEngine {
                     RuleKind::Domain => normalize_domain(&rule.pattern)?,
                     RuleKind::App => {
                         let trimmed = rule.pattern.trim().to_lowercase();
-                        if trimmed.is_empty() {
+                        let stripped = strip_exe_suffix(&trimmed);
+                        if stripped.is_empty() {
                             return None;
                         }
-                        trimmed
+                        stripped.to_string()
                     }
                 };
                 Some(BlockRule {

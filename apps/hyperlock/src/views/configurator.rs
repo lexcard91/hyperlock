@@ -1875,10 +1875,19 @@ fn expanded_rule_targets_drawer<'a>(
     }
 
     if !app.open_windows.is_empty() {
+        let resolved_radar = resolve_rule_targets(rule);
         let mut radar_items = column![].spacing(4);
         for open_app in app.open_windows.iter().take(8) {
-            let pat_lower = open_app.app_name.trim().to_lowercase();
-            let already_added = rule.apps.iter().any(|a| a.eq_ignore_ascii_case(&pat_lower));
+            let norm_app = hyperlock_core::normalize_app_target(&open_app.app_name);
+            let already_added = norm_app
+                .as_deref()
+                .map(|norm| {
+                    resolved_radar
+                        .apps
+                        .iter()
+                        .any(|a| hyperlock_core::normalize_app_target(a).as_deref() == Some(norm))
+                })
+                .unwrap_or(false);
             let action_btn: Element<'a, Message> = if already_added {
                 text(s.open_apps_in_list)
                     .size(11)

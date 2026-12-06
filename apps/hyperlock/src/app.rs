@@ -14,10 +14,9 @@ use uuid::Uuid;
 
 use hyperlock_config::{
     default_config_path, default_db_path, find_preset, validate_webhook_url, AppConfig,
-    BlockRule as EngineBlockRule, BlockRuleRecord, BubbleAnchor, BubblePlacement, Database,
-    EndOfFocusAction, LanguagePreference, ListMode, NewBlockRule, NewFrictionLog,
-    RuleMode as BlockingRuleMode, RuleType, SessionRecord, StatePalette, StrictBreakBehavior,
-    ThemePreference,
+    BlockRuleRecord, BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference,
+    ListMode, NewBlockRule, NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord,
+    StatePalette, StrictBreakBehavior, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -30,12 +29,13 @@ use hyperlock_core::{
     find_allowlist_conflicts, normalize_app_target, normalize_domain_target, prune_expired_passes,
     quota_reset_hour, record_completed_focus_cycle, remove_rule_exception_app,
     remove_rule_exception_domain, request_l3_unlock, revoke_disallowed_passes_for_break,
-    revoke_pass, revoke_passes_for_focus, rollover_all_quota_states, start_pass, ActivePass,
-    BlockDecision, BlockRule, BlockerEngine, EffectiveBlockSet, EndOfFocusMode, EvaluationContext,
-    EventPayload, EventSink, GuardDecision, HyperlockEvent, LockLevel, MultiEventSink, PassError,
+    revoke_pass, revoke_passes_for_focus, rollover_all_quota_states, start_pass,
+    validate_exception_addition, ActivePass, BlockDecision, BlockRule, BlockerEngine,
+    EffectiveBlockSet, EndOfFocusMode, EvaluationContext, EventPayload, EventSink,
+    ExceptionAddCheck, GuardDecision, HyperlockEvent, LockLevel, MultiEventSink, PassError,
     RuleKind, RuleMode, RuleMutation, RuleQuotaState,
-    StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
-    TimerEvent, TimerState,
+    StrictBreakBehavior as CoreStrictBreakBehavior, TargetKind, TimerCommand, TimerConfig,
+    TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     anchor_point_in_monitor, classify_presence, default_platform_provider, open_path_in_os,
@@ -44,9 +44,10 @@ use hyperlock_platform::{
 };
 
 use crate::blocking_ui::{
-    build_tray_quota_items, classify_rule_edit_mutation, effective_remaining_quota_secs,
-    format_detox_remaining, EditorQuotaSourceKind, PendingRatchetAction, RatchetModalKind,
-    RatchetModalState, RuleEditorDraft, RuleModeKind,
+    apply_target_batch_to_rule, build_tray_quota_items, classify_rule_edit_mutation,
+    effective_remaining_quota_secs, format_detox_remaining, format_target_batch_notice,
+    EditorQuotaSourceKind, PendingRatchetAction, RatchetModalKind, RatchetModalState,
+    RuleEditorDraft, RuleModeKind, TargetBatchReport,
 };
 use crate::diagnostics::{
     build_github_feedback_url, default_log_path, format_diagnostic_report, log_diagnostic,
@@ -1340,30 +1341,26 @@ impl HyperlockApp {
             Message::AddRule => {
                 let raw = self.new_rule_pattern.trim().to_string();
                 let kind = self.new_rule_kind;
-                if !raw.is_empty() {
-                    if let Err(err) = self.insert_rule(kind, &raw, RuleMode::Allowlist) {
+                let normalized_opt = match kind {
+                    RuleKind::App => normalize_app_target(&raw),
+                    RuleKind::Domain => normalize_domain_target(&raw),
+                };
+                if let Some(clean_target) = normalized_opt {
+                    if let Err(err) = self.insert_rule(kind, &clean_target, RuleMode::Allowlist) {
                         self.set_status_banner(format!("Regla inválida: {err}"));
                     } else {
                         self.new_rule_pattern.clear();
                         self.reload_rules();
-                        let display_target = match kind {
-                            RuleKind::App => {
-                                normalize_app_target(&raw).unwrap_or_else(|| raw.clone())
-                            }
-                            RuleKind::Domain => {
-                                normalize_domain_target(&raw).unwrap_or_else(|| raw.clone())
-                            }
-                        };
                         let conflicts = find_allowlist_conflicts(
                             kind,
-                            &raw,
+                            &clean_target,
                             &self.config.block_rules,
                             now_utc_secs(),
                         );
                         if !conflicts.is_empty() {
                             let notice = fmt_allowlist_conflict_notice(
                                 self.lang(),
-                                &display_target,
+                                &clean_target,
                                 &conflicts,
                             );
                             self.allowlist_conflict_notice = Some(notice.clone());
@@ -1919,16 +1916,31 @@ impl HyperlockApp {
                     .map(|p| p.trim().to_string())
                     .filter(|p| !p.is_empty())
                     .collect();
-                let added = self.add_targets_to_rule(&rule_id, kind, &parts);
-                if added > 0 {
+                let target_kind = match kind {
+                    RuleKind::Domain => TargetKind::Domain,
+                    RuleKind::App => TargetKind::App,
+                };
+                let report = self.add_targets_to_rule(&rule_id, target_kind, &parts);
+                if report.processed_count() > 0 {
                     self.rule_target_input.clear();
+                    if let Some(msg) = format_target_batch_notice(self.lang(), &report) {
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                    }
+                }
+                if report.changed() {
                     self.reconcile_effective_blocks()
                 } else {
                     Task::none()
                 }
             }
             Message::AddSingleAppToRule(rule_id, app_name) => {
-                if self.add_targets_to_rule(&rule_id, RuleKind::App, &[app_name]) > 0 {
+                let report = self.add_targets_to_rule(&rule_id, TargetKind::App, &[app_name]);
+                if let Some(msg) = format_target_batch_notice(self.lang(), &report) {
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                }
+                if report.changed() {
                     self.reconcile_effective_blocks()
                 } else {
                     Task::none()
@@ -1979,33 +1991,52 @@ impl HyperlockApp {
             }
             Message::AddExceptionToRule(rule_id) => {
                 self.blocks_notice = None;
+                let lang = self.lang();
+                let s = strings(lang);
                 let kind = self.rule_exception_kind;
-                let normalized = match kind {
-                    RuleKind::Domain => normalize_domain_target(&self.rule_exception_input),
-                    RuleKind::App => normalize_app_target(&self.rule_exception_input),
+                let target_kind = match kind {
+                    RuleKind::Domain => TargetKind::Domain,
+                    RuleKind::App => TargetKind::App,
                 };
-                let Some(target) = normalized else {
-                    return Task::none();
-                };
-                let already_present = self
+                let check = self
                     .config
                     .block_rules
                     .iter()
                     .find(|r| r.id == rule_id)
-                    .map(|rule| match kind {
-                        RuleKind::Domain => rule.excluded_domains.iter().any(|d| d == &target),
-                        RuleKind::App => rule.excluded_apps.iter().any(|a| a == &target),
+                    .map(|rule| {
+                        validate_exception_addition(rule, &self.rule_exception_input, target_kind)
                     })
-                    .unwrap_or(false);
-                if already_present {
-                    self.rule_exception_input.clear();
-                    return Task::none();
+                    .unwrap_or(ExceptionAddCheck::InvalidEmpty);
+                match check {
+                    ExceptionAddCheck::InvalidEmpty => Task::none(),
+                    ExceptionAddCheck::AlreadyExcluded => {
+                        self.rule_exception_input.clear();
+                        let msg = s.exception_already_excluded.to_string();
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                        Task::none()
+                    }
+                    ExceptionAddCheck::IsManualTarget => {
+                        let msg = s.exception_is_manual.to_string();
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                        Task::none()
+                    }
+                    ExceptionAddCheck::Proceed => {
+                        let normalized = match kind {
+                            RuleKind::Domain => normalize_domain_target(&self.rule_exception_input),
+                            RuleKind::App => normalize_app_target(&self.rule_exception_input),
+                        };
+                        let Some(target) = normalized else {
+                            return Task::none();
+                        };
+                        self.dispatch_rule_mutation(PendingRatchetAction::AddException {
+                            rule_id,
+                            kind,
+                            target,
+                        })
+                    }
                 }
-                self.dispatch_rule_mutation(PendingRatchetAction::AddException {
-                    rule_id,
-                    kind,
-                    target,
-                })
             }
             Message::RemoveExceptionFromRule(rule_id, kind, target) => {
                 self.blocks_notice = None;
@@ -2081,14 +2112,23 @@ impl HyperlockApp {
                             RuleKind::App => apps.push(pat),
                         }
                     }
-                    let mut added = self.add_targets_to_rule(&rule_id, RuleKind::Domain, &domains);
-                    added += self.add_targets_to_rule(&rule_id, RuleKind::App, &apps);
-                    if added == 0 {
-                        self.set_status_banner(strings(self.lang()).banner_import_empty);
-                        Task::none()
+                    let mut combined = TargetBatchReport::default();
+                    combined.merge(self.add_targets_to_rule(
+                        &rule_id,
+                        TargetKind::Domain,
+                        &domains,
+                    ));
+                    combined.merge(self.add_targets_to_rule(&rule_id, TargetKind::App, &apps));
+                    if let Some(msg) = format_target_batch_notice(self.lang(), &combined) {
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
                     } else {
-                        self.set_status_banner(format!("+{added}"));
+                        self.set_status_banner(strings(self.lang()).banner_import_empty);
+                    }
+                    if combined.changed() {
                         self.reconcile_effective_blocks()
+                    } else {
+                        Task::none()
                     }
                 }
                 Ok(None) => Task::none(),
@@ -3191,57 +3231,22 @@ impl HyperlockApp {
     fn add_targets_to_rule(
         &mut self,
         rule_id: &str,
-        kind: RuleKind,
+        kind: TargetKind,
         raw_items: &[String],
-    ) -> usize {
-        let Some(rule) = self.config.block_rules.iter_mut().find(|r| r.id == rule_id) else {
-            return 0;
-        };
-
-        let mut added = 0usize;
-        for raw in raw_items {
-            match kind {
-                RuleKind::Domain => {
-                    if let Some(clean) = normalize_domain_target(raw) {
-                        if !rule.domains.iter().any(|d| d == &clean) {
-                            rule.domains.push(clean);
-                            added += 1;
-                        }
-                    }
-                }
-                RuleKind::App => {
-                    if let Some(clean) = normalize_app_target(raw) {
-                        if !rule.apps.iter().any(|a| a == &clean) {
-                            rule.apps.push(clean);
-                            added += 1;
-                        }
-                    }
-                }
-            }
-        }
-        if added > 0 {
-            let owned = std::mem::replace(
-                rule,
-                EngineBlockRule {
-                    id: String::new(),
-                    name: String::new(),
-                    enabled: true,
-                    mode: BlockingRuleMode::DuringFocus,
-                    lock_level: LockLevel::Level1,
-                    domains: Vec::new(),
-                    apps: Vec::new(),
-                    preset_ids: Vec::new(),
-                    excluded_domains: Vec::new(),
-                    excluded_apps: Vec::new(),
-                    pending_unlock: None,
-                },
-            );
-            *rule = owned.normalized();
+    ) -> TargetBatchReport {
+        let report = apply_target_batch_to_rule(
+            rule_id,
+            kind,
+            raw_items,
+            &mut self.config.block_rules,
+            now_utc_secs(),
+        );
+        if report.changed() {
             let _ = self.config.save();
             self.lock_guard
                 .set_persistent_rules(self.config.block_rules.clone());
         }
-        added
+        report
     }
 
     fn extend_detox_rule_24h(&mut self, rule_id: &str) -> Task<Message> {

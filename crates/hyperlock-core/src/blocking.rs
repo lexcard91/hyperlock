@@ -181,11 +181,12 @@ pub fn normalize_domain_target(raw: &str) -> Option<String> {
 }
 
 pub fn normalize_app_target(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().to_lowercase();
-    if trimmed.is_empty() {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let stripped = strip_exe_suffix(&trimmed);
+    if stripped.is_empty() {
         None
     } else {
-        Some(trimmed)
+        Some(stripped.to_string())
     }
 }
 
@@ -837,6 +838,7 @@ pub fn attach_preset_to_rule(rule: &mut BlockRule, preset_id: &str) -> bool {
     }
     rule.preset_ids.push(norm);
     rule.preset_ids.sort();
+    prune_manual_targets_covered_by_presets(rule);
     true
 }
 
@@ -1049,6 +1051,296 @@ pub fn find_allowlist_conflicts(
         }
     }
     out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetKind {
+    Domain,
+    App,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetAddOutcome {
+    Added,
+    RestoredFromException { added_to_manual: bool },
+    AlreadyInManual,
+    CoveredByPreset { preset_id: String },
+    InvalidEmpty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExceptionAddCheck {
+    Proceed,
+    AlreadyExcluded,
+    IsManualTarget,
+    InvalidEmpty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleOverlap {
+    pub rule_id: String,
+    pub rule_name: String,
+    pub is_persistent: bool,
+}
+
+fn normalize_target_by_kind(raw: &str, kind: TargetKind) -> Option<String> {
+    match kind {
+        TargetKind::Domain => normalize_domain_target(raw),
+        TargetKind::App => normalize_app_target(raw),
+    }
+}
+
+fn find_covering_preset(rule: &BlockRule, norm_target: &str, kind: TargetKind) -> Option<String> {
+    for raw_id in &rule.preset_ids {
+        let norm_id = raw_id.trim().to_ascii_lowercase();
+        let Some(preset) = crate::presets::find_preset(&norm_id) else {
+            continue;
+        };
+        let covered = match kind {
+            TargetKind::Domain => preset
+                .domains
+                .iter()
+                .any(|raw| normalize_domain_target(raw).as_deref() == Some(norm_target)),
+            TargetKind::App => preset
+                .apps
+                .iter()
+                .any(|raw| normalize_app_target(raw).as_deref() == Some(norm_target)),
+        };
+        if covered {
+            return Some(preset.id.to_string());
+        }
+    }
+    None
+}
+
+/// Normalizes and deduplicates manual `domains`/`apps` and removes any manual entries
+/// already covered by the rule's attached `preset_ids`.
+pub fn prune_manual_targets_covered_by_presets(rule: &mut BlockRule) {
+    let mut preset_domains = BTreeSet::new();
+    let mut preset_apps = BTreeSet::new();
+    for raw_id in &rule.preset_ids {
+        let norm_id = raw_id.trim().to_ascii_lowercase();
+        if let Some(preset) = crate::presets::find_preset(&norm_id) {
+            for raw in preset.domains {
+                if let Some(norm) = normalize_domain_target(raw) {
+                    preset_domains.insert(norm);
+                }
+            }
+            for raw in preset.apps {
+                if let Some(norm) = normalize_app_target(raw) {
+                    preset_apps.insert(norm);
+                }
+            }
+        }
+    }
+
+    let mut clean_domains = BTreeSet::new();
+    for raw in &rule.domains {
+        if let Some(norm) = normalize_domain_target(raw) {
+            if !preset_domains.contains(&norm) {
+                clean_domains.insert(norm);
+            }
+        }
+    }
+    rule.domains = clean_domains.into_iter().collect();
+
+    let mut clean_apps = BTreeSet::new();
+    for raw in &rule.apps {
+        if let Some(norm) = normalize_app_target(raw) {
+            if !preset_apps.contains(&norm) {
+                clean_apps.insert(norm);
+            }
+        }
+    }
+    rule.apps = clean_apps.into_iter().collect();
+}
+
+/// Inserts a domain or app target cleanly into `rule`:
+/// - Removes matching entry from `excluded_domains`/`excluded_apps` (hardening restoration) without
+///   polluting manual lists if an attached category already covers it.
+/// - Prevents duplicates against existing manual entries and attached presets.
+pub fn add_manual_target_to_rule(
+    rule: &mut BlockRule,
+    raw: &str,
+    kind: TargetKind,
+) -> TargetAddOutcome {
+    let Some(norm) = normalize_target_by_kind(raw, kind) else {
+        return TargetAddOutcome::InvalidEmpty;
+    };
+
+    let was_excluded = match kind {
+        TargetKind::Domain => remove_rule_exception_domain(rule, &norm),
+        TargetKind::App => remove_rule_exception_app(rule, &norm),
+    };
+
+    let covered_by_preset = find_covering_preset(rule, &norm, kind);
+
+    if was_excluded {
+        if covered_by_preset.is_some() {
+            return TargetAddOutcome::RestoredFromException {
+                added_to_manual: false,
+            };
+        }
+        let already_manual = match kind {
+            TargetKind::Domain => rule
+                .domains
+                .iter()
+                .any(|d| normalize_domain_target(d).as_deref() == Some(norm.as_str())),
+            TargetKind::App => rule
+                .apps
+                .iter()
+                .any(|a| normalize_app_target(a).as_deref() == Some(norm.as_str())),
+        };
+        if !already_manual {
+            match kind {
+                TargetKind::Domain => {
+                    rule.domains.push(norm);
+                    rule.domains.sort();
+                }
+                TargetKind::App => {
+                    rule.apps.push(norm);
+                    rule.apps.sort();
+                }
+            }
+            return TargetAddOutcome::RestoredFromException {
+                added_to_manual: true,
+            };
+        }
+        return TargetAddOutcome::RestoredFromException {
+            added_to_manual: false,
+        };
+    }
+
+    let in_manual = match kind {
+        TargetKind::Domain => rule
+            .domains
+            .iter()
+            .any(|d| normalize_domain_target(d).as_deref() == Some(norm.as_str())),
+        TargetKind::App => rule
+            .apps
+            .iter()
+            .any(|a| normalize_app_target(a).as_deref() == Some(norm.as_str())),
+    };
+    if in_manual {
+        return TargetAddOutcome::AlreadyInManual;
+    }
+
+    if let Some(preset_id) = covered_by_preset {
+        return TargetAddOutcome::CoveredByPreset { preset_id };
+    }
+
+    match kind {
+        TargetKind::Domain => {
+            rule.domains.push(norm);
+            rule.domains.sort();
+        }
+        TargetKind::App => {
+            rule.apps.push(norm);
+            rule.apps.sort();
+        }
+    }
+    TargetAddOutcome::Added
+}
+
+/// Validates before opening ratchet friction whether an exception addition makes sense.
+pub fn validate_exception_addition(
+    rule: &BlockRule,
+    raw: &str,
+    kind: TargetKind,
+) -> ExceptionAddCheck {
+    let Some(norm) = normalize_target_by_kind(raw, kind) else {
+        return ExceptionAddCheck::InvalidEmpty;
+    };
+
+    let already_excluded = match kind {
+        TargetKind::Domain => rule
+            .excluded_domains
+            .iter()
+            .any(|d| normalize_domain_target(d).as_deref() == Some(norm.as_str())),
+        TargetKind::App => rule
+            .excluded_apps
+            .iter()
+            .any(|a| normalize_app_target(a).as_deref() == Some(norm.as_str())),
+    };
+    if already_excluded {
+        return ExceptionAddCheck::AlreadyExcluded;
+    }
+
+    let in_manual = match kind {
+        TargetKind::Domain => rule
+            .domains
+            .iter()
+            .any(|d| normalize_domain_target(d).as_deref() == Some(norm.as_str())),
+        TargetKind::App => rule
+            .apps
+            .iter()
+            .any(|a| normalize_app_target(a).as_deref() == Some(norm.as_str())),
+    };
+    let in_preset = find_covering_preset(rule, &norm, kind).is_some();
+
+    if in_manual && !in_preset {
+        return ExceptionAddCheck::IsManualTarget;
+    }
+
+    ExceptionAddCheck::Proceed
+}
+
+/// Detects other enabled rules (`rule.id != exclude_rule_id`) that effectively block `raw`,
+/// ignoring expired `Detox` rules and honoring per-rule exceptions. Persistent rules (`Always`,
+/// active `Detox`, `Quota`) are sorted ahead of `DuringFocus`.
+pub fn find_overlapping_rules(
+    raw: &str,
+    kind: TargetKind,
+    exclude_rule_id: &str,
+    rules: &[BlockRule],
+    now_utc: i64,
+) -> Vec<RuleOverlap> {
+    let Some(norm) = normalize_target_by_kind(raw, kind) else {
+        return Vec::new();
+    };
+
+    let mut matches: Vec<(bool, usize, RuleOverlap)> = Vec::new();
+    for (idx, rule) in rules.iter().enumerate() {
+        if rule.id == exclude_rule_id || !rule.enabled {
+            continue;
+        }
+        if let RuleMode::Detox { ends_at_utc } = rule.mode {
+            if now_utc >= ends_at_utc {
+                continue;
+            }
+        }
+
+        let resolved = resolve_rule_targets(rule);
+        let overlaps = match kind {
+            TargetKind::Domain => resolved.domains.iter().any(|dom| {
+                norm == *dom
+                    || norm.ends_with(&format!(".{dom}"))
+                    || dom.ends_with(&format!(".{norm}"))
+            }),
+            TargetKind::App => resolved
+                .apps
+                .iter()
+                .any(|app| normalize_app_target(app).as_deref() == Some(norm.as_str())),
+        };
+        if overlaps {
+            let is_persistent = matches!(
+                rule.mode,
+                RuleMode::Always | RuleMode::Detox { .. } | RuleMode::Quota { .. }
+            );
+            matches.push((
+                !is_persistent,
+                idx,
+                RuleOverlap {
+                    rule_id: rule.id.clone(),
+                    rule_name: rule.name.clone(),
+                    is_persistent,
+                },
+            ));
+        }
+    }
+
+    matches.sort_by_key(|(not_persistent, idx, _)| (*not_persistent, *idx));
+    matches.into_iter().map(|(_, _, overlap)| overlap).collect()
 }
 
 #[cfg(test)]
@@ -2315,5 +2607,238 @@ mod tests {
             find_allowlist_conflicts(RuleKind::Domain, "music.youtube.com", &rules, now),
             vec!["Focus Rules".to_string()]
         );
+    }
+
+    #[test]
+    fn smart_manual_insertion_handles_duplicates_preset_coverage_and_exception_restoration() {
+        let mut rule = BlockRule {
+            id: "social".to_string(),
+            name: "Redes".to_string(),
+            enabled: true,
+            mode: RuleMode::Always,
+            lock_level: LockLevel::Level3,
+            domains: vec!["reddit.com".to_string()],
+            apps: vec!["discord".to_string()],
+            preset_ids: vec!["social".to_string()], // contains instagram.com
+            excluded_domains: vec!["instagram.com".to_string(), "work-portal.com".to_string()],
+            excluded_apps: vec!["slack".to_string()],
+            pending_unlock: None,
+        };
+
+        // Empty / invalid
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "   ", TargetKind::Domain),
+            TargetAddOutcome::InvalidEmpty
+        );
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, ".exe", TargetKind::App),
+            TargetAddOutcome::InvalidEmpty
+        );
+
+        // Duplicate with scheme/www/case or .exe does not grow vectors
+        assert_eq!(
+            add_manual_target_to_rule(
+                &mut rule,
+                "https://WWW.Reddit.com/r/rust",
+                TargetKind::Domain
+            ),
+            TargetAddOutcome::AlreadyInManual
+        );
+        assert_eq!(rule.domains.len(), 1);
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "DISCORD.EXE", TargetKind::App),
+            TargetAddOutcome::AlreadyInManual
+        );
+        assert_eq!(rule.apps.len(), 1);
+
+        // Preset-covered item that was excluded -> restored from exceptions WITHOUT polluting manual list
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "www.instagram.com", TargetKind::Domain),
+            TargetAddOutcome::RestoredFromException {
+                added_to_manual: false
+            }
+        );
+        assert!(!rule.domains.contains(&"instagram.com".to_string()));
+        assert!(!rule.excluded_domains.contains(&"instagram.com".to_string()));
+        assert!(resolve_rule_targets(&rule)
+            .domains
+            .contains("instagram.com"));
+
+        // Non-preset excluded item -> restored from exceptions AND inserted into manual list
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "work-portal.com", TargetKind::Domain),
+            TargetAddOutcome::RestoredFromException {
+                added_to_manual: true
+            }
+        );
+        assert!(rule.domains.contains(&"work-portal.com".to_string()));
+        assert!(!rule
+            .excluded_domains
+            .contains(&"work-portal.com".to_string()));
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "Slack.exe", TargetKind::App),
+            TargetAddOutcome::RestoredFromException {
+                added_to_manual: true
+            }
+        );
+        assert!(rule.apps.contains(&"slack".to_string()));
+        assert!(rule.excluded_apps.is_empty());
+
+        // Covered by preset directly (not excluded) -> CoveredByPreset, never duplicates into manual
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "https://tiktok.com", TargetKind::Domain),
+            TargetAddOutcome::CoveredByPreset {
+                preset_id: "social".to_string()
+            }
+        );
+        assert!(!rule.domains.contains(&"tiktok.com".to_string()));
+
+        // Brand new entry -> Added
+        assert_eq!(
+            add_manual_target_to_rule(&mut rule, "news.ycombinator.com", TargetKind::Domain),
+            TargetAddOutcome::Added
+        );
+        assert!(rule.domains.contains(&"news.ycombinator.com".to_string()));
+
+        // Attaching gaming when "Steam.exe" was manual prunes redundant manual copy
+        rule.apps.push("Steam.exe".to_string());
+        assert!(attach_preset_to_rule(&mut rule, "gaming"));
+        assert!(!rule
+            .apps
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case("steam.exe") || a == "steam"));
+        assert!(resolve_rule_targets(&rule).apps.contains("steam"));
+    }
+
+    #[test]
+    fn validate_exception_addition_and_find_overlapping_rules_cover_all_guards() {
+        let now = 1_700_000_000;
+        let rule = BlockRule {
+            id: "target-rule".to_string(),
+            name: "Video".to_string(),
+            enabled: true,
+            mode: RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 20,
+                    reset_hour: 4,
+                },
+                pass_duration_minutes: 10,
+                allow_during_breaks: false,
+            },
+            lock_level: LockLevel::Level2,
+            domains: vec!["manual-site.org".to_string()],
+            apps: Vec::new(),
+            preset_ids: vec!["streaming".to_string()], // includes youtube.com & twitch.tv
+            excluded_domains: vec!["youtube.com".to_string()],
+            excluded_apps: Vec::new(),
+            pending_unlock: None,
+        };
+
+        assert_eq!(
+            validate_exception_addition(&rule, "   ", TargetKind::Domain),
+            ExceptionAddCheck::InvalidEmpty
+        );
+        assert_eq!(
+            validate_exception_addition(&rule, "https://www.YouTube.com", TargetKind::Domain),
+            ExceptionAddCheck::AlreadyExcluded
+        );
+        assert_eq!(
+            validate_exception_addition(&rule, "manual-site.org", TargetKind::Domain),
+            ExceptionAddCheck::IsManualTarget
+        );
+        assert_eq!(
+            validate_exception_addition(&rule, "twitch.tv", TargetKind::Domain),
+            ExceptionAddCheck::Proceed
+        );
+
+        let rules = vec![
+            rule,
+            BlockRule {
+                id: "other-focus".to_string(),
+                name: "Enfoque".to_string(),
+                enabled: true,
+                mode: RuleMode::DuringFocus,
+                lock_level: LockLevel::Level1,
+                domains: vec!["twitch.tv".to_string()],
+                apps: Vec::new(),
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "other-always".to_string(),
+                name: "Bóveda Twitch".to_string(),
+                enabled: true,
+                mode: RuleMode::Always,
+                lock_level: LockLevel::Level3,
+                domains: vec!["twitch.tv".to_string(), "excluded-there.org".to_string()],
+                apps: Vec::new(),
+                preset_ids: Vec::new(),
+                excluded_domains: vec!["excluded-there.org".to_string()],
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "expired-detox".to_string(),
+                name: "Expired".to_string(),
+                enabled: true,
+                mode: RuleMode::Detox {
+                    ends_at_utc: now - 5,
+                },
+                lock_level: LockLevel::Level3,
+                domains: vec!["twitch.tv".to_string()],
+                apps: Vec::new(),
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "disabled".to_string(),
+                name: "Disabled".to_string(),
+                enabled: false,
+                mode: RuleMode::Always,
+                lock_level: LockLevel::Level3,
+                domains: vec!["twitch.tv".to_string()],
+                apps: Vec::new(),
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+        ];
+
+        let overlaps = find_overlapping_rules(
+            "www.twitch.tv",
+            TargetKind::Domain,
+            "target-rule",
+            &rules,
+            now,
+        );
+        assert_eq!(
+            overlaps,
+            vec![
+                RuleOverlap {
+                    rule_id: "other-always".to_string(),
+                    rule_name: "Bóveda Twitch".to_string(),
+                    is_persistent: true,
+                },
+                RuleOverlap {
+                    rule_id: "other-focus".to_string(),
+                    rule_name: "Enfoque".to_string(),
+                    is_persistent: false,
+                },
+            ]
+        );
+        // Domain excluded inside other-always does not trigger overlap
+        assert!(find_overlapping_rules(
+            "excluded-there.org",
+            TargetKind::Domain,
+            "target-rule",
+            &rules,
+            now
+        )
+        .is_empty());
     }
 }

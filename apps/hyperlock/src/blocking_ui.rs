@@ -2,12 +2,16 @@ use std::collections::{BTreeSet, HashMap};
 
 use hyperlock_config::{find_preset, BlockRule, QuotaSource, RuleMode, SuggestedRuleMode};
 use hyperlock_core::{
-    compute_quota_cycle_start, normalize_app_target, normalize_domain_target, quota_reset_hour,
-    remaining_budget_secs, rollover_quota_if_needed, ActivePass, EvaluationContext, LockLevel,
-    RuleKind, RuleMutation, RuleQuotaState,
+    add_manual_target_to_rule, compute_quota_cycle_start, find_overlapping_rules,
+    normalize_app_target, normalize_domain_target, prune_manual_targets_covered_by_presets,
+    quota_reset_hour, remaining_budget_secs, rollover_quota_if_needed, ActivePass,
+    EvaluationContext, LockLevel, RuleKind, RuleMutation, RuleQuotaState, TargetAddOutcome,
+    TargetKind,
 };
 
-use crate::i18n::{strings, Lang};
+use crate::i18n::{
+    fmt_target_batch_parts, fmt_target_covered_by_preset, fmt_target_overlap_note, strings, Lang,
+};
 
 pub const DOMAIN_FILTER_THRESHOLD: usize = 15;
 pub const DOMAIN_PAGE_LIMIT: usize = 25;
@@ -440,7 +444,7 @@ impl RuleEditorDraft {
             }
         }
 
-        Ok(BlockRule {
+        let mut built = BlockRule {
             id,
             name: trimmed_name.to_string(),
             enabled,
@@ -453,7 +457,9 @@ impl RuleEditorDraft {
             excluded_apps,
             pending_unlock,
         }
-        .normalized())
+        .normalized();
+        prune_manual_targets_covered_by_presets(&mut built);
+        Ok(built)
     }
 }
 
@@ -771,6 +777,165 @@ pub fn build_tray_quota_items(
         });
     }
     items
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TargetBatchReport {
+    pub added: usize,
+    pub restored: usize,
+    pub already_manual: usize,
+    pub covered_by_presets: Vec<String>,
+    pub overlapping_persistent_rules: Vec<String>,
+    pub invalid: usize,
+}
+
+impl TargetBatchReport {
+    pub fn changed(&self) -> bool {
+        self.added > 0 || self.restored > 0
+    }
+
+    pub fn processed_count(&self) -> usize {
+        self.added + self.restored + self.already_manual + self.covered_by_presets.len()
+    }
+
+    pub fn merge(&mut self, other: TargetBatchReport) {
+        self.added += other.added;
+        self.restored += other.restored;
+        self.already_manual += other.already_manual;
+        self.invalid += other.invalid;
+        self.covered_by_presets.extend(other.covered_by_presets);
+        for name in other.overlapping_persistent_rules {
+            if !self
+                .overlapping_persistent_rules
+                .iter()
+                .any(|existing| existing == &name)
+            {
+                self.overlapping_persistent_rules.push(name);
+            }
+        }
+    }
+}
+
+pub fn apply_target_batch_to_rule(
+    rule_id: &str,
+    kind: TargetKind,
+    raw_items: &[String],
+    rules: &mut [BlockRule],
+    now_utc: i64,
+) -> TargetBatchReport {
+    let Some(idx) = rules.iter().position(|r| r.id == rule_id) else {
+        return TargetBatchReport::default();
+    };
+
+    let mut report = TargetBatchReport::default();
+    let mut items_for_overlap = Vec::new();
+    {
+        let rule = &mut rules[idx];
+        for raw in raw_items {
+            match add_manual_target_to_rule(rule, raw, kind) {
+                TargetAddOutcome::Added => {
+                    report.added += 1;
+                    items_for_overlap.push(raw.clone());
+                }
+                TargetAddOutcome::RestoredFromException { .. } => {
+                    report.restored += 1;
+                    items_for_overlap.push(raw.clone());
+                }
+                TargetAddOutcome::AlreadyInManual => {
+                    report.already_manual += 1;
+                }
+                TargetAddOutcome::CoveredByPreset { preset_id } => {
+                    report.covered_by_presets.push(preset_id);
+                }
+                TargetAddOutcome::InvalidEmpty => {
+                    report.invalid += 1;
+                }
+            }
+        }
+        if report.changed() {
+            let owned = std::mem::replace(
+                rule,
+                BlockRule {
+                    id: String::new(),
+                    name: String::new(),
+                    enabled: true,
+                    mode: RuleMode::DuringFocus,
+                    lock_level: LockLevel::Level1,
+                    domains: Vec::new(),
+                    apps: Vec::new(),
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
+                    pending_unlock: None,
+                },
+            );
+            *rule = owned.normalized();
+        }
+    }
+
+    for raw in &items_for_overlap {
+        for overlap in find_overlapping_rules(raw, kind, rule_id, rules, now_utc) {
+            if overlap.is_persistent
+                && !report
+                    .overlapping_persistent_rules
+                    .iter()
+                    .any(|n| n == &overlap.rule_name)
+            {
+                report.overlapping_persistent_rules.push(overlap.rule_name);
+            }
+        }
+    }
+
+    report
+}
+
+pub fn format_target_batch_notice(lang: Lang, report: &TargetBatchReport) -> Option<String> {
+    let total = report.processed_count();
+    if total == 0 {
+        return None;
+    }
+    let s = strings(lang);
+
+    if total == 1 {
+        if report.already_manual == 1 {
+            return Some(s.target_already_in_rule.to_string());
+        }
+        if report.covered_by_presets.len() == 1 {
+            let preset_id = &report.covered_by_presets[0];
+            let preset_name = find_preset(preset_id)
+                .map(|p| match lang {
+                    Lang::Es => p.name_es,
+                    Lang::En => p.name_en,
+                })
+                .unwrap_or(preset_id.as_str());
+            return Some(fmt_target_covered_by_preset(lang, preset_name));
+        }
+        let base = if report.restored == 1 {
+            s.target_restored_notice
+        } else {
+            s.target_added_notice
+        };
+        if report.overlapping_persistent_rules.is_empty() {
+            return Some(base.to_string());
+        }
+        return Some(fmt_target_overlap_note(
+            lang,
+            base,
+            &report.overlapping_persistent_rules,
+        ));
+    }
+
+    let already_covered = report.already_manual + report.covered_by_presets.len();
+    let base = fmt_target_batch_parts(lang, report.added, report.restored, already_covered);
+    if report.overlapping_persistent_rules.is_empty() {
+        Some(base)
+    } else {
+        Some(fmt_target_overlap_note(
+            lang,
+            &base,
+            &report.overlapping_persistent_rules,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -1272,5 +1437,106 @@ mod tests {
             ),
             hyperlock_core::BlockDecision::Allowed
         );
+    }
+
+    #[test]
+    fn target_batch_report_and_editor_save_handle_duplicates_exclusions_and_overlaps() {
+        let now = 1_700_000_000;
+        let mut rules = vec![
+            BlockRule {
+                id: "focus".to_string(),
+                name: "Trabajo".to_string(),
+                enabled: true,
+                mode: RuleMode::DuringFocus,
+                lock_level: LockLevel::Level1,
+                domains: vec!["reddit.com".to_string()],
+                apps: Vec::new(),
+                preset_ids: vec!["social".to_string()], // has tiktok.com
+                excluded_domains: vec!["x.com".to_string()],
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+            BlockRule {
+                id: "always".to_string(),
+                name: "Bóveda Juegos".to_string(),
+                enabled: true,
+                mode: RuleMode::Always,
+                lock_level: LockLevel::Level3,
+                domains: vec!["twitch.tv".to_string()],
+                apps: Vec::new(),
+                preset_ids: Vec::new(),
+                excluded_domains: Vec::new(),
+                excluded_apps: Vec::new(),
+                pending_unlock: None,
+            },
+        ];
+
+        // Single already-in-manual
+        let dup_rep = apply_target_batch_to_rule(
+            "focus",
+            TargetKind::Domain,
+            &["https://www.reddit.com".to_string()],
+            &mut rules,
+            now,
+        );
+        assert!(!dup_rep.changed());
+        assert_eq!(
+            format_target_batch_notice(Lang::Es, &dup_rep).as_deref(),
+            Some("Ya está en esta regla.")
+        );
+
+        // Single covered-by-preset
+        let preset_rep = apply_target_batch_to_rule(
+            "focus",
+            TargetKind::Domain,
+            &["tiktok.com".to_string()],
+            &mut rules,
+            now,
+        );
+        assert!(!preset_rep.changed());
+        assert_eq!(
+            format_target_batch_notice(Lang::Es, &preset_rep).as_deref(),
+            Some("Ya está cubierto por la categoría Redes sociales.")
+        );
+
+        // Comma batch: 2 new (one overlapping Always), 1 restored from exception (x.com), 1 already covered
+        let batch_rep = apply_target_batch_to_rule(
+            "focus",
+            TargetKind::Domain,
+            &[
+                "twitch.tv".to_string(),
+                "example.org".to_string(),
+                "x.com".to_string(),
+                "instagram.com".to_string(),
+            ],
+            &mut rules,
+            now,
+        );
+        assert!(batch_rep.changed());
+        assert_eq!(batch_rep.added, 2);
+        assert_eq!(batch_rep.restored, 1);
+        assert_eq!(batch_rep.covered_by_presets, vec!["social".to_string()]);
+        assert_eq!(
+            batch_rep.overlapping_persistent_rules,
+            vec!["Bóveda Juegos".to_string()]
+        );
+
+        let batch_es = format_target_batch_notice(Lang::Es, &batch_rep).expect("notice");
+        assert!(batch_es.contains("2 añadidos · 1 restaurado de excepciones · 1 ya cubierto"));
+        assert!(batch_es.contains("Nota: también está bloqueado por Bóveda Juegos."));
+        let batch_en = format_target_batch_notice(Lang::En, &batch_rep).expect("notice");
+        assert!(batch_en.contains("2 added · 1 restored from exceptions · 1 already covered"));
+        assert!(batch_en.contains("Note: also blocked by Bóveda Juegos."));
+
+        // RuleEditorDraft::to_block_rule deduplicates and prunes manual entries covered by selected presets
+        let mut draft = RuleEditorDraft::new_default(LockLevel::Level2);
+        draft.toggle_preset("gaming", Lang::Es);
+        draft.initial_apps_input = "Steam.exe, steam, CustomApp.exe".to_string();
+        draft.initial_domains_input = "store.steampowered.com, https://www.Custom.org".to_string();
+        let built = draft
+            .to_block_rule(None, "rule-clean", now)
+            .expect("built rule");
+        assert_eq!(built.apps, vec!["customapp".to_string()]);
+        assert_eq!(built.domains, vec!["custom.org".to_string()]);
     }
 }
