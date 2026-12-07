@@ -1,8 +1,12 @@
 use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::blocking::{BlockRule, QuotaSource, RuleMode};
 use crate::LockLevel;
+
+pub const PRESETS_ENV_VAR: &str = "HYPERLOCK_PRESETS_DIR";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PresetCategory {
@@ -71,19 +75,95 @@ pub struct BlockingPreset {
     pub apps: &'static [&'static str],
 }
 
-fn parse_domain_list(raw: &'static str) -> &'static [&'static str] {
-    let mut seen: HashSet<&'static str> = HashSet::new();
-    let mut domains: Vec<&'static str> = Vec::new();
+fn parse_domain_strings(raw: &str) -> Vec<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut domains: Vec<String> = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if seen.insert(trimmed) {
-            domains.push(trimmed);
+        if seen.insert(trimmed.to_string()) {
+            domains.push(trimmed.to_string());
         }
     }
-    Box::leak(domains.into_boxed_slice())
+    domains
+}
+
+fn resolve_presets_dir_with(
+    env_dir: Option<&Path>,
+    exe_dir: Option<&Path>,
+    manifest_presets_dir: &Path,
+) -> Option<PathBuf> {
+    if let Some(dir) = env_dir {
+        if !dir.as_os_str().is_empty() && dir.is_dir() {
+            return Some(dir.to_path_buf());
+        }
+    }
+
+    if let Some(exe) = exe_dir {
+        let alongside = exe.join("presets");
+        if alongside.is_dir() {
+            return Some(alongside);
+        }
+
+        if let Some(parent) = exe.parent() {
+            let unix_share = parent.join("share").join("hyperlock").join("presets");
+            if unix_share.is_dir() {
+                return Some(unix_share);
+            }
+
+            let macos_resources = parent.join("Resources").join("presets");
+            if macos_resources.is_dir() {
+                return Some(macos_resources);
+            }
+        }
+    }
+
+    if manifest_presets_dir.is_dir() {
+        return Some(manifest_presets_dir.to_path_buf());
+    }
+
+    None
+}
+
+fn resolve_presets_dir() -> Option<PathBuf> {
+    let env_dir = std::env::var_os(PRESETS_ENV_VAR).map(PathBuf::from);
+    let exe_path = std::env::current_exe().ok();
+    let exe_dir = exe_path.as_deref().and_then(Path::parent);
+    let manifest_dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/data/presets"));
+    resolve_presets_dir_with(env_dir.as_deref(), exe_dir, manifest_dir)
+}
+
+fn load_preset_domain_vec(presets_dir: Option<&Path>, preset_id: &str) -> Vec<String> {
+    let Some(dir) = presets_dir else {
+        eprintln!("hyperlock-core: presets directory not found; preset '{preset_id}' loaded empty");
+        return Vec::new();
+    };
+
+    let path = dir.join(format!("{preset_id}.txt"));
+    match fs::read_to_string(&path) {
+        Ok(contents) => parse_domain_strings(&contents),
+        Err(err) => {
+            eprintln!(
+                "hyperlock-core: failed to read preset file '{}': {err}; loading empty list",
+                path.display()
+            );
+            Vec::new()
+        }
+    }
+}
+
+fn load_preset_domains(presets_dir: Option<&Path>, preset_id: &str) -> &'static [&'static str] {
+    let strings = load_preset_domain_vec(presets_dir, preset_id);
+    if strings.is_empty() {
+        return &[];
+    }
+    let leaked: Vec<&'static str> = strings
+        .into_iter()
+        .map(|s| -> &'static str { Box::leak(s.into_boxed_str()) })
+        .collect();
+    Box::leak(leaked.into_boxed_slice())
 }
 
 const GAMING_APPS: &[&str] = &[
@@ -151,6 +231,9 @@ const STREAMING_APPS: &[&str] = &[
 ];
 
 static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
+    let presets_dir = resolve_presets_dir();
+    let dir = presets_dir.as_deref();
+
     [
         BlockingPreset {
             id: "adult",
@@ -161,7 +244,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
             description_en: "Global tube platforms, live cams, creators, studios, and boorus.",
             suggested_mode: SuggestedRuleMode::Always,
             suggested_lock_level: LockLevel::Level3,
-            domains: parse_domain_list(include_str!("../data/presets/adult.txt")),
+            domains: load_preset_domains(dir, "adult"),
             apps: &[],
         },
         BlockingPreset {
@@ -174,7 +257,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
                 "Global sportsbooks, online & crypto casinos, poker rooms, and fantasy.",
             suggested_mode: SuggestedRuleMode::Always,
             suggested_lock_level: LockLevel::Level3,
-            domains: parse_domain_list(include_str!("../data/presets/gambling.txt")),
+            domains: load_preset_domains(dir, "gambling"),
             apps: &[],
         },
         BlockingPreset {
@@ -189,7 +272,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
                 pass_duration_minutes: 10,
             },
             suggested_lock_level: LockLevel::Level2,
-            domains: parse_domain_list(include_str!("../data/presets/social.txt")),
+            domains: load_preset_domains(dir, "social"),
             apps: &[],
         },
         BlockingPreset {
@@ -201,7 +284,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
             description_en: "Storefronts, PC launchers, browser games, wikis, mods, and esports.",
             suggested_mode: SuggestedRuleMode::DuringFocus,
             suggested_lock_level: LockLevel::Level2,
-            domains: parse_domain_list(include_str!("../data/presets/gaming.txt")),
+            domains: load_preset_domains(dir, "gaming"),
             apps: GAMING_APPS,
         },
         BlockingPreset {
@@ -214,7 +297,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
                 "YouTube, Twitch, Kick, SVOD/AVOD, anime platforms, and desktop players.",
             suggested_mode: SuggestedRuleMode::DuringFocus,
             suggested_lock_level: LockLevel::Level1,
-            domains: parse_domain_list(include_str!("../data/presets/streaming.txt")),
+            domains: load_preset_domains(dir, "streaming"),
             apps: STREAMING_APPS,
         },
         BlockingPreset {
@@ -226,7 +309,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
             description_en: "Global marketplaces, fast fashion, sneaker resale, and auctions.",
             suggested_mode: SuggestedRuleMode::DetoxDays(7),
             suggested_lock_level: LockLevel::Level2,
-            domains: parse_domain_list(include_str!("../data/presets/shopping.txt")),
+            domains: load_preset_domains(dir, "shopping"),
             apps: &[],
         },
         BlockingPreset {
@@ -239,7 +322,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
                 "CEX/DEX exchanges, memecoins, retail brokers, prediction, and trackers.",
             suggested_mode: SuggestedRuleMode::DetoxDays(7),
             suggested_lock_level: LockLevel::Level2,
-            domains: parse_domain_list(include_str!("../data/presets/trading.txt")),
+            domains: load_preset_domains(dir, "trading"),
             apps: &[],
         },
         BlockingPreset {
@@ -251,7 +334,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
             description_en: "Global press, wire agencies, aggregators, and sports media.",
             suggested_mode: SuggestedRuleMode::DuringFocus,
             suggested_lock_level: LockLevel::Level1,
-            domains: parse_domain_list(include_str!("../data/presets/news.txt")),
+            domains: load_preset_domains(dir, "news"),
             apps: &[],
         },
         BlockingPreset {
@@ -263,7 +346,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
             description_en: "Web and desktop messaging clients and team/community chats.",
             suggested_mode: SuggestedRuleMode::DuringFocus,
             suggested_lock_level: LockLevel::Level1,
-            domains: parse_domain_list(include_str!("../data/presets/messaging.txt")),
+            domains: load_preset_domains(dir, "messaging"),
             apps: MESSAGING_APPS,
         },
         BlockingPreset {
@@ -278,7 +361,7 @@ static ALL_PRESETS: LazyLock<[BlockingPreset; 10]> = LazyLock::new(|| {
                 pass_duration_minutes: 10,
             },
             suggested_lock_level: LockLevel::Level2,
-            domains: parse_domain_list(include_str!("../data/presets/dating.txt")),
+            domains: load_preset_domains(dir, "dating"),
             apps: &[],
         },
     ]
@@ -505,5 +588,75 @@ mod tests {
         );
         assert_eq!(stream_rule.lock_level, LockLevel::Level1);
         assert_eq!(stream_rule.preset_ids, vec!["streaming"]);
+    }
+
+    #[test]
+    fn loads_external_presets_dir_with_priority_and_safe_fallback_on_missing_file() {
+        let base = std::env::temp_dir().join(format!(
+            "hyperlock_presets_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let env_presets = base.join("custom_env_presets");
+        let exe_dir = base.join("bin");
+        let alongside_presets = exe_dir.join("presets");
+        let share_presets = base.join("share").join("hyperlock").join("presets");
+        let manifest_presets = base.join("manifest_presets");
+
+        fs::create_dir_all(&env_presets).expect("create env presets dir");
+        fs::create_dir_all(&alongside_presets).expect("create exe presets dir");
+        fs::create_dir_all(&share_presets).expect("create share presets dir");
+        fs::create_dir_all(&manifest_presets).expect("create manifest presets dir");
+
+        fs::write(
+            alongside_presets.join("custom.txt"),
+            "# comment line\n\nexample.com\n  reddit.com  \nexample.com\n",
+        )
+        .expect("write external preset file");
+
+        // Priority 1: env override wins when present
+        assert_eq!(
+            resolve_presets_dir_with(Some(&env_presets), Some(&exe_dir), &manifest_presets),
+            Some(env_presets.clone())
+        );
+
+        // Priority 2: <exe_dir>/presets wins when env is absent or non-existent
+        let missing_dir = base.join("does_not_exist");
+        assert_eq!(
+            resolve_presets_dir_with(Some(&missing_dir), Some(&exe_dir), &manifest_presets),
+            Some(alongside_presets.clone())
+        );
+
+        // Priority 3: <exe_dir>/../share/hyperlock/presets when <exe_dir>/presets missing
+        fs::remove_dir_all(&alongside_presets).expect("remove alongside presets");
+        assert_eq!(
+            resolve_presets_dir_with(None, Some(&exe_dir), &manifest_presets),
+            Some(share_presets.clone())
+        );
+
+        // Re-create alongside_presets to test reading file contents & fallback when file missing
+        fs::create_dir_all(&alongside_presets).expect("recreate alongside presets");
+        fs::write(
+            alongside_presets.join("social.txt"),
+            "# Social test\nx.com\ninstagram.com\nx.com\n",
+        )
+        .expect("write social.txt");
+
+        let loaded = load_preset_domain_vec(Some(&alongside_presets), "social");
+        assert_eq!(
+            loaded,
+            vec!["x.com".to_string(), "instagram.com".to_string()]
+        );
+
+        // Missing file or missing directory must safely return empty Vec without panic
+        let missing_file = load_preset_domain_vec(Some(&alongside_presets), "nonexistent_cat");
+        assert!(missing_file.is_empty());
+        let no_dir = load_preset_domain_vec(None, "social");
+        assert!(no_dir.is_empty());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
