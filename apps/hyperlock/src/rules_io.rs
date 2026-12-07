@@ -3,63 +3,6 @@ use std::collections::HashSet;
 use hyperlock_core::blocker::normalize_domain;
 use hyperlock_core::{BlockRule, RuleKind, RuleMode};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QuickPack {
-    Social,
-    VideoStreaming,
-    News,
-    Games,
-}
-
-impl QuickPack {
-    pub const ALL: [Self; 4] = [Self::Social, Self::VideoStreaming, Self::News, Self::Games];
-
-    pub fn label_for(self, lang: crate::i18n::Lang) -> &'static str {
-        let s = crate::i18n::strings(lang);
-        match self {
-            Self::Social => s.pack_social,
-            Self::VideoStreaming => s.pack_video,
-            Self::News => s.pack_news,
-            Self::Games => s.pack_games,
-        }
-    }
-
-    pub fn entries(self) -> &'static [(RuleKind, &'static str)] {
-        match self {
-            Self::Social => &[
-                (RuleKind::Domain, "x.com"),
-                (RuleKind::Domain, "twitter.com"),
-                (RuleKind::Domain, "instagram.com"),
-                (RuleKind::Domain, "facebook.com"),
-                (RuleKind::Domain, "tiktok.com"),
-                (RuleKind::Domain, "reddit.com"),
-                (RuleKind::Domain, "threads.net"),
-            ],
-            Self::VideoStreaming => &[
-                (RuleKind::Domain, "youtube.com"),
-                (RuleKind::Domain, "twitch.tv"),
-                (RuleKind::Domain, "netflix.com"),
-                (RuleKind::Domain, "kick.com"),
-                (RuleKind::Domain, "primevideo.com"),
-            ],
-            Self::News => &[
-                (RuleKind::Domain, "news.ycombinator.com"),
-                (RuleKind::Domain, "bbc.com"),
-                (RuleKind::Domain, "cnn.com"),
-                (RuleKind::Domain, "elpais.com"),
-                (RuleKind::Domain, "infobae.com"),
-            ],
-            Self::Games => &[
-                (RuleKind::App, "steam"),
-                (RuleKind::App, "epicgameslauncher"),
-                (RuleKind::App, "riotclientservices"),
-                (RuleKind::App, "robloxplayerbeta"),
-                (RuleKind::Domain, "store.steampowered.com"),
-            ],
-        }
-    }
-}
-
 /// Parses `.txt` or `.csv` rule lists supporting:
 /// - `web,youtube.com` / `domain,youtube.com` / `app,discord`
 /// - `web,youtube.com,blacklist` / `app,slack,allowlist`
@@ -235,12 +178,5 @@ app:steam
                 (RuleKind::App, "discord".to_string(), RuleMode::Allowlist),
             ]
         );
-    }
-
-    #[test]
-    fn quick_packs_have_valid_entries() {
-        for pack in QuickPack::ALL {
-            assert!(!pack.entries().is_empty());
-        }
     }
 }

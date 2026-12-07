@@ -336,8 +336,19 @@ pub fn apply_block_to_content(existing: &str, domains: &[String]) -> Result<Stri
         return Ok(base);
     }
 
-    let mut out = base;
-    if !out.is_empty() && !out.ends_with('\n') {
+    let entries_bytes: usize = host_entries
+        .iter()
+        .map(|h| 8 + h.len() + line_ending.len())
+        .sum();
+    let needs_sep = !base.is_empty() && !base.ends_with('\n');
+    let extra = usize::from(needs_sep) * line_ending.len()
+        + START_MARKER.len()
+        + END_MARKER.len()
+        + line_ending.len() * 2
+        + entries_bytes;
+    let mut out = String::with_capacity(base.len().saturating_add(extra));
+    out.push_str(&base);
+    if needs_sep {
         out.push_str(line_ending);
     }
 

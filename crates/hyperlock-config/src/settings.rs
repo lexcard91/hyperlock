@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use hyperlock_core::LockLevel;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::rules::{default_focus_rule_with_targets, BlockRule, RuleMode, DEFAULT_FOCUS_RULE_ID};
 use crate::ConfigError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -469,6 +471,12 @@ pub struct AppConfig {
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
     pub integrations: IntegrationsConfig,
+    #[serde(default)]
+    pub blocked_domains: Vec<String>,
+    #[serde(default)]
+    pub blocked_apps: Vec<String>,
+    #[serde(default = "Vec::new")]
+    pub block_rules: Vec<BlockRule>,
 }
 
 impl Default for AppConfig {
@@ -506,6 +514,9 @@ impl Default for AppConfig {
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
             integrations: IntegrationsConfig::default(),
+            blocked_domains: Vec::new(),
+            blocked_apps: Vec::new(),
+            block_rules: Vec::new(),
         }
     }
 }
@@ -590,12 +601,92 @@ impl AppConfig {
         self.integrations.mqtt.discovery_prefix =
             self.integrations.mqtt.effective_discovery_prefix();
         self.integrations.mqtt.device_id = self.integrations.mqtt.effective_device_id();
+        self.block_rules = self
+            .block_rules
+            .into_iter()
+            .map(BlockRule::normalized)
+            .collect();
+        let _ = self.prune_redundant_manual_targets();
         self
+    }
+
+    /// Idempotently migrates legacy blocklist fields into the default `DuringFocus` rule
+    /// whenever `block_rules` is currently empty.
+    pub fn migrate_legacy_blocks(&mut self) {
+        if !self.block_rules.is_empty() {
+            return;
+        }
+        let lock_level = LockLevel::try_from(self.default_lock_level).unwrap_or(LockLevel::Level1);
+        let default_rule =
+            default_focus_rule_with_targets(lock_level, &self.blocked_domains, &self.blocked_apps);
+        self.block_rules.push(default_rule);
+    }
+
+    /// Deduplicates manual `domains`/`apps` and removes entries already covered by attached `preset_ids`.
+    /// Returns `true` if at least one rule's `domains` or `apps` changed.
+    pub fn prune_redundant_manual_targets(&mut self) -> bool {
+        let mut changed = false;
+        for rule in &mut self.block_rules {
+            let before_domains = rule.domains.clone();
+            let before_apps = rule.apps.clone();
+            hyperlock_core::prune_manual_targets_covered_by_presets(rule);
+            if rule.domains != before_domains || rule.apps != before_apps {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn default_focus_rule(&self) -> Option<&BlockRule> {
+        self.block_rules
+            .iter()
+            .find(|r| r.id == DEFAULT_FOCUS_RULE_ID)
+            .or_else(|| {
+                self.block_rules
+                    .iter()
+                    .find(|r| matches!(r.mode, RuleMode::DuringFocus { .. }))
+            })
+    }
+
+    pub fn default_focus_rule_mut(&mut self) -> Option<&mut BlockRule> {
+        if let Some(idx) = self
+            .block_rules
+            .iter()
+            .position(|r| r.id == DEFAULT_FOCUS_RULE_ID)
+        {
+            return self.block_rules.get_mut(idx);
+        }
+        let idx = self
+            .block_rules
+            .iter()
+            .position(|r| matches!(r.mode, RuleMode::DuringFocus { .. }))?;
+        self.block_rules.get_mut(idx)
+    }
+
+    pub fn sync_default_focus_targets(
+        &mut self,
+        raw_domains: &[String],
+        raw_apps: &[String],
+        lock_level: LockLevel,
+    ) {
+        let updated = default_focus_rule_with_targets(lock_level, raw_domains, raw_apps);
+        if let Some(rule) = self.default_focus_rule_mut() {
+            rule.domains = updated.domains;
+            rule.apps = updated.apps;
+            rule.lock_level = lock_level;
+        } else {
+            self.block_rules.insert(0, updated);
+        }
     }
 
     pub fn load_or_init() -> Result<Self, ConfigError> {
         let path = default_config_path()?;
         Self::load_from_path(&path)
+    }
+
+    pub fn load_or_init_with_prune_flag() -> Result<(Self, bool), ConfigError> {
+        let path = default_config_path()?;
+        Self::load_from_path_with_prune_flag(&path)
     }
 
     pub fn save(&self) -> Result<(), ConfigError> {
@@ -604,10 +695,16 @@ impl AppConfig {
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
+        Self::load_from_path_with_prune_flag(path).map(|(cfg, _)| cfg)
+    }
+
+    pub fn load_from_path_with_prune_flag(path: &Path) -> Result<(Self, bool), ConfigError> {
         if !path.exists() {
-            let defaults = Self::default();
+            let mut defaults = Self::default();
+            defaults.migrate_legacy_blocks();
+            let pruned = defaults.prune_redundant_manual_targets();
             defaults.save_to_path(path)?;
-            return Ok(defaults);
+            return Ok((defaults, pruned));
         }
         let raw = fs::read_to_string(path)?;
         let mut parsed: Self = toml::from_str(&raw)?;
@@ -616,7 +713,9 @@ impl AppConfig {
                 parsed.bubble_placement = BubblePlacement::Anchor(parsed.bubble_anchor);
             }
         }
-        Ok(parsed.normalized())
+        parsed.migrate_legacy_blocks();
+        let pruned = parsed.prune_redundant_manual_targets();
+        Ok((parsed.normalized(), pruned))
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), ConfigError> {
@@ -697,7 +796,9 @@ mod tests {
         let cfg_path = dir.join("nested").join("config.toml");
 
         let loaded = AppConfig::load_from_path(&cfg_path).expect("init default config");
-        assert_eq!(loaded, AppConfig::default());
+        let mut expected_default = AppConfig::default();
+        expected_default.migrate_legacy_blocks();
+        assert_eq!(loaded, expected_default);
         assert!(cfg_path.exists());
 
         let custom = AppConfig {
@@ -738,6 +839,9 @@ mod tests {
                 paused: "#F59E0B".to_string(),
             },
             integrations: IntegrationsConfig::default(),
+            blocked_domains: Vec::new(),
+            blocked_apps: Vec::new(),
+            block_rules: vec![default_focus_rule_with_targets(LockLevel::Level3, &[], &[])],
         };
         custom.save_to_path(&cfg_path).expect("save custom config");
 
@@ -1079,5 +1183,263 @@ timer_pause_enabled = true
 
         assert_eq!(legacy_with_pause.focus_duration_mins, 30);
         assert!(legacy_with_pause.transition_animations_enabled);
+    }
+
+    #[test]
+    fn legacy_toml_without_block_rules_migrates_idempotently() {
+        let dir = temp_test_dir("legacy_blocks");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+default_lock_level = 2
+blocked_domains = ["https://www.YouTube.com/watch", "reddit.com", "YOUTUBE.com"]
+blocked_apps = ["Discord.exe", " steam ", "discord.exe"]
+"#,
+        )
+        .expect("write legacy config");
+
+        let mut loaded = AppConfig::load_from_path(&path).expect("load and migrate legacy config");
+        assert_eq!(loaded.block_rules.len(), 1);
+        let focus = loaded
+            .default_focus_rule()
+            .expect("default-focus rule created");
+        assert_eq!(focus.id, DEFAULT_FOCUS_RULE_ID);
+        assert_eq!(
+            focus.mode,
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            }
+        );
+        assert_eq!(focus.lock_level, LockLevel::Level2);
+        assert_eq!(focus.domains, vec!["reddit.com", "youtube.com"]);
+        assert_eq!(focus.apps, vec!["discord", "steam"]);
+        assert!(focus.enabled);
+
+        // Calling migrate_legacy_blocks again must be a pure idempotent no-op.
+        loaded.blocked_domains.push("x.com".to_string());
+        loaded.migrate_legacy_blocks();
+        assert_eq!(loaded.block_rules.len(), 1);
+        assert_eq!(
+            loaded.default_focus_rule().expect("still exists").domains,
+            vec!["reddit.com", "youtube.com"]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn all_four_rule_modes_and_pending_unlock_roundtrip_in_toml() {
+        use crate::rules::{PendingUnlock, QuotaSource};
+
+        let cfg = AppConfig {
+            block_rules: vec![
+                default_focus_rule_with_targets(
+                    LockLevel::Level1,
+                    &["reddit.com".to_string()],
+                    &["steam".to_string()],
+                ),
+                BlockRule {
+                    id: "always-gambling".to_string(),
+                    name: "Always Blocked".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Always,
+                    lock_level: LockLevel::Level3,
+                    domains: vec!["bet365.com".to_string()],
+                    apps: vec![],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
+                    pending_unlock: Some(PendingUnlock {
+                        requested_at_utc: 1_700_000_000,
+                        unlocks_at_utc: 1_700_086_400,
+                    }),
+                },
+                BlockRule {
+                    id: "detox-week".to_string(),
+                    name: "Social Detox".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Detox {
+                        ends_at_utc: 1_700_500_000,
+                    },
+                    lock_level: LockLevel::Level3,
+                    domains: vec!["tiktok.com".to_string()],
+                    apps: vec!["tiktok".to_string()],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
+                    pending_unlock: None,
+                },
+                BlockRule {
+                    id: "quota-fixed".to_string(),
+                    name: "Daily Video".to_string(),
+                    enabled: true,
+                    mode: RuleMode::Quota {
+                        source: QuotaSource::DailyFixed {
+                            daily_minutes: 30,
+                            reset_hour: 29, // verifies clamp to 23
+                        },
+                        pass_duration_minutes: 10,
+                        allow_during_breaks: false,
+                    },
+                    lock_level: LockLevel::Level2,
+                    domains: vec!["youtube.com".to_string()],
+                    apps: vec![],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
+                    pending_unlock: None,
+                },
+                BlockRule {
+                    id: "quota-earned".to_string(),
+                    name: "Earned Gaming".to_string(),
+                    enabled: false,
+                    mode: RuleMode::Quota {
+                        source: QuotaSource::EarnedByFocus {
+                            pomodoros_per_reward: 2,
+                            reward_minutes: 15,
+                            daily_cap_minutes: 60,
+                            reset_hour: 4,
+                        },
+                        pass_duration_minutes: 15,
+                        allow_during_breaks: true,
+                    },
+                    lock_level: LockLevel::Level2,
+                    domains: vec![],
+                    apps: vec!["steam".to_string()],
+                    preset_ids: Vec::new(),
+                    excluded_domains: Vec::new(),
+                    excluded_apps: Vec::new(),
+                    pending_unlock: None,
+                },
+            ],
+            ..AppConfig::default()
+        };
+
+        let toml_text = toml::to_string_pretty(&cfg).expect("serialize 4 rule modes");
+        let mut parsed: AppConfig = toml::from_str(&toml_text).expect("parse 4 rule modes");
+        parsed.migrate_legacy_blocks();
+        let parsed = parsed.normalized();
+
+        assert_eq!(parsed.block_rules.len(), 5);
+        assert_eq!(
+            parsed.block_rules[1].pending_unlock,
+            cfg.block_rules[1].pending_unlock
+        );
+        assert_eq!(
+            parsed.block_rules[3].mode,
+            RuleMode::Quota {
+                source: QuotaSource::DailyFixed {
+                    daily_minutes: 30,
+                    reset_hour: 23,
+                },
+                pass_duration_minutes: 10,
+                allow_during_breaks: false,
+            }
+        );
+        assert_eq!(parsed.block_rules[4].mode, cfg.block_rules[4].mode);
+        assert!(!parsed.block_rules[4].enabled);
+    }
+
+    #[test]
+    fn preset_references_and_exceptions_serialize_compactly_and_keep_legacy_toml_compat() {
+        let adult = crate::find_preset("adult").expect("adult preset");
+        let mut rule = crate::build_rule_from_preset(
+            adult,
+            "preset-adult".to_string(),
+            "Adult Guard".to_string(),
+            1_700_000_000,
+        );
+        hyperlock_core::add_rule_exception_domain(&mut rule, "reddit.com");
+
+        let cfg = AppConfig {
+            block_rules: vec![rule],
+            ..AppConfig::default()
+        };
+        let toml_text = toml::to_string_pretty(&cfg).expect("serialize preset rule");
+        assert!(toml_text.contains("preset_ids = [\"adult\"]"));
+        assert!(toml_text.contains("excluded_domains = [\"reddit.com\"]"));
+        assert!(!toml_text.contains("pornhub.com"));
+
+        // Legacy TOML missing preset_ids / excluded_domains / excluded_apps
+        let legacy_toml = r#"
+[[block_rules]]
+id = "legacy-focus"
+name = "Legacy"
+enabled = true
+lock_level = "Level1"
+domains = ["example.com"]
+
+[block_rules.mode]
+type = "during_focus"
+"#;
+        let parsed_legacy: AppConfig = toml::from_str(legacy_toml).expect("parse legacy rule");
+        let parsed_legacy = parsed_legacy.normalized();
+        assert_eq!(parsed_legacy.block_rules.len(), 1);
+        assert!(parsed_legacy.block_rules[0].preset_ids.is_empty());
+        assert!(parsed_legacy.block_rules[0].excluded_domains.is_empty());
+        assert!(parsed_legacy.block_rules[0].excluded_apps.is_empty());
+        assert_eq!(
+            parsed_legacy.block_rules[0].mode,
+            RuleMode::DuringFocus {
+                include_breaks: false,
+            }
+        );
+
+        let mut break_focus_cfg = parsed_legacy;
+        break_focus_cfg.block_rules[0].mode = RuleMode::DuringFocus {
+            include_breaks: true,
+        };
+        let encoded = toml::to_string_pretty(&break_focus_cfg).expect("serialize include_breaks");
+        let reparsed: AppConfig = toml::from_str(&encoded).expect("roundtrip include_breaks");
+        assert_eq!(
+            reparsed.block_rules[0].mode,
+            RuleMode::DuringFocus {
+                include_breaks: true,
+            }
+        );
+    }
+
+    #[test]
+    fn load_absorbs_redundant_manual_targets_covered_by_presets_while_preserving_custom_entries() {
+        let dir = temp_test_dir("prune_preset_overlap");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+[[block_rules]]
+id = "adult-rule"
+name = "Adult"
+enabled = true
+lock_level = "Level3"
+preset_ids = ["adult"]
+domains = ["pornhub.com", "https://www.Custom-Filter.org/path", "PORNHUB.COM"]
+
+[block_rules.mode]
+type = "always"
+"#,
+        )
+        .expect("write config with overlapping manual domain");
+
+        let (loaded, pruned) =
+            AppConfig::load_from_path_with_prune_flag(&path).expect("load and prune config");
+        assert!(pruned);
+        assert_eq!(loaded.block_rules.len(), 1);
+        let rule = &loaded.block_rules[0];
+        assert_eq!(rule.domains, vec!["custom-filter.org".to_string()]);
+        assert_eq!(rule.preset_ids, vec!["adult".to_string()]);
+
+        let resolved = hyperlock_core::resolve_rule_targets(rule);
+        assert!(resolved.domains.contains("pornhub.com"));
+        assert!(resolved.domains.contains("custom-filter.org"));
+
+        // Saving and reloading reports no further changes (pruned == false)
+        loaded.save_to_path(&path).expect("save pruned config");
+        let (reloaded, pruned_again) =
+            AppConfig::load_from_path_with_prune_flag(&path).expect("reload clean config");
+        assert!(!pruned_again);
+        assert_eq!(reloaded.block_rules[0].domains, rule.domains);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

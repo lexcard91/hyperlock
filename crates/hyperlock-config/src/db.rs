@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use hyperlock_core::{ActivePass, RuleQuotaState};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -174,6 +176,19 @@ impl Database {
                 bypassed INTEGER NOT NULL CHECK (bypassed IN (0, 1)),
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS rule_quota_state (
+                rule_id TEXT PRIMARY KEY,
+                cycle_start_utc INTEGER NOT NULL,
+                completed_focus_cycles INTEGER NOT NULL,
+                consumed_secs INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS active_passes (
+                rule_id TEXT PRIMARY KEY,
+                started_at_utc INTEGER NOT NULL,
+                expires_at_utc INTEGER NOT NULL
             );
             "#,
         )?;
@@ -567,6 +582,120 @@ impl Database {
         }
         Ok(logs)
     }
+
+    pub fn load_quota_states(&self) -> Result<HashMap<String, RuleQuotaState>, ConfigError> {
+        let mut stmt = self.conn.prepare(
+            r#"
+            SELECT rule_id, cycle_start_utc, completed_focus_cycles, consumed_secs
+            FROM rule_quota_state
+            "#,
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+
+        let mut map = HashMap::new();
+        for item in rows {
+            let (rule_id, cycle_start_utc, cycles_raw, consumed_raw) = item?;
+            let completed_focus_cycles = u32::try_from(cycles_raw.max(0)).unwrap_or(u32::MAX);
+            let consumed_secs = u32::try_from(consumed_raw.max(0)).unwrap_or(u32::MAX);
+            map.insert(
+                rule_id.clone(),
+                RuleQuotaState {
+                    rule_id,
+                    cycle_start_utc,
+                    completed_focus_cycles,
+                    consumed_secs,
+                },
+            );
+        }
+        Ok(map)
+    }
+
+    pub fn upsert_quota_state(&self, state: &RuleQuotaState) -> Result<(), ConfigError> {
+        self.conn.execute(
+            r#"
+            INSERT INTO rule_quota_state (
+                rule_id, cycle_start_utc, completed_focus_cycles, consumed_secs
+            )
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(rule_id) DO UPDATE SET
+                cycle_start_utc = excluded.cycle_start_utc,
+                completed_focus_cycles = excluded.completed_focus_cycles,
+                consumed_secs = excluded.consumed_secs
+            "#,
+            params![
+                state.rule_id,
+                state.cycle_start_utc,
+                i64::from(state.completed_focus_cycles),
+                i64::from(state.consumed_secs),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_quota_state(&self, rule_id: &str) -> Result<(), ConfigError> {
+        self.conn.execute(
+            "DELETE FROM rule_quota_state WHERE rule_id = ?1",
+            params![rule_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_active_passes(&self) -> Result<Vec<ActivePass>, ConfigError> {
+        let mut stmt = self.conn.prepare(
+            r#"
+            SELECT rule_id, started_at_utc, expires_at_utc
+            FROM active_passes
+            ORDER BY expires_at_utc ASC
+            "#,
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(ActivePass {
+                rule_id: row.get(0)?,
+                started_at_utc: row.get(1)?,
+                expires_at_utc: row.get(2)?,
+            })
+        })?;
+
+        let mut passes = Vec::new();
+        for item in rows {
+            passes.push(item?);
+        }
+        Ok(passes)
+    }
+
+    pub fn upsert_active_pass(&self, pass: &ActivePass) -> Result<(), ConfigError> {
+        self.conn.execute(
+            r#"
+            INSERT INTO active_passes (rule_id, started_at_utc, expires_at_utc)
+            VALUES (?1, ?2, ?3)
+            ON CONFLICT(rule_id) DO UPDATE SET
+                started_at_utc = excluded.started_at_utc,
+                expires_at_utc = excluded.expires_at_utc
+            "#,
+            params![pass.rule_id, pass.started_at_utc, pass.expires_at_utc],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_active_pass(&self, rule_id: &str) -> Result<(), ConfigError> {
+        self.conn.execute(
+            "DELETE FROM active_passes WHERE rule_id = ?1",
+            params![rule_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_active_passes(&self) -> Result<(), ConfigError> {
+        self.conn.execute("DELETE FROM active_passes", [])?;
+        Ok(())
+    }
 }
 
 pub fn default_db_path() -> Result<PathBuf, ConfigError> {
@@ -719,5 +848,67 @@ mod tests {
 
         drop(db);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn operational_quota_state_and_active_passes_roundtrip_without_history() {
+        let db = Database::open_in_memory().expect("open in-memory db");
+
+        let s1 = RuleQuotaState {
+            rule_id: "yt-quota".to_string(),
+            cycle_start_utc: 1_700_000_000,
+            completed_focus_cycles: 2,
+            consumed_secs: 600,
+        };
+        db.upsert_quota_state(&s1).expect("upsert initial quota");
+
+        let loaded = db.load_quota_states().expect("load quota states");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded["yt-quota"], s1);
+
+        // Upsert on cycle rollover overwrites strictly in place (still 1 row, zero history).
+        let s1_rollover = RuleQuotaState {
+            rule_id: "yt-quota".to_string(),
+            cycle_start_utc: 1_700_086_400,
+            completed_focus_cycles: 0,
+            consumed_secs: 0,
+        };
+        db.upsert_quota_state(&s1_rollover)
+            .expect("overwrite on rollover");
+        let loaded2 = db.load_quota_states().expect("reload quota states");
+        assert_eq!(loaded2.len(), 1);
+        assert_eq!(loaded2["yt-quota"], s1_rollover);
+
+        db.delete_quota_state("yt-quota")
+            .expect("delete quota state");
+        assert!(db.load_quota_states().expect("empty").is_empty());
+
+        // Active passes upsert / startup expired cleanup / delete / clear
+        let expired_pass = ActivePass {
+            rule_id: "yt-quota".to_string(),
+            started_at_utc: 1_700_000_000,
+            expires_at_utc: 1_700_000_600,
+        };
+        let live_pass = ActivePass {
+            rule_id: "reddit-quota".to_string(),
+            started_at_utc: 1_700_000_500,
+            expires_at_utc: 1_700_001_100,
+        };
+        db.upsert_active_pass(&expired_pass).expect("upsert p1");
+        db.upsert_active_pass(&live_pass).expect("upsert p2");
+
+        let mut loaded_passes = db.load_active_passes().expect("load passes");
+        assert_eq!(loaded_passes.len(), 2);
+
+        let expired_ids = hyperlock_core::prune_expired_passes(&mut loaded_passes, 1_700_000_700);
+        assert_eq!(expired_ids, vec!["yt-quota".to_string()]);
+        for id in &expired_ids {
+            db.delete_active_pass(id).expect("delete expired pass");
+        }
+        let remaining = db.load_active_passes().expect("remaining passes");
+        assert_eq!(remaining, vec![live_pass]);
+
+        db.clear_active_passes().expect("clear all active passes");
+        assert!(db.load_active_passes().expect("empty").is_empty());
     }
 }

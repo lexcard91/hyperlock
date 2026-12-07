@@ -52,10 +52,11 @@ impl BlockerEngine {
                     RuleKind::Domain => normalize_domain(&rule.pattern)?,
                     RuleKind::App => {
                         let trimmed = rule.pattern.trim().to_lowercase();
-                        if trimmed.is_empty() {
+                        let stripped = strip_exe_suffix(&trimmed);
+                        if stripped.is_empty() {
                             return None;
                         }
-                        trimmed
+                        stripped.to_string()
                     }
                 };
                 Some(BlockRule {
@@ -88,25 +89,34 @@ impl BlockerEngine {
             return false;
         };
 
-        let in_allowlist = self.rules.iter().any(|rule| {
+        // Level 1 (Deny > Allow): explicit blacklist blocks always win regardless of allowlist/level.
+        let in_blacklist = self.rules.iter().any(|rule| {
             rule.kind == RuleKind::Domain
-                && rule.mode == RuleMode::Allowlist
+                && rule.mode == RuleMode::Blacklist
                 && domain_matches(&normalized, &rule.pattern)
         });
-
-        match lock_level {
-            LockLevel::Level1 | LockLevel::Level2 => {
-                if in_allowlist {
-                    return false;
-                }
-                self.rules.iter().any(|rule| {
-                    rule.kind == RuleKind::Domain
-                        && rule.mode == RuleMode::Blacklist
-                        && domain_matches(&normalized, &rule.pattern)
-                })
-            }
-            LockLevel::Level3 => !in_allowlist,
+        if in_blacklist {
+            return true;
         }
+
+        // Level 2 & Level 3: only L3 vault enforces the strict allowlist on remaining domains.
+        match lock_level {
+            LockLevel::Level1 | LockLevel::Level2 => false,
+            LockLevel::Level3 => !self.rules.iter().any(|rule| {
+                rule.kind == RuleKind::Domain
+                    && rule.mode == RuleMode::Allowlist
+                    && domain_matches(&normalized, &rule.pattern)
+            }),
+        }
+    }
+
+    pub fn is_window_allowlisted(&self, app_name: &str, window_title: &str) -> bool {
+        let app_lower = app_name.trim().to_lowercase();
+        let title_lower = window_title.trim().to_lowercase();
+        self.rules
+            .iter()
+            .filter(|r| r.mode == RuleMode::Allowlist)
+            .any(|r| rule_matches_window(r, &app_lower, &title_lower))
     }
 
     pub fn evaluate_window(
@@ -123,39 +133,29 @@ impl BlockerEngine {
             return BlockDecision::Allowed;
         }
 
-        let allow_match = self
+        // Level 1 (Deny > Allow): check explicit blacklist blocks BEFORE consulting any allowlist.
+        if let Some(rule) = self
             .rules
             .iter()
-            .filter(|r| r.mode == RuleMode::Allowlist)
-            .find(|r| rule_matches_window(r, &app_lower, &title_lower));
+            .filter(|r| r.mode == RuleMode::Blacklist)
+            .find(|r| rule_matches_window(r, &app_lower, &title_lower))
+        {
+            let target = if !app_name.trim().is_empty() {
+                app_name.trim().to_string()
+            } else {
+                rule.pattern.clone()
+            };
+            return BlockDecision::Blocked {
+                matched_pattern: Some(rule.pattern.clone()),
+                target,
+            };
+        }
 
+        // Level 2 & Level 3: L3 vault applies allowlist only to targets not explicitly denied.
         match lock_level {
-            LockLevel::Level1 | LockLevel::Level2 => {
-                if allow_match.is_some() {
-                    return BlockDecision::Allowed;
-                }
-
-                if let Some(rule) = self
-                    .rules
-                    .iter()
-                    .filter(|r| r.mode == RuleMode::Blacklist)
-                    .find(|r| rule_matches_window(r, &app_lower, &title_lower))
-                {
-                    let target = if !app_name.trim().is_empty() {
-                        app_name.trim().to_string()
-                    } else {
-                        rule.pattern.clone()
-                    };
-                    BlockDecision::Blocked {
-                        matched_pattern: Some(rule.pattern.clone()),
-                        target,
-                    }
-                } else {
-                    BlockDecision::Allowed
-                }
-            }
+            LockLevel::Level1 | LockLevel::Level2 => BlockDecision::Allowed,
             LockLevel::Level3 => {
-                if allow_match.is_some() {
+                if self.is_window_allowlisted(app_name, window_title) {
                     BlockDecision::Allowed
                 } else {
                     let target = if !app_name.trim().is_empty() {
@@ -236,16 +236,27 @@ fn domain_matches(candidate: &str, rule_domain: &str) -> bool {
     candidate == rule_domain || candidate.ends_with(&format!(".{rule_domain}"))
 }
 
+pub(crate) fn strip_exe_suffix(value: &str) -> &str {
+    value.strip_suffix(".exe").unwrap_or(value)
+}
+
 fn rule_matches_window(rule: &BlockRule, app_lower: &str, title_lower: &str) -> bool {
     match rule.kind {
-        RuleKind::App => app_lower.contains(&rule.pattern) || title_lower.contains(&rule.pattern),
+        RuleKind::App => {
+            let pat_stem = strip_exe_suffix(&rule.pattern);
+            let app_stem = strip_exe_suffix(app_lower);
+            !pat_stem.is_empty()
+                && (app_stem.contains(pat_stem)
+                    || app_lower.contains(pat_stem)
+                    || contains_token(title_lower, pat_stem))
+        }
         RuleKind::Domain => {
             contains_token(title_lower, &rule.pattern) || contains_token(app_lower, &rule.pattern)
         }
     }
 }
 
-fn contains_token(haystack: &str, needle: &str) -> bool {
+pub(crate) fn contains_token(haystack: &str, needle: &str) -> bool {
     if needle.is_empty() {
         return false;
     }
@@ -368,6 +379,44 @@ mod tests {
             engine.evaluate_window("hyperlock", "Focus Cockpit", LockLevel::Level3),
             BlockDecision::Allowed
         );
+    }
+
+    #[test]
+    fn explicit_blacklist_overrides_allowlist_across_all_lock_levels() {
+        let overlapping = BlockerEngine::new(vec![
+            BlockRule {
+                kind: RuleKind::App,
+                pattern: "discord.exe".to_string(),
+                mode: RuleMode::Blacklist,
+            },
+            BlockRule {
+                kind: RuleKind::App,
+                pattern: "discord".to_string(),
+                mode: RuleMode::Allowlist,
+            },
+            BlockRule {
+                kind: RuleKind::Domain,
+                pattern: "youtube.com".to_string(),
+                mode: RuleMode::Blacklist,
+            },
+            BlockRule {
+                kind: RuleKind::Domain,
+                pattern: "youtube.com".to_string(),
+                mode: RuleMode::Allowlist,
+            },
+        ]);
+
+        for level in [LockLevel::Level1, LockLevel::Level2, LockLevel::Level3] {
+            assert!(overlapping.is_domain_blocked("youtube.com", level));
+            assert!(matches!(
+                overlapping.evaluate_window("Discord", "General", level),
+                BlockDecision::Blocked { .. }
+            ));
+            assert!(matches!(
+                overlapping.evaluate_window("Discord.exe", "General", level),
+                BlockDecision::Blocked { .. }
+            ));
+        }
     }
 
     #[test]

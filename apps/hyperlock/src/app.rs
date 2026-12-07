@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,34 +13,53 @@ use iced::{clipboard, window, Color, Element, Point, Size, Subscription, Task};
 use uuid::Uuid;
 
 use hyperlock_config::{
-    default_config_path, default_db_path, validate_webhook_url, AppConfig, BlockRuleRecord,
-    BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference, ListMode,
-    NewBlockRule, NewFrictionLog, RuleType, SessionRecord, StatePalette, StrictBreakBehavior,
-    ThemePreference,
+    default_config_path, default_db_path, find_preset, validate_webhook_url, AppConfig,
+    BlockRuleRecord, BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference,
+    ListMode, NewBlockRule, NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord,
+    StatePalette, StrictBreakBehavior, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
 };
 use hyperlock_core::{
-    append_note, default_brain_dump_path, BlockDecision, BlockRule, BlockerEngine, EndOfFocusMode,
-    EventPayload, EventSink, HyperlockEvent, LockLevel, MultiEventSink, RuleKind, RuleMode,
-    StrictBreakBehavior as CoreStrictBreakBehavior, TimerCommand, TimerConfig, TimerEngine,
-    TimerEvent, TimerState,
+    add_rule_exception_app, add_rule_exception_domain, append_note, attach_preset_to_rule,
+    cancel_l3_unlock, compute_effective_block_set, compute_persistent_block_set,
+    compute_quota_cycle_start, default_brain_dump_path, detach_preset_from_rule,
+    evaluate_rule_mutation, evaluate_window_with_effective_blocks, expire_finished_detox_rules,
+    find_allowlist_conflicts, normalize_app_target, normalize_domain_target, prune_expired_passes,
+    quota_reset_hour, record_completed_focus_cycle, remove_rule_exception_app,
+    remove_rule_exception_domain, request_l3_unlock, revoke_disallowed_passes_for_break,
+    revoke_pass, revoke_passes_for_focus, rollover_all_quota_states, start_pass,
+    validate_exception_addition, ActivePass, BlockDecision, BlockRule, BlockerEngine,
+    EffectiveBlockSet, EndOfFocusMode, EvaluationContext, EventPayload, EventSink,
+    ExceptionAddCheck, GuardDecision, HyperlockEvent, LockLevel, MultiEventSink, PassError,
+    RuleKind, RuleMode, RuleMutation, RuleQuotaState,
+    StrictBreakBehavior as CoreStrictBreakBehavior, TargetKind, TimerCommand, TimerConfig,
+    TimerEngine, TimerEvent, TimerState,
 };
 use hyperlock_platform::{
     anchor_point_in_monitor, classify_presence, default_platform_provider, open_path_in_os,
-    open_url_in_os, recover_orphaned_hosts_if_present, resolve_bubble_placement,
-    resolve_startup_position, select_target_monitor, ActiveLockGuard, ChimeKind, OpenAppInfo,
-    PlatformProvider, ServiceStatus, UserPresence,
+    open_url_in_os, resolve_bubble_placement, resolve_startup_position, select_target_monitor,
+    ActiveLockGuard, ChimeKind, OpenAppInfo, PlatformProvider, ServiceStatus, UserPresence,
 };
 
+use crate::blocking_ui::{
+    apply_target_batch_to_rule, build_tray_quota_items, classify_rule_edit_mutation,
+    effective_remaining_quota_secs, format_detox_remaining, format_target_batch_notice,
+    EditorQuotaSourceKind, PendingRatchetAction, RatchetModalKind, RatchetModalState,
+    RuleEditorDraft, RuleModeKind, TargetBatchReport,
+};
 use crate::diagnostics::{
     build_github_feedback_url, default_log_path, format_diagnostic_report, log_diagnostic,
     read_recent_logs,
 };
-use crate::i18n::{fmt_focus_done_body, strings, Lang};
+use crate::i18n::{
+    fmt_allowlist_conflict_notice, fmt_exception_added_notice, fmt_exception_removed_notice,
+    fmt_focus_done_body, fmt_guard_deny_reason, fmt_pass_ended_notice, fmt_pass_error_notice,
+    fmt_pass_started_notice, fmt_preset_attached_notice, fmt_preset_detached_notice, strings, Lang,
+};
 use crate::mqtt::{MqttBridgeEvent, MqttCommand, MqttConnectionState, MqttSink};
-use crate::rules_io::{format_rules_csv, parse_rules_text, QuickPack};
+use crate::rules_io::{format_rules_csv, parse_rules_text};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::{ThemePalette, STRICT_WARNING_AMBER};
 use crate::updater::{
@@ -212,17 +232,11 @@ pub enum Message {
     SaveHotkeyConfig,
     ResetDefaults,
     NewRuleKindChanged(RuleKind),
-    NewRuleModeChanged(RuleMode),
     NewRulePatternChanged(String),
     AddRule,
-    AddQuickRule(RuleKind, String),
-    ApplyQuickPack(QuickPack),
     DeleteRule(String),
     RefreshOpenWindows,
     OpenWindowsRefreshed(Vec<OpenAppInfo>),
-    ImportRules,
-    RulesImported(Result<Option<String>, String>),
-    ExportRules,
     RulesExported(Result<Option<PathBuf>, String>),
     CheckForUpdates,
     UpdatesChecked(UpdateStatus),
@@ -249,6 +263,58 @@ pub enum Message {
     DragSettleCheck(u64),
     SnapAnimationStep(u64, u8),
     PresenceSampled(UserPresence),
+    StartQuotaPass(String),
+    EndQuotaPass(String),
+    BlockingMaintenanceTick,
+    ToggleRuleExpanded(String),
+    ToggleRuleEnabled(String, bool),
+    DeleteBlockRule(String),
+    ExtendDetoxRule24h(String),
+    DismissBlocksNotice,
+    OpenCreateRuleEditor,
+    OpenEditRuleEditor(String),
+    CloseRuleEditor,
+    EditorNameChanged(String),
+    EditorModeChanged(RuleModeKind),
+    EditorLockLevelChanged(LockLevel),
+    EditorDetoxHoursChanged(String),
+    EditorDetoxPreset(u32),
+    EditorQuotaSourceChanged(EditorQuotaSourceKind),
+    EditorQuotaDailyMinsChanged(String),
+    EditorQuotaPomodorosChanged(String),
+    EditorQuotaRewardMinsChanged(String),
+    EditorQuotaCapMinsChanged(String),
+    EditorQuotaPassMinsChanged(String),
+    EditorQuotaResetHourChanged(String),
+    EditorQuotaAllowBreaksToggled(bool),
+    EditorFocusIncludeBreaksToggled(bool),
+    EditorInitialDomainsChanged(String),
+    EditorInitialAppsChanged(String),
+    EditorTogglePreset(&'static str),
+    SaveRuleEditor,
+    RuleTargetKindChanged(RuleKind),
+    RuleTargetInputChanged(String),
+    AddTargetsToRule(String),
+    AddSingleAppToRule(String, String),
+    AttachPresetToRule(String, &'static str),
+    DetachPresetFromRule(String, String),
+    RuleExceptionKindChanged(RuleKind),
+    RuleExceptionInputChanged(String),
+    AddExceptionToRule(String),
+    RemoveExceptionFromRule(String, RuleKind, String),
+    RuleDomainFilterChanged(String),
+    ToggleRuleShowAllDomains,
+    RemoveTargetFromRule(String, RuleKind, String),
+    ImportTargetsToRule(String),
+    RuleTargetsImported(String, Result<Option<String>, String>),
+    ExportRuleTargets(String),
+    RatchetPhraseChanged(String),
+    RatchetPasteBlocked,
+    RatchetConfirm,
+    RatchetRequestL3Unlock,
+    RatchetCancelL3Unlock(String),
+    RatchetDismiss,
+    DismissAllowlistNotice,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -320,8 +386,8 @@ pub struct HyperlockApp {
     pub manual_hotkey_edit: bool,
 
     pub new_rule_kind: RuleKind,
-    pub new_rule_mode: RuleMode,
     pub new_rule_pattern: String,
+    pub allowlist_conflict_notice: Option<String>,
 
     pub open_windows: Vec<OpenAppInfo>,
     pub refreshing_open_windows: bool,
@@ -346,6 +412,18 @@ pub struct HyperlockApp {
     pub mqtt_connection_state: MqttConnectionState,
     pub mqtt_port_input: String,
     pub mqtt_test_status: WebhookTestStatus,
+    pub quota_states: HashMap<String, RuleQuotaState>,
+    pub active_passes: Vec<ActivePass>,
+    pub expanded_rule_id: Option<String>,
+    pub rule_editor: Option<RuleEditorDraft>,
+    pub ratchet_modal: Option<RatchetModalState>,
+    pub blocks_notice: Option<String>,
+    pub rule_target_kind: RuleKind,
+    pub rule_target_input: String,
+    pub rule_exception_kind: RuleKind,
+    pub rule_exception_input: String,
+    pub rule_domain_filter: String,
+    pub rule_show_all_domains: bool,
 }
 
 impl HyperlockApp {
@@ -356,11 +434,13 @@ impl HyperlockApp {
     ) -> (Self, Task<Message>) {
         let mut status_banner: Option<String> = None;
 
-        let config = match AppConfig::load_or_init() {
-            Ok(cfg) => cfg,
+        let (mut config, mut config_dirty) = match AppConfig::load_or_init_with_prune_flag() {
+            Ok(pair) => pair,
             Err(err) => {
                 status_banner = Some(format!("Config por defecto ({err})"));
-                AppConfig::default()
+                let mut fallback = AppConfig::default();
+                fallback.migrate_legacy_blocks();
+                (fallback, false)
             }
         };
 
@@ -378,6 +458,46 @@ impl HyperlockApp {
         let rules = map_db_rules(&db_rules);
         let blocker = BlockerEngine::new(rules.clone());
 
+        let default_lock =
+            LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
+        let should_seed_from_db = config
+            .default_focus_rule()
+            .is_some_and(|r| r.domains.is_empty() && r.apps.is_empty())
+            && !db_rules.is_empty();
+        if should_seed_from_db {
+            let (domains, apps) = extract_blacklist_targets(&db_rules);
+            if !domains.is_empty() || !apps.is_empty() {
+                config.sync_default_focus_targets(&domains, &apps, default_lock);
+                config_dirty = true;
+            }
+        }
+        let now_utc = now_utc_secs();
+        let local_offset = local_utc_offset_secs();
+        if !expire_finished_detox_rules(&mut config.block_rules, now_utc).is_empty() {
+            config_dirty = true;
+        }
+        if config_dirty {
+            let _ = config.save();
+        }
+
+        let mut quota_states = db.load_quota_states().unwrap_or_default();
+        let mut active_passes = db.load_active_passes().unwrap_or_default();
+        let expired_startup_passes = prune_expired_passes(&mut active_passes, now_utc);
+        for id in &expired_startup_passes {
+            let _ = db.delete_active_pass(id);
+        }
+        let rolled_startup = rollover_all_quota_states(
+            &config.block_rules,
+            &mut quota_states,
+            now_utc,
+            local_offset,
+        );
+        for id in &rolled_startup {
+            if let Some(st) = quota_states.get(id) {
+                let _ = db.upsert_quota_state(st);
+            }
+        }
+
         let webhook_sink = Arc::new(WebhookSink::new(config.integrations.webhook.clone()));
         let mqtt_sink = Arc::new(MqttSink::new(config.integrations.mqtt.clone()));
         let mqtt_connection_state = mqtt_sink.connection_state();
@@ -386,8 +506,6 @@ impl HyperlockApp {
             Arc::clone(&webhook_sink) as Arc<dyn EventSink>,
             Arc::clone(&mqtt_sink) as Arc<dyn EventSink>,
         ]));
-        let default_lock =
-            LockLevel::try_from(config.default_lock_level).unwrap_or(LockLevel::Level1);
         let timer = TimerEngine::new(timer_config_from_app(&config), default_lock)
             .with_event_sink(Arc::clone(&event_sink) as Arc<dyn EventSink>);
 
@@ -405,9 +523,16 @@ impl HyperlockApp {
         );
 
         let lock_guard = Arc::new(ActiveLockGuard::new(platform.clone()));
+        lock_guard.set_persistent_rules(config.block_rules.clone());
         if let Err(err) = ActiveLockGuard::install_ctrlc_handler(&lock_guard) {
             status_banner = Some(err);
         }
+
+        let startup_effective = compute_effective_block_set(
+            &config.block_rules,
+            &EvaluationContext::idle(now_utc),
+            &active_passes,
+        );
 
         let quick_preset = QuickPreset::from_mins(config.focus_duration_mins);
         let selected_focus_mins = config.focus_duration_mins;
@@ -458,8 +583,8 @@ impl HyperlockApp {
             capturing_hotkey: false,
             manual_hotkey_edit: false,
             new_rule_kind: RuleKind::Domain,
-            new_rule_mode: RuleMode::Blacklist,
             new_rule_pattern: String::new(),
+            allowlist_conflict_notice: None,
             open_windows: Vec::new(),
             refreshing_open_windows: false,
             service_status: ServiceStatus::NotInstalled,
@@ -483,12 +608,26 @@ impl HyperlockApp {
             mqtt_connection_state,
             mqtt_port_input,
             mqtt_test_status: WebhookTestStatus::Idle,
+            quota_states,
+            active_passes,
+            expanded_rule_id: None,
+            rule_editor: None,
+            ratchet_modal: None,
+            blocks_notice: None,
+            rule_target_kind: RuleKind::Domain,
+            rule_target_input: String::new(),
+            rule_exception_kind: RuleKind::Domain,
+            rule_exception_input: String::new(),
+            rule_domain_filter: String::new(),
+            rule_show_all_domains: false,
         };
 
+        app.sync_tray_quota_menu();
         let open_task = app.open_bubble_window();
         let update_task = spawn_update_check();
         let service_task = spawn_service_status_check(Arc::clone(&app.platform));
-        let hosts_recovery_task = spawn_orphaned_hosts_recovery();
+        let hosts_recovery_task =
+            spawn_startup_reconcile(Arc::clone(&app.lock_guard), startup_effective);
         (
             app,
             Task::batch([open_task, update_task, service_task, hosts_recovery_task]),
@@ -549,9 +688,54 @@ impl HyperlockApp {
         }
     }
 
+    fn should_watch_windows(&self) -> bool {
+        if self.timer.is_lock_active() {
+            return true;
+        }
+        let now_utc = now_utc_secs();
+        let has_active_detox = self.config.block_rules.iter().any(|r| {
+            r.enabled
+                && matches!(
+                    r.mode,
+                    BlockingRuleMode::Detox { ends_at_utc } if now_utc < ends_at_utc
+                )
+        });
+        if !self.active_passes.is_empty() || has_active_detox {
+            return true;
+        }
+        let effective = compute_effective_block_set(
+            &self.config.block_rules,
+            &self.evaluation_context(),
+            &self.active_passes,
+        );
+        !effective.apps.is_empty()
+    }
+
+    fn has_blocking_maintenance(&self) -> bool {
+        if !self.active_passes.is_empty() {
+            return true;
+        }
+        self.config.block_rules.iter().any(|r| {
+            r.enabled
+                && matches!(
+                    r.mode,
+                    BlockingRuleMode::Detox { .. } | BlockingRuleMode::Quota { .. }
+                )
+        })
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
+        let has_l2_friction = matches!(
+            self.ratchet_modal.as_ref().map(|m| &m.kind),
+            Some(RatchetModalKind::FrictionL2 { .. })
+        );
+        let configurator_live_tick = self.configurator_window.is_some()
+            && (has_l2_friction
+                || (self.config_tab == ConfigTab::Blocks && !self.active_passes.is_empty()));
         build_subscriptions(
-            self.timer.is_lock_active(),
+            self.should_watch_windows(),
+            self.has_blocking_maintenance(),
+            configurator_live_tick,
             self.capturing_hotkey,
             self.active_transition.is_some(),
         )
@@ -625,6 +809,11 @@ impl HyperlockApp {
             Message::SelectLockLevel(level) => {
                 self.timer.set_lock_level(level);
                 self.config.default_lock_level = level.as_u8();
+                if let Some(rule) = self.config.default_focus_rule_mut() {
+                    rule.lock_level = level;
+                }
+                self.lock_guard
+                    .set_persistent_rules(self.config.block_rules.clone());
                 let _ = self.config.save();
                 Task::none()
             }
@@ -665,6 +854,7 @@ impl HyperlockApp {
                     self.strict_reminder_notice_until = None;
                     self.flow_nudge_notice_until = None;
                     self.last_presence = UserPresence::Active;
+                    self.revoke_passes_disallowed_for_break();
                     return self.release_locks_and_close_friction();
                 }
                 Task::none()
@@ -676,6 +866,7 @@ impl HyperlockApp {
                 self.timer.handle(TimerCommand::ContinueFlow);
                 self.evaluate_transition(&prev_state);
                 self.bubble_hovered = false;
+                self.revoke_all_passes_for_focus();
                 Task::none()
             }
             Message::SkipBreak => {
@@ -843,7 +1034,7 @@ impl HyperlockApp {
                 self.config.theme = pref;
                 let _ = self.config.save();
                 self.refresh_palette();
-                self.reapply_open_windows_vibrancy()
+                Task::none()
             }
             Message::ConfigLanguageChanged(pref) => {
                 self.config.language = pref;
@@ -851,6 +1042,7 @@ impl HyperlockApp {
                 if let Some(handles) = &self.tray_handles {
                     handles.apply_lang(self.lang());
                 }
+                self.sync_tray_quota_menu();
                 Task::none()
             }
             Message::ConfigStatePaletteChanged(pal) => {
@@ -1142,58 +1334,53 @@ impl HyperlockApp {
                 self.new_rule_kind = kind;
                 Task::none()
             }
-            Message::NewRuleModeChanged(mode) => {
-                self.new_rule_mode = mode;
-                Task::none()
-            }
             Message::NewRulePatternChanged(pat) => {
                 self.new_rule_pattern = pat;
                 Task::none()
             }
             Message::AddRule => {
                 let raw = self.new_rule_pattern.trim().to_string();
-                if !raw.is_empty() {
-                    if let Err(err) = self.insert_rule(self.new_rule_kind, &raw, self.new_rule_mode)
-                    {
+                let kind = self.new_rule_kind;
+                let normalized_opt = match kind {
+                    RuleKind::App => normalize_app_target(&raw),
+                    RuleKind::Domain => normalize_domain_target(&raw),
+                };
+                if let Some(clean_target) = normalized_opt {
+                    if let Err(err) = self.insert_rule(kind, &clean_target, RuleMode::Allowlist) {
                         self.set_status_banner(format!("Regla inválida: {err}"));
                     } else {
                         self.new_rule_pattern.clear();
                         self.reload_rules();
+                        let conflicts = find_allowlist_conflicts(
+                            kind,
+                            &clean_target,
+                            &self.config.block_rules,
+                            now_utc_secs(),
+                        );
+                        if !conflicts.is_empty() {
+                            let notice = fmt_allowlist_conflict_notice(
+                                self.lang(),
+                                &clean_target,
+                                &conflicts,
+                            );
+                            self.allowlist_conflict_notice = Some(notice.clone());
+                            self.set_status_banner(notice);
+                        } else {
+                            self.allowlist_conflict_notice = None;
+                        }
+                        return self.reconcile_effective_blocks();
                     }
                 }
-                Task::none()
-            }
-            Message::AddQuickRule(kind, pattern) => {
-                if let Err(err) = self.insert_rule(kind, &pattern, self.new_rule_mode) {
-                    self.set_status_banner(format!("No se pudo agregar: {err}"));
-                } else {
-                    self.reload_rules();
-                    self.set_status_banner(format!("Agregado: {pattern}"));
-                }
-                Task::none()
-            }
-            Message::ApplyQuickPack(pack) => {
-                let mut added = 0usize;
-                for (kind, pattern) in pack.entries() {
-                    let already_present = self.rules.iter().any(|r| {
-                        r.kind == *kind
-                            && r.mode == self.new_rule_mode
-                            && r.pattern.eq_ignore_ascii_case(pattern)
-                    });
-                    if !already_present
-                        && self.insert_rule(*kind, pattern, self.new_rule_mode).is_ok()
-                    {
-                        added += 1;
-                    }
-                }
-                self.reload_rules();
-                let lang = self.lang();
-                self.set_status_banner(format!("{}: +{added}", pack.label_for(lang)));
                 Task::none()
             }
             Message::DeleteRule(pattern) => {
                 let _ = self.db.delete_block_rule_by_pattern(&pattern);
+                self.allowlist_conflict_notice = None;
                 self.reload_rules();
+                self.reconcile_effective_blocks()
+            }
+            Message::DismissAllowlistNotice => {
+                self.allowlist_conflict_notice = None;
                 Task::none()
             }
             Message::RefreshOpenWindows => self.spawn_refresh_open_windows(),
@@ -1201,81 +1388,6 @@ impl HyperlockApp {
                 self.refreshing_open_windows = false;
                 self.open_windows = apps;
                 Task::none()
-            }
-            Message::ImportRules => Task::perform(
-                async {
-                    match tokio::task::spawn_blocking(move || {
-                        let picked = rfd::FileDialog::new()
-                            .add_filter("Rules", &["txt", "csv"])
-                            .pick_file();
-                        let Some(path) = picked else {
-                            return Ok(None);
-                        };
-                        fs::read_to_string(&path)
-                            .map(Some)
-                            .map_err(|e| format!("{e}"))
-                    })
-                    .await
-                    {
-                        Ok(res) => res,
-                        Err(e) => Err(format!("{e}")),
-                    }
-                },
-                Message::RulesImported,
-            ),
-            Message::RulesImported(res) => {
-                match res {
-                    Ok(Some(raw)) => {
-                        let entries =
-                            parse_rules_text(&raw, self.new_rule_kind, self.new_rule_mode);
-                        let mut imported = 0usize;
-                        for (kind, pat, mode) in entries {
-                            let exists = self.rules.iter().any(|r| {
-                                r.kind == kind
-                                    && r.mode == mode
-                                    && r.pattern.eq_ignore_ascii_case(&pat)
-                            });
-                            if !exists && self.insert_rule(kind, &pat, mode).is_ok() {
-                                imported += 1;
-                            }
-                        }
-                        self.reload_rules();
-                        if imported == 0 {
-                            self.set_status_banner(strings(self.lang()).banner_import_empty);
-                        } else {
-                            self.set_status_banner(format!("+{imported}"));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(err) => self.set_status_banner(err),
-                }
-                Task::none()
-            }
-            Message::ExportRules => {
-                let csv = format_rules_csv(&self.rules);
-                Task::perform(
-                    async move {
-                        match tokio::task::spawn_blocking(move || {
-                            let picked = rfd::FileDialog::new()
-                                .add_filter("CSV", &["csv"])
-                                .add_filter("Text", &["txt"])
-                                .set_file_name("hyperlock-rules.csv")
-                                .save_file();
-                            let Some(path) = picked else {
-                                return Ok(None);
-                            };
-                            fs::write(&path, csv)
-                                .map(|()| Some(path))
-                                .map_err(|e| format!("{e}"))
-                        })
-                        .await
-                        {
-                            Ok(res) => res,
-                            Err(e) => Err(format!("{e}")),
-                        }
-                    },
-                    Message::RulesExported,
-                )
             }
             Message::RulesExported(res) => {
                 match res {
@@ -1535,10 +1647,11 @@ impl HyperlockApp {
             }
             Message::LocksActivated(res) => {
                 if let Err(err) = res {
-                    eprintln!("[hyperlock] lock_guard.activate failed: {err}");
+                    eprintln!("[hyperlock] lock_guard.reconcile_blocks failed: {err}");
                     log_diagnostic("lock_activate", &err);
+                    let has_domains = !self.current_effective_block_set().domains.is_empty();
                     if cfg!(target_os = "windows")
-                        && !self.blocker.blacklisted_domains().is_empty()
+                        && has_domains
                         && self.service_status != ServiceStatus::Active
                     {
                         self.set_status_banner(strings(self.lang()).banner_svc_uac_hint);
@@ -1632,6 +1745,477 @@ impl HyperlockApp {
                 self.last_presence = presence;
                 Task::none()
             }
+            Message::StartQuotaPass(rule_id) => self.start_quota_pass(&rule_id),
+            Message::EndQuotaPass(rule_id) => self.end_quota_pass(&rule_id),
+            Message::BlockingMaintenanceTick => self.on_blocking_maintenance_tick(),
+            Message::ToggleRuleExpanded(rule_id) => {
+                self.rule_domain_filter.clear();
+                self.rule_show_all_domains = false;
+                if self.expanded_rule_id.as_deref() == Some(rule_id.as_str()) {
+                    self.expanded_rule_id = None;
+                } else {
+                    self.expanded_rule_id = Some(rule_id);
+                    self.rule_target_input.clear();
+                    self.rule_exception_input.clear();
+                }
+                Task::none()
+            }
+            Message::ToggleRuleEnabled(rule_id, enable) => {
+                self.blocks_notice = None;
+                self.dispatch_rule_mutation(PendingRatchetAction::ToggleEnabled { rule_id, enable })
+            }
+            Message::DeleteBlockRule(rule_id) => {
+                self.blocks_notice = None;
+                self.dispatch_rule_mutation(PendingRatchetAction::DeleteRule { rule_id })
+            }
+            Message::ExtendDetoxRule24h(rule_id) => self.extend_detox_rule_24h(&rule_id),
+            Message::DismissBlocksNotice => {
+                self.blocks_notice = None;
+                Task::none()
+            }
+            Message::OpenCreateRuleEditor => {
+                let default_lock = LockLevel::try_from(self.config.default_lock_level)
+                    .unwrap_or(LockLevel::Level1);
+                self.blocks_notice = None;
+                self.rule_editor = Some(RuleEditorDraft::new_default(default_lock));
+                Task::none()
+            }
+            Message::OpenEditRuleEditor(rule_id) => {
+                self.blocks_notice = None;
+                if let Some(rule) = self.config.block_rules.iter().find(|r| r.id == rule_id) {
+                    self.rule_editor = Some(RuleEditorDraft::from_rule(rule, now_utc_secs()));
+                }
+                Task::none()
+            }
+            Message::CloseRuleEditor => {
+                self.rule_editor = None;
+                Task::none()
+            }
+            Message::EditorNameChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.name = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorModeChanged(mode) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.mode_kind = mode;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorLockLevelChanged(lvl) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.lock_level = lvl;
+                }
+                Task::none()
+            }
+            Message::EditorDetoxHoursChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.detox_hours_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorDetoxPreset(hours) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.detox_hours_input = hours.to_string();
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaSourceChanged(kind) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_source_kind = kind;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaDailyMinsChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_daily_mins_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaPomodorosChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_pomodoros_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaRewardMinsChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_reward_mins_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaCapMinsChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_daily_cap_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaPassMinsChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_pass_mins_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaResetHourChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_reset_hour_input = val;
+                    ed.validation_error = None;
+                }
+                Task::none()
+            }
+            Message::EditorQuotaAllowBreaksToggled(allow) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.quota_allow_during_breaks = allow;
+                }
+                Task::none()
+            }
+            Message::EditorFocusIncludeBreaksToggled(include) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.include_breaks = include;
+                }
+                Task::none()
+            }
+            Message::EditorInitialDomainsChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.initial_domains_input = val;
+                }
+                Task::none()
+            }
+            Message::EditorInitialAppsChanged(val) => {
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.initial_apps_input = val;
+                }
+                Task::none()
+            }
+            Message::EditorTogglePreset(preset_id) => {
+                let lang = self.lang();
+                if let Some(ed) = self.rule_editor.as_mut() {
+                    ed.toggle_preset(preset_id, lang);
+                }
+                Task::none()
+            }
+            Message::SaveRuleEditor => self.save_rule_editor(),
+            Message::RuleTargetKindChanged(kind) => {
+                self.rule_target_kind = kind;
+                Task::none()
+            }
+            Message::RuleTargetInputChanged(val) => {
+                self.rule_target_input = val;
+                Task::none()
+            }
+            Message::AddTargetsToRule(rule_id) => {
+                let raw = self.rule_target_input.clone();
+                let kind = self.rule_target_kind;
+                let parts: Vec<String> = raw
+                    .split([',', ';', '\n'])
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                let target_kind = match kind {
+                    RuleKind::Domain => TargetKind::Domain,
+                    RuleKind::App => TargetKind::App,
+                };
+                let report = self.add_targets_to_rule(&rule_id, target_kind, &parts);
+                if report.processed_count() > 0 {
+                    self.rule_target_input.clear();
+                    if let Some(msg) = format_target_batch_notice(self.lang(), &report) {
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                    }
+                }
+                if report.changed() {
+                    self.reconcile_effective_blocks()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::AddSingleAppToRule(rule_id, app_name) => {
+                let report = self.add_targets_to_rule(&rule_id, TargetKind::App, &[app_name]);
+                if let Some(msg) = format_target_batch_notice(self.lang(), &report) {
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                }
+                if report.changed() {
+                    self.reconcile_effective_blocks()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::AttachPresetToRule(rule_id, preset_id) => {
+                let lang = self.lang();
+                let Some(preset) = find_preset(preset_id) else {
+                    return Task::none();
+                };
+                let attached = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    attach_preset_to_rule(rule, preset.id)
+                } else {
+                    false
+                };
+                let preset_name = match lang {
+                    Lang::Es => preset.name_es,
+                    Lang::En => preset.name_en,
+                };
+                if attached {
+                    let msg = fmt_preset_attached_notice(lang, preset_name);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                    let _ = self.config.save();
+                    self.lock_guard
+                        .set_persistent_rules(self.config.block_rules.clone());
+                    self.reconcile_effective_blocks()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::DetachPresetFromRule(rule_id, preset_id) => {
+                self.blocks_notice = None;
+                self.dispatch_rule_mutation(PendingRatchetAction::DetachPreset {
+                    rule_id,
+                    preset_id,
+                })
+            }
+            Message::RuleExceptionKindChanged(kind) => {
+                self.rule_exception_kind = kind;
+                Task::none()
+            }
+            Message::RuleExceptionInputChanged(val) => {
+                self.rule_exception_input = val;
+                Task::none()
+            }
+            Message::AddExceptionToRule(rule_id) => {
+                self.blocks_notice = None;
+                let lang = self.lang();
+                let s = strings(lang);
+                let kind = self.rule_exception_kind;
+                let target_kind = match kind {
+                    RuleKind::Domain => TargetKind::Domain,
+                    RuleKind::App => TargetKind::App,
+                };
+                let check = self
+                    .config
+                    .block_rules
+                    .iter()
+                    .find(|r| r.id == rule_id)
+                    .map(|rule| {
+                        validate_exception_addition(rule, &self.rule_exception_input, target_kind)
+                    })
+                    .unwrap_or(ExceptionAddCheck::InvalidEmpty);
+                match check {
+                    ExceptionAddCheck::InvalidEmpty => Task::none(),
+                    ExceptionAddCheck::AlreadyExcluded => {
+                        self.rule_exception_input.clear();
+                        let msg = s.exception_already_excluded.to_string();
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                        Task::none()
+                    }
+                    ExceptionAddCheck::IsManualTarget => {
+                        let msg = s.exception_is_manual.to_string();
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                        Task::none()
+                    }
+                    ExceptionAddCheck::Proceed => {
+                        let normalized = match kind {
+                            RuleKind::Domain => normalize_domain_target(&self.rule_exception_input),
+                            RuleKind::App => normalize_app_target(&self.rule_exception_input),
+                        };
+                        let Some(target) = normalized else {
+                            return Task::none();
+                        };
+                        self.dispatch_rule_mutation(PendingRatchetAction::AddException {
+                            rule_id,
+                            kind,
+                            target,
+                        })
+                    }
+                }
+            }
+            Message::RemoveExceptionFromRule(rule_id, kind, target) => {
+                self.blocks_notice = None;
+                let lang = self.lang();
+                let removed = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    match kind {
+                        RuleKind::Domain => remove_rule_exception_domain(rule, &target),
+                        RuleKind::App => remove_rule_exception_app(rule, &target),
+                    }
+                } else {
+                    false
+                };
+                if removed {
+                    let msg = fmt_exception_removed_notice(lang, &target);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                    let _ = self.config.save();
+                    self.lock_guard
+                        .set_persistent_rules(self.config.block_rules.clone());
+                    self.reconcile_effective_blocks()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::RuleDomainFilterChanged(filter) => {
+                self.rule_domain_filter = filter;
+                Task::none()
+            }
+            Message::ToggleRuleShowAllDomains => {
+                self.rule_show_all_domains = !self.rule_show_all_domains;
+                Task::none()
+            }
+            Message::RemoveTargetFromRule(rule_id, kind, target) => {
+                self.blocks_notice = None;
+                self.dispatch_rule_mutation(PendingRatchetAction::RemoveTarget {
+                    rule_id,
+                    kind,
+                    target,
+                })
+            }
+            Message::ImportTargetsToRule(rule_id) => Task::perform(
+                async {
+                    match tokio::task::spawn_blocking(move || {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("Rules", &["txt", "csv"])
+                            .pick_file();
+                        let Some(path) = picked else {
+                            return Ok(None);
+                        };
+                        fs::read_to_string(&path)
+                            .map(Some)
+                            .map_err(|e| format!("{e}"))
+                    })
+                    .await
+                    {
+                        Ok(res) => res,
+                        Err(e) => Err(format!("{e}")),
+                    }
+                },
+                move |res| Message::RuleTargetsImported(rule_id.clone(), res),
+            ),
+            Message::RuleTargetsImported(rule_id, res) => match res {
+                Ok(Some(raw)) => {
+                    let entries =
+                        parse_rules_text(&raw, self.rule_target_kind, RuleMode::Blacklist);
+                    let mut domains = Vec::new();
+                    let mut apps = Vec::new();
+                    for (kind, pat, _) in entries {
+                        match kind {
+                            RuleKind::Domain => domains.push(pat),
+                            RuleKind::App => apps.push(pat),
+                        }
+                    }
+                    let mut combined = TargetBatchReport::default();
+                    combined.merge(self.add_targets_to_rule(
+                        &rule_id,
+                        TargetKind::Domain,
+                        &domains,
+                    ));
+                    combined.merge(self.add_targets_to_rule(&rule_id, TargetKind::App, &apps));
+                    if let Some(msg) = format_target_batch_notice(self.lang(), &combined) {
+                        self.blocks_notice = Some(msg.clone());
+                        self.set_status_banner(msg);
+                    } else {
+                        self.set_status_banner(strings(self.lang()).banner_import_empty);
+                    }
+                    if combined.changed() {
+                        self.reconcile_effective_blocks()
+                    } else {
+                        Task::none()
+                    }
+                }
+                Ok(None) => Task::none(),
+                Err(err) => {
+                    self.set_status_banner(err);
+                    Task::none()
+                }
+            },
+            Message::ExportRuleTargets(rule_id) => {
+                let mut export_rules = Vec::new();
+                if let Some(rule) = self.config.block_rules.iter().find(|r| r.id == rule_id) {
+                    for dom in &rule.domains {
+                        export_rules.push(BlockRule {
+                            kind: RuleKind::Domain,
+                            pattern: dom.clone(),
+                            mode: RuleMode::Blacklist,
+                        });
+                    }
+                    for app_name in &rule.apps {
+                        export_rules.push(BlockRule {
+                            kind: RuleKind::App,
+                            pattern: app_name.clone(),
+                            mode: RuleMode::Blacklist,
+                        });
+                    }
+                }
+                let csv = format_rules_csv(&export_rules);
+                let file_name = format!("hyperlock-{rule_id}.csv");
+                Task::perform(
+                    async move {
+                        match tokio::task::spawn_blocking(move || {
+                            let picked = rfd::FileDialog::new()
+                                .add_filter("CSV", &["csv"])
+                                .add_filter("Text", &["txt"])
+                                .set_file_name(&file_name)
+                                .save_file();
+                            let Some(path) = picked else {
+                                return Ok(None);
+                            };
+                            fs::write(&path, csv)
+                                .map(|()| Some(path))
+                                .map_err(|e| format!("{e}"))
+                        })
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(e) => Err(format!("{e}")),
+                        }
+                    },
+                    Message::RulesExported,
+                )
+            }
+            Message::RatchetPhraseChanged(val) => {
+                if let Some(modal) = self.ratchet_modal.as_mut() {
+                    if let RatchetModalKind::FrictionL2 {
+                        phrase_input,
+                        paste_blocked,
+                        ..
+                    } = &mut modal.kind
+                    {
+                        *phrase_input = val;
+                        *paste_blocked = false;
+                    }
+                }
+                Task::none()
+            }
+            Message::RatchetPasteBlocked => {
+                if let Some(modal) = self.ratchet_modal.as_mut() {
+                    if let RatchetModalKind::FrictionL2 { paste_blocked, .. } = &mut modal.kind {
+                        *paste_blocked = true;
+                    }
+                }
+                Task::none()
+            }
+            Message::RatchetConfirm => self.confirm_ratchet_modal(),
+            Message::RatchetRequestL3Unlock => self.request_l3_unlock_from_modal(),
+            Message::RatchetCancelL3Unlock(rule_id) => self.cancel_l3_unlock_for_rule(&rule_id),
+            Message::RatchetDismiss => {
+                self.ratchet_modal = None;
+                Task::none()
+            }
         }
     }
 
@@ -1702,10 +2286,16 @@ impl HyperlockApp {
                 Task::none()
             }
             SubscriptionEvent::WindowWatchTick => self.on_window_watch_tick(),
+            SubscriptionEvent::BlockingMaintenanceTick => {
+                self.update(Message::BlockingMaintenanceTick)
+            }
+            SubscriptionEvent::ConfiguratorCountdownTick => self.on_configurator_countdown_tick(),
             SubscriptionEvent::Tray(action) => match action {
                 TrayAction::ToggleBubble => self.toggle_bubble_window(),
                 TrayAction::OpenConfigurator => self.open_configurator_window(),
                 TrayAction::BrainDump => self.open_braindump_window(),
+                TrayAction::StartQuotaPass(rule_id) => self.start_quota_pass(&rule_id),
+                TrayAction::EndQuotaPass(rule_id) => self.end_quota_pass(&rule_id),
                 TrayAction::Quit => {
                     if let Some(session_id) = self.active_session_id.take() {
                         let focus_mins =
@@ -1719,7 +2309,7 @@ impl HyperlockApp {
                             &Utc::now().to_rfc3339(),
                         );
                     }
-                    let _ = self.lock_guard.deactivate();
+                    self.reconcile_persistent_on_exit();
                     self.mqtt_sink.shutdown_blocking();
                     iced::exit()
                 }
@@ -1729,6 +2319,16 @@ impl HyperlockApp {
                 if self.capturing_hotkey && Some(win_id) == self.configurator_window {
                     self.capturing_hotkey = false;
                     return Task::none();
+                }
+                if Some(win_id) == self.configurator_window {
+                    if self.ratchet_modal.is_some() {
+                        self.ratchet_modal = None;
+                        return Task::none();
+                    }
+                    if self.rule_editor.is_some() {
+                        self.rule_editor = None;
+                        return Task::none();
+                    }
                 }
                 if Some(win_id) == self.braindump_window {
                     self.braindump_input.clear();
@@ -1876,7 +2476,14 @@ impl HyperlockApp {
     }
 
     fn reset_defaults(&mut self) -> Task<Message> {
+        let existing_rules = std::mem::take(&mut self.config.block_rules);
         self.config = AppConfig::default();
+        if !existing_rules.is_empty() {
+            self.config.block_rules = existing_rules;
+        } else {
+            self.config.migrate_legacy_blocks();
+        }
+        self.reload_rules();
         self.active_transition = None;
         self.webhook_sink
             .update_config(self.config.integrations.webhook.clone());
@@ -1904,10 +2511,7 @@ impl HyperlockApp {
         self.set_status_banner(strings(lang).banner_defaults_reset);
 
         self.refresh_palette();
-        let mut tasks = vec![
-            self.sync_bubble_geometry(),
-            self.reapply_open_windows_vibrancy(),
-        ];
+        let mut tasks = vec![self.sync_bubble_geometry()];
         if let Some(id) = self.bubble_window {
             let level = if self.is_pinned {
                 window::Level::AlwaysOnTop
@@ -1925,27 +2529,6 @@ impl HyperlockApp {
             self.config.state_palette,
             &self.config.custom_state_colors,
         );
-    }
-
-    fn reapply_open_windows_vibrancy(&self) -> Task<Message> {
-        let tint = self.palette.vibrancy_tint();
-        let mut tasks = Vec::new();
-        for id in [
-            self.bubble_window,
-            self.configurator_window,
-            self.friction_window,
-            self.braindump_window,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            tasks.push(apply_resident_window_effects(
-                id,
-                self.platform.clone(),
-                tint,
-            ));
-        }
-        Task::batch(tasks)
     }
 
     fn sync_mqtt_config(&mut self) {
@@ -2091,18 +2674,9 @@ impl HyperlockApp {
             });
         }
         self.evaluate_transition(&prev_state);
+        self.revoke_all_passes_for_focus();
 
-        let domains = self.blocker.blacklisted_domains();
-        let guard = Arc::clone(&self.lock_guard);
-        Task::perform(
-            async move {
-                match tokio::task::spawn_blocking(move || guard.activate(&domains)).await {
-                    Ok(res) => res,
-                    Err(err) => Err(format!("Error ejecutando bloqueo en segundo plano: {err}")),
-                }
-            },
-            Message::LocksActivated,
-        )
+        self.reconcile_effective_blocks()
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
@@ -2211,9 +2785,25 @@ impl HyperlockApp {
         let event_task = match event {
             Some(TimerEvent::FocusCompleted { next_break: _ }) => {
                 self.flow_nudge_notice_until = None;
+                let updated_quota_ids = record_completed_focus_cycle(
+                    &self.config.block_rules,
+                    &mut self.quota_states,
+                    now_utc_secs(),
+                    local_utc_offset_secs(),
+                );
+                for id in &updated_quota_ids {
+                    if let Some(st) = self.quota_states.get(id) {
+                        let _ = self.db.upsert_quota_state(st);
+                    }
+                }
+                if !updated_quota_ids.is_empty() {
+                    self.sync_tray_quota_menu();
+                }
+
                 if matches!(self.timer.state(), TimerState::FlowExtension { .. }) {
                     // Focus -> Flow (AutoFlow) is 100% visual and completely silent.
                     self.bubble_hovered = false;
+                    self.revoke_all_passes_for_focus();
                     Task::none()
                 } else {
                     let lang = self.lang();
@@ -2238,6 +2828,7 @@ impl HyperlockApp {
                         notification,
                     )];
                     if !self.timer.is_lock_active() {
+                        self.revoke_passes_disallowed_for_break();
                         tasks.push(self.release_locks_and_close_friction());
                     } else if matches!(self.timer.state(), TimerState::AwaitingDecision { .. })
                         && !self.bubble_visible
@@ -2252,6 +2843,7 @@ impl HyperlockApp {
                 self.flow_nudge_notice_until = None;
                 self.last_presence = UserPresence::Active;
                 self.last_presence_poll_at = None;
+                self.revoke_all_passes_for_focus();
                 Task::none()
             }
             Some(TimerEvent::ExtendedFlowNudge {
@@ -2359,6 +2951,7 @@ impl HyperlockApp {
             Some(TimerEvent::EnteredBreak(_)) => {
                 self.flow_nudge_notice_until = None;
                 self.last_presence = UserPresence::Active;
+                self.revoke_passes_disallowed_for_break();
                 self.release_locks_and_close_friction()
             }
             Some(TimerEvent::ReturnedToIdle) => {
@@ -2375,7 +2968,9 @@ impl HyperlockApp {
     }
 
     fn on_window_watch_tick(&mut self) -> Task<Message> {
-        if !self.timer.is_lock_active() {
+        let ctx = self.evaluation_context();
+        let effective = self.current_effective_block_set();
+        if !ctx.is_focus_active && effective.apps.is_empty() {
             return Task::none();
         }
 
@@ -2383,9 +2978,12 @@ impl HyperlockApp {
             return Task::none();
         };
 
-        let decision = self.blocker.evaluate_window(
+        let decision = evaluate_window_with_effective_blocks(
+            &effective,
+            &self.blocker,
             &active.app_name,
             &active.window_title,
+            &ctx,
             self.timer.lock_level(),
         );
 
@@ -2503,23 +3101,677 @@ impl HyperlockApp {
         self.release_locks_and_close_friction()
     }
 
-    fn release_locks_and_close_friction(&mut self) -> Task<Message> {
+    pub(crate) fn evaluation_context(&self) -> EvaluationContext {
+        EvaluationContext::from_timer_state(self.timer.state(), now_utc_secs())
+    }
+
+    fn current_effective_block_set(&mut self) -> EffectiveBlockSet {
+        let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+        let expired_passes = prune_expired_passes(&mut self.active_passes, now_utc);
+        for id in &expired_passes {
+            let _ = self.db.delete_active_pass(id);
+        }
+        let rolled = rollover_all_quota_states(
+            &self.config.block_rules,
+            &mut self.quota_states,
+            now_utc,
+            offset,
+        );
+        for id in &rolled {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+        }
+        if !expire_finished_detox_rules(&mut self.config.block_rules, now_utc).is_empty() {
+            let _ = self.config.save();
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+        }
+        compute_effective_block_set(
+            &self.config.block_rules,
+            &self.evaluation_context(),
+            &self.active_passes,
+        )
+    }
+
+    fn revoke_all_passes_for_focus(&mut self) {
+        if self.active_passes.is_empty() {
+            return;
+        }
+        let revoked = revoke_passes_for_focus(
+            &mut self.active_passes,
+            &mut self.quota_states,
+            now_utc_secs(),
+        );
+        for id in &revoked {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+        }
+        if !revoked.is_empty() {
+            let _ = self.db.clear_active_passes();
+        }
+    }
+
+    fn revoke_passes_disallowed_for_break(&mut self) {
+        if self.active_passes.is_empty() {
+            return;
+        }
+        let revoked = revoke_disallowed_passes_for_break(
+            &self.config.block_rules,
+            &mut self.active_passes,
+            &mut self.quota_states,
+            now_utc_secs(),
+        );
+        for id in &revoked {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+            let _ = self.db.delete_active_pass(id);
+        }
+    }
+
+    fn sync_tray_quota_menu(&self) {
+        let Some(handles) = &self.tray_handles else {
+            return;
+        };
+        let items = build_tray_quota_items(
+            &self.config.block_rules,
+            &self.quota_states,
+            &self.active_passes,
+            &self.evaluation_context(),
+            local_utc_offset_secs(),
+        );
+        handles.sync_quota_passes(self.lang(), &items);
+    }
+
+    fn on_configurator_countdown_tick(&mut self) -> Task<Message> {
+        if let Some(modal) = self.ratchet_modal.as_mut() {
+            if let RatchetModalKind::FrictionL2 {
+                wait_secs,
+                elapsed_secs,
+                ..
+            } = &mut modal.kind
+            {
+                if *elapsed_secs < *wait_secs {
+                    *elapsed_secs = elapsed_secs.saturating_add(1);
+                }
+            }
+        }
+        let now_utc = now_utc_secs();
+        if self
+            .active_passes
+            .iter()
+            .any(|p| p.expires_at_utc <= now_utc)
+        {
+            return self.on_blocking_maintenance_tick();
+        }
+        Task::none()
+    }
+
+    fn add_targets_to_rule(
+        &mut self,
+        rule_id: &str,
+        kind: TargetKind,
+        raw_items: &[String],
+    ) -> TargetBatchReport {
+        let report = apply_target_batch_to_rule(
+            rule_id,
+            kind,
+            raw_items,
+            &mut self.config.block_rules,
+            now_utc_secs(),
+        );
+        if report.changed() {
+            let _ = self.config.save();
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+        }
+        report
+    }
+
+    fn extend_detox_rule_24h(&mut self, rule_id: &str) -> Task<Message> {
+        let now_utc = now_utc_secs();
+        let Some(rule) = self.config.block_rules.iter_mut().find(|r| r.id == rule_id) else {
+            return Task::none();
+        };
+        if let BlockingRuleMode::Detox { ends_at_utc } = &mut rule.mode {
+            *ends_at_utc = (*ends_at_utc).max(now_utc) + 86_400;
+            rule.enabled = true;
+            let _ = self.config.save();
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+            return self.reconcile_effective_blocks();
+        }
+        Task::none()
+    }
+
+    fn save_rule_editor(&mut self) -> Task<Message> {
+        let Some(mut draft) = self.rule_editor.take() else {
+            return Task::none();
+        };
+        let lang = self.lang();
+        let now_utc = now_utc_secs();
+
+        if let Some(existing_id) = draft.editing_rule_id.clone() {
+            let Some(existing) = self
+                .config
+                .block_rules
+                .iter()
+                .find(|r| r.id == existing_id)
+                .cloned()
+            else {
+                return Task::none();
+            };
+            match draft.to_block_rule(Some(&existing), &existing.id, now_utc) {
+                Ok(updated) => {
+                    return self.dispatch_rule_mutation(PendingRatchetAction::SaveRuleEdit {
+                        rule_id: existing.id,
+                        updated,
+                    });
+                }
+                Err(err) => {
+                    draft.validation_error = Some(err.localized(lang).to_string());
+                    self.rule_editor = Some(draft);
+                    return Task::none();
+                }
+            }
+        }
+
+        let new_id = format!("rule-{}", &Uuid::new_v4().simple().to_string()[..12]);
+        match draft.to_block_rule(None, &new_id, now_utc) {
+            Ok(new_rule) => {
+                self.rule_domain_filter.clear();
+                self.rule_show_all_domains = false;
+                if new_rule.domains.len() <= crate::blocking_ui::DOMAIN_FILTER_THRESHOLD {
+                    self.expanded_rule_id = Some(new_rule.id.clone());
+                } else {
+                    self.expanded_rule_id = None;
+                }
+                self.config.block_rules.push(new_rule);
+                let _ = self.config.save();
+                self.lock_guard
+                    .set_persistent_rules(self.config.block_rules.clone());
+                self.reconcile_effective_blocks()
+            }
+            Err(err) => {
+                draft.validation_error = Some(err.localized(lang).to_string());
+                self.rule_editor = Some(draft);
+                Task::none()
+            }
+        }
+    }
+
+    fn dispatch_rule_mutation(&mut self, action: PendingRatchetAction) -> Task<Message> {
+        let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+        let lang = self.lang();
+
+        let Some(rule) = self
+            .config
+            .block_rules
+            .iter()
+            .find(|r| r.id == action.rule_id())
+            .cloned()
+        else {
+            return Task::none();
+        };
+
+        let mutation = match &action {
+            PendingRatchetAction::ToggleEnabled { enable, .. } => {
+                if *enable {
+                    RuleMutation::Enable
+                } else {
+                    RuleMutation::Disable
+                }
+            }
+            PendingRatchetAction::DeleteRule { .. } => RuleMutation::Delete,
+            PendingRatchetAction::RemoveTarget { .. }
+            | PendingRatchetAction::DetachPreset { .. }
+            | PendingRatchetAction::AddException { .. } => RuleMutation::RemoveTarget,
+            PendingRatchetAction::SaveRuleEdit { updated, .. } => {
+                classify_rule_edit_mutation(&rule, updated, now_utc)
+            }
+        };
+
+        let quota_remaining = if matches!(rule.mode, BlockingRuleMode::Quota { .. }) {
+            Some(u64::from(
+                effective_remaining_quota_secs(&rule, &self.quota_states, now_utc, offset).0,
+            ))
+        } else {
+            None
+        };
+
+        let ctx = self.evaluation_context();
+        match evaluate_rule_mutation(&rule, &mutation, &ctx, quota_remaining) {
+            GuardDecision::Allowed => self.execute_ratchet_action(action),
+            GuardDecision::RequiresConfirmation => {
+                self.ratchet_modal = Some(RatchetModalState {
+                    rule_id: rule.id,
+                    rule_name: rule.name,
+                    lock_level: rule.lock_level,
+                    action,
+                    kind: RatchetModalKind::ConfirmL1,
+                });
+                Task::none()
+            }
+            GuardDecision::RequiresFriction { wait_secs } => {
+                self.ratchet_modal = Some(RatchetModalState {
+                    rule_id: rule.id,
+                    rule_name: rule.name,
+                    lock_level: rule.lock_level,
+                    action,
+                    kind: RatchetModalKind::FrictionL2 {
+                        wait_secs,
+                        elapsed_secs: 0,
+                        phrase_input: String::new(),
+                        paste_blocked: false,
+                    },
+                });
+                Task::none()
+            }
+            GuardDecision::RequiresCooldown { cooldown_secs } => {
+                self.ratchet_modal = Some(RatchetModalState {
+                    rule_id: rule.id,
+                    rule_name: rule.name,
+                    lock_level: rule.lock_level,
+                    action,
+                    kind: RatchetModalKind::CooldownL3Request { cooldown_secs },
+                });
+                Task::none()
+            }
+            GuardDecision::CooldownPending { remaining_secs } => {
+                self.ratchet_modal = Some(RatchetModalState {
+                    rule_id: rule.id,
+                    rule_name: rule.name,
+                    lock_level: rule.lock_level,
+                    action,
+                    kind: RatchetModalKind::CooldownL3Pending { remaining_secs },
+                });
+                Task::none()
+            }
+            GuardDecision::Denied { reason } => {
+                let rem_str = match &reason {
+                    hyperlock_core::GuardDenyReason::DetoxIrreversibleUntilExpiry {
+                        remaining_secs,
+                    } => Some(format_detox_remaining(*remaining_secs, lang)),
+                    _ => None,
+                };
+                let msg = fmt_guard_deny_reason(lang, &reason, rem_str.as_deref());
+                self.blocks_notice = Some(msg.clone());
+                self.set_status_banner(msg);
+                Task::none()
+            }
+        }
+    }
+
+    fn execute_ratchet_action(&mut self, action: PendingRatchetAction) -> Task<Message> {
+        match action {
+            PendingRatchetAction::ToggleEnabled { rule_id, enable } => {
+                if let Some(rule) = self.config.block_rules.iter_mut().find(|r| r.id == rule_id) {
+                    rule.enabled = enable;
+                    if !enable {
+                        rule.pending_unlock = None;
+                    }
+                }
+                if !enable {
+                    self.active_passes.retain(|p| p.rule_id != rule_id);
+                    let _ = self.db.delete_active_pass(&rule_id);
+                }
+            }
+            PendingRatchetAction::DeleteRule { rule_id } => {
+                self.config.block_rules.retain(|r| r.id != rule_id);
+                self.quota_states.remove(&rule_id);
+                self.active_passes.retain(|p| p.rule_id != rule_id);
+                let _ = self.db.delete_quota_state(&rule_id);
+                let _ = self.db.delete_active_pass(&rule_id);
+                if self.expanded_rule_id.as_deref() == Some(rule_id.as_str()) {
+                    self.expanded_rule_id = None;
+                }
+            }
+            PendingRatchetAction::RemoveTarget {
+                rule_id,
+                kind,
+                target,
+            } => {
+                if let Some(rule) = self.config.block_rules.iter_mut().find(|r| r.id == rule_id) {
+                    match kind {
+                        RuleKind::Domain => rule.domains.retain(|d| d != &target),
+                        RuleKind::App => rule.apps.retain(|a| a != &target),
+                    }
+                    rule.pending_unlock = None;
+                }
+            }
+            PendingRatchetAction::DetachPreset { rule_id, preset_id } => {
+                let lang = self.lang();
+                let detached = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    let changed = detach_preset_from_rule(rule, &preset_id);
+                    rule.pending_unlock = None;
+                    changed
+                } else {
+                    false
+                };
+                if detached {
+                    let preset_name = find_preset(&preset_id)
+                        .map(|p| match lang {
+                            Lang::Es => p.name_es,
+                            Lang::En => p.name_en,
+                        })
+                        .unwrap_or(preset_id.as_str());
+                    let msg = fmt_preset_detached_notice(lang, preset_name);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                }
+            }
+            PendingRatchetAction::AddException {
+                rule_id,
+                kind,
+                target,
+            } => {
+                let lang = self.lang();
+                let added = if let Some(rule) =
+                    self.config.block_rules.iter_mut().find(|r| r.id == rule_id)
+                {
+                    let changed = match kind {
+                        RuleKind::Domain => add_rule_exception_domain(rule, &target),
+                        RuleKind::App => add_rule_exception_app(rule, &target),
+                    };
+                    rule.pending_unlock = None;
+                    changed
+                } else {
+                    false
+                };
+                if added {
+                    self.rule_exception_input.clear();
+                    let msg = fmt_exception_added_notice(lang, &target);
+                    self.blocks_notice = Some(msg.clone());
+                    self.set_status_banner(msg);
+                }
+            }
+            PendingRatchetAction::SaveRuleEdit {
+                rule_id,
+                mut updated,
+            } => {
+                let became_non_quota = !matches!(updated.mode, BlockingRuleMode::Quota { .. });
+                if became_non_quota {
+                    self.active_passes.retain(|p| p.rule_id != rule_id);
+                    let _ = self.db.delete_active_pass(&rule_id);
+                }
+                updated.pending_unlock = None;
+                if let Some(slot) = self.config.block_rules.iter_mut().find(|r| r.id == rule_id) {
+                    *slot = updated.normalized();
+                }
+            }
+        }
+
+        let _ = self.config.save();
+        self.lock_guard
+            .set_persistent_rules(self.config.block_rules.clone());
+        self.reconcile_effective_blocks()
+    }
+
+    fn confirm_ratchet_modal(&mut self) -> Task<Message> {
+        let Some(modal) = self.ratchet_modal.clone() else {
+            return Task::none();
+        };
+        let lang = self.lang();
+        match &modal.kind {
+            RatchetModalKind::ConfirmL1 => {
+                self.ratchet_modal = None;
+                self.execute_ratchet_action(modal.action)
+            }
+            RatchetModalKind::FrictionL2 {
+                wait_secs,
+                elapsed_secs,
+                phrase_input,
+                ..
+            } => {
+                let target_phrase = strings(lang).ratchet_l2_phrase;
+                if *elapsed_secs >= *wait_secs
+                    && phrase_input.trim().eq_ignore_ascii_case(target_phrase)
+                {
+                    self.ratchet_modal = None;
+                    self.execute_ratchet_action(modal.action)
+                } else {
+                    Task::none()
+                }
+            }
+            RatchetModalKind::CooldownL3Request { .. } => self.request_l3_unlock_from_modal(),
+            RatchetModalKind::CooldownL3Pending { .. } => {
+                self.ratchet_modal = None;
+                Task::none()
+            }
+        }
+    }
+
+    fn request_l3_unlock_from_modal(&mut self) -> Task<Message> {
+        let Some(mut modal) = self.ratchet_modal.take() else {
+            return Task::none();
+        };
+        let now_utc = now_utc_secs();
+        let pending_opt = if let Some(rule) = self
+            .config
+            .block_rules
+            .iter_mut()
+            .find(|r| r.id == modal.rule_id)
+        {
+            request_l3_unlock(rule, now_utc);
+            rule.pending_unlock
+        } else {
+            None
+        };
+        if let Some(pending) = pending_opt {
+            let _ = self.config.save();
+            modal.kind = RatchetModalKind::CooldownL3Pending {
+                remaining_secs: (pending.unlocks_at_utc - now_utc).max(1),
+            };
+            self.ratchet_modal = Some(modal);
+        }
+        Task::none()
+    }
+
+    fn cancel_l3_unlock_for_rule(&mut self, rule_id: &str) -> Task<Message> {
+        if let Some(rule) = self.config.block_rules.iter_mut().find(|r| r.id == rule_id) {
+            cancel_l3_unlock(rule);
+            let _ = self.config.save();
+        }
+        if self
+            .ratchet_modal
+            .as_ref()
+            .is_some_and(|m| m.rule_id == rule_id)
+        {
+            self.ratchet_modal = None;
+        }
+        Task::none()
+    }
+
+    fn start_quota_pass(&mut self, rule_id: &str) -> Task<Message> {
+        let lang = self.lang();
+        let Some(rule) = self
+            .config
+            .block_rules
+            .iter()
+            .find(|r| r.id == rule_id)
+            .cloned()
+        else {
+            let msg = fmt_pass_error_notice(lang, &PassError::RuleNotFound);
+            self.blocks_notice = Some(msg.clone());
+            self.set_status_banner(msg);
+            return Task::none();
+        };
+
+        let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+        let (reset_hour, pass_mins) = match &rule.mode {
+            BlockingRuleMode::Quota {
+                source,
+                pass_duration_minutes,
+                ..
+            } => (quota_reset_hour(source), *pass_duration_minutes),
+            _ => {
+                let msg = fmt_pass_error_notice(lang, &PassError::NotAQuotaRule);
+                self.blocks_notice = Some(msg.clone());
+                self.set_status_banner(msg);
+                return Task::none();
+            }
+        };
+
+        let ctx = self.evaluation_context();
+        let cycle_start = compute_quota_cycle_start(now_utc, reset_hour, offset);
+        let state = self
+            .quota_states
+            .entry(rule.id.clone())
+            .or_insert_with(|| RuleQuotaState::new(rule.id.clone(), cycle_start));
+
+        match start_pass(&rule, state, &mut self.active_passes, &ctx, offset) {
+            Ok(pass) => {
+                let _ = self.db.upsert_quota_state(state);
+                let _ = self.db.upsert_active_pass(&pass);
+                let msg = fmt_pass_started_notice(lang, &rule.name, pass_mins);
+                self.blocks_notice = Some(msg.clone());
+                self.set_status_banner(msg);
+                self.reconcile_effective_blocks()
+            }
+            Err(err) => {
+                let msg = fmt_pass_error_notice(lang, &err);
+                self.blocks_notice = Some(msg.clone());
+                self.set_status_banner(msg);
+                Task::none()
+            }
+        }
+    }
+
+    fn end_quota_pass(&mut self, rule_id: &str) -> Task<Message> {
+        let revoked = revoke_pass(
+            rule_id,
+            &mut self.active_passes,
+            &mut self.quota_states,
+            now_utc_secs(),
+        );
+        if !revoked {
+            return Task::none();
+        }
+        if let Some(st) = self.quota_states.get(rule_id) {
+            let _ = self.db.upsert_quota_state(st);
+        }
+        let _ = self.db.delete_active_pass(rule_id);
+        let rule_name = self
+            .config
+            .block_rules
+            .iter()
+            .find(|r| r.id == rule_id)
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| rule_id.to_string());
+        let msg = fmt_pass_ended_notice(self.lang(), &rule_name);
+        self.blocks_notice = Some(msg.clone());
+        self.set_status_banner(msg);
+        self.reconcile_effective_blocks()
+    }
+
+    fn on_blocking_maintenance_tick(&mut self) -> Task<Message> {
+        let now_utc = now_utc_secs();
+        let offset = local_utc_offset_secs();
+
+        let expired_passes = prune_expired_passes(&mut self.active_passes, now_utc);
+        for id in &expired_passes {
+            let _ = self.db.delete_active_pass(id);
+        }
+
+        let expired_detox = expire_finished_detox_rules(&mut self.config.block_rules, now_utc);
+        if !expired_detox.is_empty() {
+            let _ = self.config.save();
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+        }
+
+        let rolled_over = rollover_all_quota_states(
+            &self.config.block_rules,
+            &mut self.quota_states,
+            now_utc,
+            offset,
+        );
+        for id in &rolled_over {
+            if let Some(st) = self.quota_states.get(id) {
+                let _ = self.db.upsert_quota_state(st);
+            }
+        }
+
+        let mut tasks = Vec::new();
+        if !expired_passes.is_empty() {
+            let (title, body) = match self.lang() {
+                Lang::Es => (
+                    "Pase temporal finalizado".to_string(),
+                    "El tiempo del pase terminó y el bloqueo volvió a activarse.".to_string(),
+                ),
+                Lang::En => (
+                    "Temporary pass ended".to_string(),
+                    "Pass time expired and rule blocking is active again.".to_string(),
+                ),
+            };
+            tasks.push(spawn_completion_alert(
+                Arc::clone(&self.platform),
+                None,
+                Some((title, body)),
+            ));
+        }
+
+        if !expired_passes.is_empty() || !expired_detox.is_empty() {
+            tasks.push(self.reconcile_effective_blocks());
+        } else if !rolled_over.is_empty() {
+            self.sync_tray_quota_menu();
+        }
+
+        if tasks.is_empty() {
+            Task::none()
+        } else {
+            Task::batch(tasks)
+        }
+    }
+
+    fn reconcile_effective_blocks(&mut self) -> Task<Message> {
+        let effective = self.current_effective_block_set();
+        self.sync_tray_quota_menu();
+        let dnd_enabled = self.timer.is_lock_active();
         let guard = Arc::clone(&self.lock_guard);
-        let deactivate_task = Task::perform(
+        let task = Task::perform(
             async move {
-                match tokio::task::spawn_blocking(move || guard.deactivate()).await {
+                match tokio::task::spawn_blocking(move || {
+                    guard.reconcile_blocks(&effective, dnd_enabled).map(|_| ())
+                })
+                .await
+                {
                     Ok(res) => res,
-                    Err(err) => Err(format!(
-                        "Error restaurando bloqueos en segundo plano: {err}"
-                    )),
+                    Err(err) => Err(format!("Error reconciliando bloqueos: {err}")),
                 }
             },
-            Message::LocksDeactivated,
+            if dnd_enabled {
+                Message::LocksActivated
+            } else {
+                Message::LocksDeactivated
+            },
         );
+        task
+    }
+
+    fn reconcile_persistent_on_exit(&mut self) {
+        let now_utc = now_utc_secs();
+        self.revoke_all_passes_for_focus();
+        let _ = expire_finished_detox_rules(&mut self.config.block_rules, now_utc);
+        self.lock_guard
+            .set_persistent_rules(self.config.block_rules.clone());
+        let persistent = compute_persistent_block_set(&self.config.block_rules, now_utc);
+        let _ = self.lock_guard.reconcile_blocks(&persistent, false);
+    }
+
+    fn release_locks_and_close_friction(&mut self) -> Task<Message> {
+        let reconcile_task = self.reconcile_effective_blocks();
         if let Some(id) = self.friction_window.take() {
-            Task::batch([deactivate_task, window::close(id)])
+            Task::batch([reconcile_task, window::close(id)])
         } else {
-            deactivate_task
+            reconcile_task
         }
     }
 
@@ -2830,17 +4082,16 @@ impl HyperlockApp {
         if let Some(pt) = known_point {
             self.record_programmatic_bubble_move(pt);
         }
-        let settings = resident_window_settings(self.current_bubble_size(), position, level);
+        let settings = resident_window_settings(self.current_bubble_size(), position, level, true);
         let (id, task) = window::open(settings);
         self.bubble_window = Some(id);
         self.bubble_visible = true;
         self.bubble_shown_at = Some(Instant::now());
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
                 Task::batch([
-                    apply_resident_window_effects(opened_id, platform.clone(), tint),
+                    apply_resident_window_effects(opened_id, platform.clone(), true),
                     window::get_scale_factor(opened_id).map(Message::BubbleScaleFactorChanged),
                 ])
             }),
@@ -2864,14 +4115,14 @@ impl HyperlockApp {
             Size::new(CONFIGURATOR_WIDTH, CONFIGURATOR_HEIGHT),
             window::Position::Centered,
             window::Level::Normal,
+            false,
         );
         let (id, task) = window::open(settings);
         self.configurator_window = Some(id);
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         let mut tasks = vec![
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                apply_resident_window_effects(opened_id, platform.clone(), false)
             }),
             window::gain_focus(id),
         ];
@@ -2890,14 +4141,14 @@ impl HyperlockApp {
             Size::new(640.0, 420.0),
             window::Position::Centered,
             window::Level::AlwaysOnTop,
+            false,
         );
         let (id, task) = window::open(settings);
         self.friction_window = Some(id);
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                apply_resident_window_effects(opened_id, platform.clone(), false)
             }),
             window::gain_focus(id),
         ])
@@ -2914,14 +4165,14 @@ impl HyperlockApp {
             Size::new(480.0, 64.0),
             window::Position::Centered,
             window::Level::AlwaysOnTop,
+            false,
         );
         let (id, task) = window::open(settings);
         self.braindump_window = Some(id);
         let platform = self.platform.clone();
-        let tint = self.palette.vibrancy_tint();
         Task::batch([
             task.then(move |opened_id| {
-                apply_resident_window_effects(opened_id, platform.clone(), tint)
+                apply_resident_window_effects(opened_id, platform.clone(), false)
             }),
             window::gain_focus(id),
             text_input::focus(views::braindump::input_id()),
@@ -2956,7 +4207,7 @@ impl HyperlockApp {
     }
 
     fn launch_installer_and_exit(&mut self, saved_path: &std::path::Path) -> Task<Message> {
-        let _ = self.lock_guard.deactivate();
+        self.reconcile_persistent_on_exit();
         match launch_update_installer(saved_path) {
             Ok(true) => iced::exit(),
             Ok(false) => {
@@ -3022,11 +4273,20 @@ fn spawn_service_status_check(platform: Arc<dyn PlatformProvider>) -> Task<Messa
     )
 }
 
-fn spawn_orphaned_hosts_recovery() -> Task<Message> {
+fn spawn_startup_reconcile(
+    guard: Arc<ActiveLockGuard>,
+    startup_effective: EffectiveBlockSet,
+) -> Task<Message> {
+    let was_empty_expectation = startup_effective.domains.is_empty();
     Task::perform(
-        async {
-            match tokio::task::spawn_blocking(recover_orphaned_hosts_if_present).await {
-                Ok(res) => res,
+        async move {
+            match tokio::task::spawn_blocking(move || {
+                guard.reconcile_blocks(&startup_effective, false)
+            })
+            .await
+            {
+                Ok(Ok(changed)) => Ok(was_empty_expectation && changed),
+                Ok(Err(err)) => Err(err),
                 Err(err) => Err(format!("Error comprobando recuperación hosts: {err}")),
             }
         },
@@ -3188,6 +4448,7 @@ fn resident_window_settings(
     size: Size,
     position: window::Position,
     level: window::Level,
+    transparent: bool,
 ) -> window::Settings {
     #[allow(unused_mut)]
     let mut settings = window::Settings {
@@ -3195,7 +4456,7 @@ fn resident_window_settings(
         position,
         resizable: false,
         decorations: false,
-        transparent: true,
+        transparent,
         level,
         icon: load_window_icon(),
         exit_on_close_request: true,
@@ -3218,35 +4479,15 @@ fn resident_window_settings(
 fn apply_resident_window_effects(
     id: window::Id,
     platform: Arc<dyn PlatformProvider>,
-    tint: (u8, u8, u8, u8),
+    rounded: bool,
 ) -> Task<Message> {
     window::run_with_handle(id, move |handle| {
         let _ = platform.configure_resident_app();
         let _ = platform.apply_skip_taskbar(&handle);
 
-        #[cfg(target_os = "windows")]
-        {
-            if window_vibrancy::apply_acrylic(&handle, Some(tint)).is_err() {
-                let _ = window_vibrancy::apply_mica(&handle, Some(tint.0 < 128));
-            }
+        if rounded {
+            let _ = platform.apply_rounded_corners(&handle);
         }
-        #[cfg(target_os = "macos")]
-        {
-            let _ = tint;
-            let _ = window_vibrancy::apply_vibrancy(
-                &handle,
-                window_vibrancy::NSVisualEffectMaterial::HudWindow,
-                None,
-                Some(8.0),
-            );
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        {
-            let _ = tint;
-            let _ = std::any::type_name::<window_vibrancy::Error>();
-        }
-
-        let _ = platform.apply_rounded_corners(&handle);
     })
     .map(|_| Message::WindowPrepared)
 }
@@ -3293,6 +4534,29 @@ fn map_db_rules(records: &[BlockRuleRecord]) -> Vec<BlockRule> {
             },
         })
         .collect()
+}
+
+fn now_utc_secs() -> i64 {
+    Utc::now().timestamp()
+}
+
+fn local_utc_offset_secs() -> i64 {
+    i64::from(chrono::Local::now().offset().local_minus_utc())
+}
+
+fn extract_blacklist_targets(records: &[BlockRuleRecord]) -> (Vec<String>, Vec<String>) {
+    let mut domains = Vec::new();
+    let mut apps = Vec::new();
+    for rec in records {
+        if rec.list_mode != ListMode::Blacklist {
+            continue;
+        }
+        match rec.rule_type {
+            RuleType::Domain => domains.push(rec.pattern.clone()),
+            RuleType::App => apps.push(rec.pattern.clone()),
+        }
+    }
+    (domains, apps)
 }
 
 fn apply_step(current: u64, delta: i64, min: u64, max: u64) -> u64 {

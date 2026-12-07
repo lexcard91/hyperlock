@@ -29,6 +29,10 @@ pub enum IconKind {
     Volume2,
     Check,
     Plug,
+    Trash2,
+    Pencil,
+    ChevronDown,
+    ChevronRight,
 }
 
 const SVG_STOP_SQUARE: &[u8] =
@@ -80,6 +84,14 @@ const SVG_CHECK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0
 
 const SVG_PLUG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>"##;
 
+const SVG_TRASH_2: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>"##;
+
+const SVG_PENCIL: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>"##;
+
+const SVG_CHEVRON_DOWN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"##;
+
+const SVG_CHEVRON_RIGHT: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"##;
+
 pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Message> {
     let bytes: &'static [u8] = match kind {
         IconKind::StopSquare => SVG_STOP_SQUARE,
@@ -106,6 +118,10 @@ pub fn lucide<'a>(kind: IconKind, color: Color, size: f32) -> Element<'a, Messag
         IconKind::Volume2 => SVG_VOLUME_2,
         IconKind::Check => SVG_CHECK,
         IconKind::Plug => SVG_PLUG,
+        IconKind::Trash2 => SVG_TRASH_2,
+        IconKind::Pencil => SVG_PENCIL,
+        IconKind::ChevronDown => SVG_CHEVRON_DOWN,
+        IconKind::ChevronRight => SVG_CHEVRON_RIGHT,
     };
 
     svg(svg::Handle::from_memory(bytes))

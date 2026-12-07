@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 dirs.workspace = true
+hyperlock-core = { path = "../hyperlock-core" }
 rusqlite.workspace = true
 serde.workspace = true
 thiserror.workspace = true

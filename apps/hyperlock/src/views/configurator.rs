@@ -1,7 +1,7 @@
 use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
-    button, canvas, column, container, image, mouse_area, row, scrollable, svg, text, text_input,
-    Space,
+    button, canvas, column, container, image, mouse_area, row, scrollable, stack, svg, text,
+    text_input, tooltip, Space,
 };
 use iced::{
     event, mouse, window, Alignment, Background, Border, Color, Element, Length, Point, Rectangle,
@@ -9,29 +9,43 @@ use iced::{
 };
 
 use hyperlock_config::{
-    parse_hex_rgb, validate_webhook_url, BubbleAnchor, BubblePlacement, EndOfFocusAction,
-    LanguagePreference, StatePalette, StrictBreakBehavior, ThemePreference,
+    all_presets, find_preset, parse_hex_rgb, validate_webhook_url, BlockRule, BlockingPreset,
+    BubbleAnchor, BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
+    RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemePreference,
 };
-use hyperlock_core::{HyperlockEvent, RuleKind, RuleMode};
+use hyperlock_core::{
+    find_allowlist_conflicts, resolve_rule_targets, HyperlockEvent, LockLevel, RuleKind, RuleMode,
+};
 use hyperlock_platform::ServiceStatus;
 
 use crate::app::{
     ConfigTab, HyperlockApp, Message, StateColorSlot, TimelineSegment, WebhookTestStatus,
 };
+use crate::blocking_ui::{
+    effective_remaining_quota_secs, filter_and_paginate_domains, format_cooldown_remaining,
+    format_detox_remaining, format_pass_countdown_mm_ss, format_quota_balance_mins,
+    EditorQuotaSourceKind, RatchetModalKind, RatchetModalState, RuleEditorDraft, RuleModeKind,
+    DOMAIN_FILTER_THRESHOLD, DOMAIN_PAGE_LIMIT,
+};
 use crate::i18n::{
     event_label, fmt_about_available, fmt_about_downloaded_in, fmt_about_downloading,
-    fmt_about_install_tag, fmt_about_up_to_date, fmt_proportional_preview, fmt_sidebar_downloading,
-    fmt_sidebar_ready, fmt_sidebar_version, strings, Lang,
+    fmt_about_install_tag, fmt_about_up_to_date, fmt_allowlist_item_conflict_badge,
+    fmt_detox_remaining_line, fmt_domains_showing_of, fmt_l3_cooldown_pending_line,
+    fmt_l3_unlocked_banner, fmt_preset_summary_line, fmt_proportional_preview,
+    fmt_quota_status_daily, fmt_quota_status_earned, fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait,
+    fmt_ratchet_l3_pending_body, fmt_rule_active_pass_btn, fmt_rule_count_summary,
+    fmt_rule_open_pass_btn, fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version,
+    strings, Lang,
 };
 use crate::mqtt::MqttConnectionState;
-use crate::rules_io::QuickPack;
 use crate::theme::{
-    badge_button_style, capsule_style, contrast_fg, ghost_button_style, glass_shell_style,
-    hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
-    minimal_switch_knob_style, outline_button_style, primary_button_style,
+    badge_button_style, capsule_style, contrast_fg, ghost_button_style, hairline_divider_style,
+    header_icon_button_style, minimal_switch_button_style, minimal_switch_knob_style,
+    neutral_primary_button_style, outline_button_style, primary_button_style,
     resolve_palette_preview_colors, rgb8, segmented_pill_style, shadcn_card_style,
-    shadcn_input_style, sidebar_nav_button_style, thin_scrollable_style, ThemePalette,
-    FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    shadcn_input_style, sidebar_nav_button_style, solid_shell_style, thin_scrollable_style,
+    tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
+    STRICT_WARNING_AMBER,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::{UpdateStatus, REPO_SLUG};
@@ -194,7 +208,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     .padding([0, 16])
     .align_y(Alignment::Center);
 
-    container(column![
+    let shell: Element<'a, Message> = container(column![
         header,
         hairline(palette),
         main_split,
@@ -203,8 +217,14 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     ])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(glass_shell_style(palette, 8.0))
-    .into()
+    .style(solid_shell_style(palette, 0.0))
+    .into();
+
+    if let Some(modal) = &app.ratchet_modal {
+        stack![shell, ratchet_modal_overlay(modal, lang, palette)].into()
+    } else {
+        shell
+    }
 }
 
 fn sidebar_item<'a>(
@@ -912,224 +932,1540 @@ fn end_of_focus_option<'a>(
 }
 
 // -----------------------------------------------------------------------------
-// Tab 2: Bloqueos (Radar de Apps + Packs Rápidos + Import/Export + Badges)
+// Tab 2: Bloqueos (Tarjetas de BlockRule + Editor + Cupos/Detox + Allowlist L3)
 // -----------------------------------------------------------------------------
 
 fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
     let lang = app.lang();
     let s = strings(lang);
-    let service_card = web_blocker_service_card(app, palette);
+    let now_utc = chrono::Utc::now().timestamp();
+    let utc_offset_secs = i64::from(chrono::Local::now().offset().local_minus_utc());
 
-    let mode_toggle = container(
+    let top_header = row![
+        column![
+            text(s.blocks_title)
+                .size(14)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.blocks_subtitle)
+                .size(12)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+        button(
+            row![
+                icons::lucide(IconKind::Plus, contrast_fg(palette.accent), 12.0),
+                text(s.btn_new_rule).size(12).font(FONT_UI_SEMIBOLD),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 11])
+        .style(neutral_primary_button_style(palette, 8.0))
+        .on_press(Message::OpenCreateRuleEditor),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
+    let mut content = column![top_header].spacing(12);
+
+    if let Some(notice) = &app.blocks_notice {
+        let notice_card = container(
+            row![
+                icons::lucide(IconKind::ShieldAlert, STRICT_WARNING_AMBER, 14.0),
+                text(notice.as_str())
+                    .size(12)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary)
+                    .width(Length::Fill),
+                button(icons::lucide(IconKind::X, palette.text_muted, 12.0))
+                    .width(Length::Fixed(22.0))
+                    .height(Length::Fixed(22.0))
+                    .padding(4)
+                    .style(header_icon_button_style(palette, false))
+                    .on_press(Message::DismissBlocksNotice),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([9, 12])
+        .style(notice_banner_style(palette, STRICT_WARNING_AMBER));
+        content = content.push(notice_card);
+    }
+
+    content = content.push(web_blocker_service_card(app, palette));
+
+    if let Some(editor) = &app.rule_editor {
+        content = content.push(rule_editor_card(editor, lang, palette));
+    }
+
+    if app.config.block_rules.is_empty() {
+        content = content.push(
+            container(
+                text(s.rule_cards_empty)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            )
+            .padding([14, 12])
+            .width(Length::Fill)
+            .style(shadcn_card_style(palette, 10.0)),
+        );
+    } else {
+        for rule in &app.config.block_rules {
+            content = content.push(block_rule_card(
+                app,
+                rule,
+                now_utc,
+                utc_offset_secs,
+                palette,
+            ));
+        }
+    }
+
+    content = content.push(l3_allowlist_card(app, palette));
+    content.into()
+}
+
+fn rule_mode_badge_label(mode: &BlockingRuleMode, s: &crate::i18n::Strings) -> &'static str {
+    match mode {
+        BlockingRuleMode::DuringFocus { .. } => s.mode_focus_label,
+        BlockingRuleMode::Always => s.mode_always_label,
+        BlockingRuleMode::Detox { .. } => s.mode_detox_label,
+        BlockingRuleMode::Quota { .. } => s.mode_quota_label,
+    }
+}
+
+fn rule_mode_kind_label(kind: RuleModeKind, s: &crate::i18n::Strings) -> &'static str {
+    match kind {
+        RuleModeKind::DuringFocus => s.mode_focus_label,
+        RuleModeKind::Always => s.mode_always_label,
+        RuleModeKind::Detox => s.mode_detox_label,
+        RuleModeKind::Quota => s.mode_quota_label,
+    }
+}
+
+fn lock_level_short(level: LockLevel, s: &crate::i18n::Strings) -> &'static str {
+    match level {
+        LockLevel::Level1 => s.lock_badge_l1,
+        LockLevel::Level2 => s.lock_badge_l2,
+        LockLevel::Level3 => s.lock_badge_l3,
+    }
+}
+
+fn block_rule_card<'a>(
+    app: &'a HyperlockApp,
+    rule: &'a BlockRule,
+    now_utc: i64,
+    utc_offset_secs: i64,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let lang = app.lang();
+    let s = strings(lang);
+    let expanded = app.expanded_rule_id.as_deref() == Some(rule.id.as_str());
+
+    let mode_color = match &rule.mode {
+        BlockingRuleMode::DuringFocus { .. } => palette.focus_accent,
+        BlockingRuleMode::Always => palette.text_muted,
+        BlockingRuleMode::Detox { .. } => STRICT_WARNING_AMBER,
+        BlockingRuleMode::Quota { .. } => palette.break_accent,
+    };
+
+    let mode_pill = container(
+        text(rule_mode_badge_label(&rule.mode, s))
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(mode_color),
+    )
+    .padding([2, 7])
+    .style(capsule_style(palette, 6.0));
+
+    let lock_pill = container(
+        text(lock_level_short(rule.lock_level, s))
+            .size(11)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(palette.text_muted),
+    )
+    .padding([2, 6])
+    .style(capsule_style(palette, 6.0));
+
+    let chevron = if expanded {
+        IconKind::ChevronDown
+    } else {
+        IconKind::ChevronRight
+    };
+
+    let resolved = resolve_rule_targets(rule);
+    let exceptions_count = rule.excluded_domains.len() + rule.excluded_apps.len();
+
+    let mut title_info_col = column![
         row![
-            button(
-                container(text(s.mode_blocked).size(12).font(FONT_UI_MEDIUM))
-                    .width(Length::Fill)
-                    .align_x(Alignment::Center),
+            text(rule.name.as_str())
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(if rule.enabled {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                }),
+            mode_pill,
+            lock_pill,
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
+        text(fmt_rule_count_summary(
+            lang,
+            resolved.domains.len(),
+            resolved.apps.len(),
+            exceptions_count,
+        ))
+        .size(11)
+        .font(FONT_UI)
+        .color(palette.text_muted),
+    ]
+    .spacing(3);
+
+    if !rule.preset_ids.is_empty() {
+        let mut cat_badges = row![].spacing(4);
+        for preset_id in &rule.preset_ids {
+            if let Some(preset) = find_preset(preset_id) {
+                let label = match lang {
+                    Lang::Es => preset.name_es,
+                    Lang::En => preset.name_en,
+                };
+                cat_badges = cat_badges.push(
+                    container(
+                        text(format!("{label} · {}", preset.domains.len()))
+                            .size(10)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                    )
+                    .padding([2, 6])
+                    .style(capsule_style(palette, 6.0)),
+                );
+            }
+        }
+        title_info_col = title_info_col.push(cat_badges.wrap());
+    }
+
+    let header_left = button(
+        row![
+            icons::lucide(chevron, palette.text_muted, 13.0),
+            title_info_col,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([2, 4])
+    .style(ghost_button_style(palette))
+    .on_press(Message::ToggleRuleExpanded(rule.id.clone()));
+
+    let header_actions = row![
+        button(icons::lucide(IconKind::Pencil, palette.text_muted, 12.0))
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .padding(5)
+            .style(header_icon_button_style(palette, false))
+            .on_press(Message::OpenEditRuleEditor(rule.id.clone())),
+        button(icons::lucide(IconKind::Trash2, palette.text_muted, 12.0))
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .padding(5)
+            .style(header_icon_button_style(palette, false))
+            .on_press(Message::DeleteBlockRule(rule.id.clone())),
+        minimal_switch(
+            rule.enabled,
+            Message::ToggleRuleEnabled(rule.id.clone(), !rule.enabled),
+            palette,
+        ),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    let header_row = container(
+        row![header_left, header_actions]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    )
+    .padding([9, 12]);
+
+    let mut card_col = column![header_row];
+
+    // Operational state row (zero daily history / zero streaks / zero analytics)
+    let status_row: Option<Element<'a, Message>> = match &rule.mode {
+        BlockingRuleMode::DuringFocus { include_breaks } => Some(
+            container(
+                text(if *include_breaks {
+                    s.mode_focus_breaks_desc
+                } else {
+                    s.mode_focus_desc
+                })
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
             )
-            .width(Length::Fill)
-            .padding([5, 8])
-            .style(segmented_pill_style(
-                palette,
-                app.new_rule_mode == RuleMode::Blacklist,
-            ))
-            .on_press(Message::NewRuleModeChanged(RuleMode::Blacklist)),
-            button(
-                container(text(s.mode_allowed).size(12).font(FONT_UI_MEDIUM))
-                    .width(Length::Fill)
-                    .align_x(Alignment::Center),
+            .padding([6, 12])
+            .into(),
+        ),
+        BlockingRuleMode::Always => Some(
+            container(
+                text(s.mode_always_desc)
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
             )
-            .width(Length::Fill)
-            .padding([5, 8])
-            .style(segmented_pill_style(
+            .padding([6, 12])
+            .into(),
+        ),
+        BlockingRuleMode::Detox { ends_at_utc } => {
+            let remaining = *ends_at_utc - now_utc;
+            let status_txt = if remaining > 0 {
+                fmt_detox_remaining_line(lang, &format_detox_remaining(remaining, lang))
+            } else {
+                s.detox_expired_badge.to_string()
+            };
+            Some(
+                container(
+                    row![
+                        text(status_txt)
+                            .size(12)
+                            .font(FONT_UI_MEDIUM)
+                            .color(if remaining > 0 {
+                                STRICT_WARNING_AMBER
+                            } else {
+                                palette.text_muted
+                            })
+                            .width(Length::Fill),
+                        button(
+                            row![
+                                icons::lucide(IconKind::Plus, palette.text_muted, 11.0),
+                                text(s.btn_extend_detox_24h).size(11).font(FONT_UI_SEMIBOLD),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([4, 9])
+                        .style(outline_button_style(palette, false))
+                        .on_press(Message::ExtendDetoxRule24h(rule.id.clone())),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 12])
+                .into(),
+            )
+        }
+        BlockingRuleMode::Quota {
+            source,
+            pass_duration_minutes,
+            allow_during_breaks,
+        } => {
+            let (rem_secs, cycles_today) =
+                effective_remaining_quota_secs(rule, &app.quota_states, now_utc, utc_offset_secs);
+            let rem_formatted = format_quota_balance_mins(rem_secs);
+            let balance_line = match source {
+                QuotaSource::DailyFixed { daily_minutes, .. } => {
+                    fmt_quota_status_daily(lang, &rem_formatted, *daily_minutes)
+                }
+                QuotaSource::EarnedByFocus {
+                    pomodoros_per_reward,
+                    reward_minutes,
+                    daily_cap_minutes,
+                    ..
+                } => fmt_quota_status_earned(
+                    lang,
+                    &rem_formatted,
+                    *daily_cap_minutes,
+                    cycles_today,
+                    *pomodoros_per_reward,
+                    *reward_minutes,
+                ),
+            };
+            let break_tag = if *allow_during_breaks {
+                s.quota_break_allowed
+            } else {
+                s.quota_break_blocked
+            };
+
+            let active_pass = app
+                .active_passes
+                .iter()
+                .find(|p| p.rule_id == rule.id && p.expires_at_utc > now_utc);
+
+            let pass_cta: Element<'a, Message> = if let Some(pass) = active_pass {
+                let mm_ss = format_pass_countdown_mm_ss((pass.expires_at_utc - now_utc).max(0));
+                button(
+                    text(fmt_rule_active_pass_btn(lang, &mm_ss))
+                        .size(11)
+                        .font(FONT_MONO_SEMIBOLD),
+                )
+                .padding([5, 10])
+                .style(primary_button_style(
+                    palette,
+                    7.0,
+                    Some(palette.break_accent),
+                ))
+                .on_press(Message::EndQuotaPass(rule.id.clone()))
+                .into()
+            } else {
+                let ctx = app.evaluation_context();
+                let allowed_phase = !ctx.is_focus_active
+                    && (ctx.is_idle || (*allow_during_breaks && ctx.is_break_active));
+                let can_open = rule.enabled && allowed_phase && rem_secs > 0;
+                let mut btn = button(
+                    text(fmt_rule_open_pass_btn(lang, *pass_duration_minutes))
+                        .size(11)
+                        .font(FONT_UI_SEMIBOLD),
+                )
+                .padding([5, 10])
+                .style(outline_button_style(palette, false));
+                if can_open {
+                    btn = btn.on_press(Message::StartQuotaPass(rule.id.clone()));
+                }
+                btn.into()
+            };
+
+            Some(
+                container(
+                    row![
+                        column![
+                            text(balance_line)
+                                .size(12)
+                                .font(FONT_UI_MEDIUM)
+                                .color(palette.text_primary),
+                            text(break_tag)
+                                .size(11)
+                                .font(FONT_UI)
+                                .color(palette.text_muted),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        pass_cta,
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 12])
+                .into(),
+            )
+        }
+    };
+
+    if let Some(sr) = status_row {
+        card_col = card_col.push(hairline(palette)).push(sr);
+    }
+
+    if let Some(pending) = rule.pending_unlock {
+        let pending_bar: Element<'a, Message> = if now_utc < pending.unlocks_at_utc {
+            let rem_str = format_cooldown_remaining(pending.unlocks_at_utc - now_utc, lang);
+            container(
+                row![
+                    icons::lucide(IconKind::Clock, STRICT_WARNING_AMBER, 12.0),
+                    text(fmt_l3_cooldown_pending_line(lang, &rem_str))
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(STRICT_WARNING_AMBER)
+                        .width(Length::Fill),
+                    button(text(s.btn_cancel_l3_unlock).size(11).font(FONT_UI_MEDIUM))
+                        .padding([3, 8])
+                        .style(outline_button_style(palette, false))
+                        .on_press(Message::RatchetCancelL3Unlock(rule.id.clone())),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([7, 12])
+            .into()
+        } else {
+            container(
+                row![
+                    icons::lucide(IconKind::Check, palette.break_accent, 12.0),
+                    text(fmt_l3_unlocked_banner(lang))
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.break_accent),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([7, 12])
+            .into()
+        };
+        card_col = card_col.push(hairline(palette)).push(pending_bar);
+    }
+
+    if expanded {
+        card_col = card_col
+            .push(hairline(palette))
+            .push(expanded_rule_targets_drawer(app, rule, palette));
+    }
+
+    container(card_col)
+        .width(Length::Fill)
+        .style(shadcn_card_style(palette, 10.0))
+        .into()
+}
+
+fn expanded_rule_targets_drawer<'a>(
+    app: &'a HyperlockApp,
+    rule: &'a BlockRule,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let lang = app.lang();
+    let s = strings(lang);
+
+    // 1. Categorías (referencias a preset_ids, sin volcar URLs internas)
+    let mut attached_categories = row![].spacing(6).align_y(Alignment::Center);
+    let mut has_attached_presets = false;
+    for preset_id in &rule.preset_ids {
+        if let Some(preset) = find_preset(preset_id) {
+            has_attached_presets = true;
+            let (label, desc) = match lang {
+                Lang::Es => (preset.name_es, preset.description_es),
+                Lang::En => (preset.name_en, preset.description_en),
+            };
+            let chip = button(
+                row![
+                    text(format!("{label} · {}", preset.domains.len()))
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 8])
+            .style(badge_button_style(palette, palette.break_accent))
+            .on_press(Message::DetachPresetFromRule(
+                rule.id.clone(),
+                preset.id.to_string(),
+            ));
+
+            attached_categories = attached_categories.push(
+                tooltip(
+                    chip,
+                    container(
+                        text(desc)
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                    )
+                    .padding([5, 8])
+                    .style(tooltip_box_style(palette)),
+                    tooltip::Position::Top,
+                )
+                .gap(6),
+            );
+        }
+    }
+
+    let attached_block: Element<'a, Message> = if has_attached_presets {
+        attached_categories.wrap().into()
+    } else {
+        text(s.rule_categories_empty)
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.text_muted)
+            .into()
+    };
+
+    let mut available_presets_row = row![].spacing(6);
+    let mut has_available_presets = false;
+    for preset in all_presets() {
+        let already_attached = rule
+            .preset_ids
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(preset.id));
+        if !already_attached {
+            has_available_presets = true;
+            available_presets_row = available_presets_row.push(preset_chip_with_tooltip(
+                preset,
+                false,
+                lang,
                 palette,
-                app.new_rule_mode == RuleMode::Allowlist,
-            ))
-            .on_press(Message::NewRuleModeChanged(RuleMode::Allowlist)),
+                Message::AttachPresetToRule(rule.id.clone(), preset.id),
+            ));
+        }
+    }
+
+    let mut categories_section = column![
+        text(s.rule_categories_title)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_muted),
+        attached_block,
+    ]
+    .spacing(6);
+
+    if has_available_presets {
+        categories_section = categories_section.push(
+            column![
+                text(s.rule_add_category_title)
+                    .size(10)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_muted),
+                available_presets_row.wrap(),
+            ]
+            .spacing(4),
+        );
+    }
+
+    // 2. Dominios y apps manuales
+    let kind_toggle = container(
+        row![
+            button(text(s.add_web).size(11).font(FONT_UI_MEDIUM))
+                .padding([4, 8])
+                .style(segmented_pill_style(
+                    palette,
+                    app.rule_target_kind == RuleKind::Domain,
+                ))
+                .on_press(Message::RuleTargetKindChanged(RuleKind::Domain)),
+            button(text(s.add_app).size(11).font(FONT_UI_MEDIUM))
+                .padding([4, 8])
+                .style(segmented_pill_style(
+                    palette,
+                    app.rule_target_kind == RuleKind::App,
+                ))
+                .on_press(Message::RuleTargetKindChanged(RuleKind::App)),
         ]
         .spacing(2),
     )
-    .width(Length::Fill)
     .padding(2)
-    .style(capsule_style(palette, 8.0));
+    .style(capsule_style(palette, 7.0));
 
-    // Tarjeta 1: Radar de Apps abiertas ahora
-    let action_verb = match app.new_rule_mode {
-        RuleMode::Blacklist => s.btn_block,
-        RuleMode::Allowlist => s.btn_allow,
-    };
-    let refresh_btn = button(
-        row![
-            icons::lucide(IconKind::RefreshCw, palette.text_muted, 12.0),
-            text(if app.refreshing_open_windows {
-                s.open_apps_searching
+    let add_bar = row![
+        kind_toggle,
+        text_input(
+            if app.rule_target_kind == RuleKind::Domain {
+                s.add_web_placeholder
             } else {
-                s.open_apps_refresh
-            })
-            .size(12)
-            .font(FONT_UI_MEDIUM),
-        ]
-        .spacing(5)
-        .align_y(Alignment::Center),
-    )
-    .padding([4, 8])
-    .style(outline_button_style(palette, false))
-    .on_press(Message::RefreshOpenWindows);
-
-    let radar_header = row![
-        text(s.open_apps_title)
-            .size(13)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary)
-            .width(Length::Fill),
-        refresh_btn,
+                s.add_app_placeholder
+            },
+            &app.rule_target_input,
+        )
+        .on_input(Message::RuleTargetInputChanged)
+        .on_submit(Message::AddTargetsToRule(rule.id.clone()))
+        .font(FONT_UI)
+        .padding([6, 10])
+        .size(12)
+        .style(shadcn_input_style(palette)),
+        button(
+            container(icons::lucide(IconKind::Plus, palette.accent_fg, 13.0))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .align_y(Alignment::Center),
+        )
+        .width(Length::Fixed(28.0))
+        .height(Length::Fixed(28.0))
+        .padding(0)
+        .style(primary_button_style(palette, 7.0, None))
+        .on_press(Message::AddTargetsToRule(rule.id.clone())),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let radar_list: Element<'a, Message> = if app.open_windows.is_empty() {
-        container(
-            text(s.open_apps_empty)
-                .size(12)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-        )
-        .padding([4, 2])
-        .into()
-    } else {
-        let mut items = column![].spacing(6);
-        for open_app in app.open_windows.iter().take(12) {
-            let pat_lower = open_app.app_name.trim().to_lowercase();
-            let already_added = app.rules.iter().any(|r| {
-                r.kind == RuleKind::App
-                    && r.mode == app.new_rule_mode
-                    && r.pattern.eq_ignore_ascii_case(&pat_lower)
-            });
+    let filtered = filter_and_paginate_domains(
+        &rule.domains,
+        &app.rule_domain_filter,
+        app.rule_show_all_domains,
+    );
 
-            let action_el: Element<'a, Message> = if already_added {
-                container(
-                    text(s.open_apps_in_list)
-                        .size(11)
-                        .font(FONT_UI_MEDIUM)
-                        .color(palette.text_muted),
+    let chips_area: Element<'a, Message> = if rule.domains.is_empty() && rule.apps.is_empty() {
+        text(s.rule_manual_targets_empty)
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.text_muted)
+            .into()
+    } else {
+        let mut chips = row![].spacing(6).align_y(Alignment::Center);
+        for dom in &filtered.visible {
+            chips = chips.push(
+                button(
+                    row![
+                        text(s.kind_web_badge)
+                            .size(10)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_muted),
+                        text(dom.as_str())
+                            .size(12)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                        icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
                 )
-                .padding([3, 8])
-                .style(capsule_style(palette, 6.0))
-                .into()
-            } else {
-                button(text(action_verb).size(11).font(FONT_UI_SEMIBOLD))
+                .padding([4, 8])
+                .style(badge_button_style(palette, palette.friction_accent))
+                .on_press(Message::RemoveTargetFromRule(
+                    rule.id.clone(),
+                    RuleKind::Domain,
+                    (*dom).clone(),
+                )),
+            );
+        }
+        for app_name in &rule.apps {
+            chips = chips.push(
+                button(
+                    row![
+                        text(s.kind_app_badge)
+                            .size(10)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_muted),
+                        text(app_name.as_str())
+                            .size(12)
+                            .font(FONT_UI_MEDIUM)
+                            .color(palette.text_primary),
+                        icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([4, 8])
+                .style(badge_button_style(palette, palette.focus_accent))
+                .on_press(Message::RemoveTargetFromRule(
+                    rule.id.clone(),
+                    RuleKind::App,
+                    app_name.clone(),
+                )),
+            );
+        }
+        chips.wrap().into()
+    };
+
+    let io_row = row![
+        button(
+            row![
+                icons::lucide(IconKind::Upload, palette.text_muted, 11.0),
+                text(s.btn_import).size(11).font(FONT_UI_MEDIUM),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([4, 8])
+        .style(outline_button_style(palette, false))
+        .on_press(Message::ImportTargetsToRule(rule.id.clone())),
+        button(
+            row![
+                icons::lucide(IconKind::Download, palette.text_muted, 11.0),
+                text(s.btn_export).size(11).font(FONT_UI_MEDIUM),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([4, 8])
+        .style(outline_button_style(palette, false))
+        .on_press(Message::ExportRuleTargets(rule.id.clone())),
+        Space::with_width(Length::Fill),
+        button(
+            row![
+                icons::lucide(IconKind::RefreshCw, palette.text_muted, 11.0),
+                text(if app.refreshing_open_windows {
+                    s.open_apps_searching
+                } else {
+                    s.rule_open_radar_btn
+                })
+                .size(11)
+                .font(FONT_UI_MEDIUM),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        )
+        .padding([4, 8])
+        .style(outline_button_style(palette, false))
+        .on_press(Message::RefreshOpenWindows),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    let mut drawer_col = column![categories_section, hairline(palette)].spacing(8);
+
+    drawer_col = drawer_col.push(
+        text(s.rule_manual_targets_label)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_muted),
+    );
+    drawer_col = drawer_col.push(add_bar);
+
+    if rule.domains.len() > DOMAIN_FILTER_THRESHOLD {
+        drawer_col = drawer_col.push(
+            text_input(s.rule_search_placeholder, &app.rule_domain_filter)
+                .on_input(Message::RuleDomainFilterChanged)
+                .font(FONT_UI)
+                .padding([5, 10])
+                .size(12)
+                .style(shadcn_input_style(palette)),
+        );
+    }
+
+    drawer_col = drawer_col.push(chips_area);
+
+    if filtered.total_matching > DOMAIN_PAGE_LIMIT {
+        drawer_col = drawer_col.push(
+            row![
+                text(fmt_domains_showing_of(
+                    lang,
+                    filtered.visible.len(),
+                    filtered.total_matching
+                ))
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted)
+                .width(Length::Fill),
+                button(
+                    text(if app.rule_show_all_domains {
+                        s.rule_show_less
+                    } else {
+                        s.rule_show_all
+                    })
+                    .size(11)
+                    .font(FONT_UI_MEDIUM),
+                )
+                .padding([3, 9])
+                .style(outline_button_style(palette, app.rule_show_all_domains))
+                .on_press(Message::ToggleRuleShowAllDomains),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    drawer_col = drawer_col.push(io_row);
+
+    // 3. Excepciones por regla (si tiene categorías vinculadas o ya tiene excepciones)
+    if !rule.preset_ids.is_empty()
+        || !rule.excluded_domains.is_empty()
+        || !rule.excluded_apps.is_empty()
+    {
+        let ex_kind_toggle = container(
+            row![
+                button(text(s.add_web).size(11).font(FONT_UI_MEDIUM))
                     .padding([4, 8])
+                    .style(segmented_pill_style(
+                        palette,
+                        app.rule_exception_kind == RuleKind::Domain,
+                    ))
+                    .on_press(Message::RuleExceptionKindChanged(RuleKind::Domain)),
+                button(text(s.add_app).size(11).font(FONT_UI_MEDIUM))
+                    .padding([4, 8])
+                    .style(segmented_pill_style(
+                        palette,
+                        app.rule_exception_kind == RuleKind::App,
+                    ))
+                    .on_press(Message::RuleExceptionKindChanged(RuleKind::App)),
+            ]
+            .spacing(2),
+        )
+        .padding(2)
+        .style(capsule_style(palette, 7.0));
+
+        let ex_add_bar = row![
+            ex_kind_toggle,
+            text_input(
+                if app.rule_exception_kind == RuleKind::Domain {
+                    s.rule_exception_placeholder
+                } else {
+                    s.add_app_placeholder
+                },
+                &app.rule_exception_input,
+            )
+            .on_input(Message::RuleExceptionInputChanged)
+            .on_submit(Message::AddExceptionToRule(rule.id.clone()))
+            .font(FONT_UI)
+            .padding([6, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+            button(
+                container(icons::lucide(IconKind::Plus, palette.accent_fg, 13.0))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::Fixed(28.0))
+            .height(Length::Fixed(28.0))
+            .padding(0)
+            .style(primary_button_style(palette, 7.0, None))
+            .on_press(Message::AddExceptionToRule(rule.id.clone())),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        let ex_chips: Element<'a, Message> =
+            if rule.excluded_domains.is_empty() && rule.excluded_apps.is_empty() {
+                text(s.rule_exceptions_empty)
+                    .size(12)
+                    .font(FONT_UI)
+                    .color(palette.text_muted)
+                    .into()
+            } else {
+                let mut ex_row = row![].spacing(6).align_y(Alignment::Center);
+                for dom in &rule.excluded_domains {
+                    ex_row = ex_row.push(
+                        button(
+                            row![
+                                text(s.kind_web_badge)
+                                    .size(10)
+                                    .font(FONT_UI_SEMIBOLD)
+                                    .color(palette.text_muted),
+                                text(dom.as_str())
+                                    .size(12)
+                                    .font(FONT_UI_MEDIUM)
+                                    .color(palette.text_primary),
+                                icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                            ]
+                            .spacing(5)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([4, 8])
+                        .style(badge_button_style(palette, STRICT_WARNING_AMBER))
+                        .on_press(Message::RemoveExceptionFromRule(
+                            rule.id.clone(),
+                            RuleKind::Domain,
+                            dom.clone(),
+                        )),
+                    );
+                }
+                for app_name in &rule.excluded_apps {
+                    ex_row = ex_row.push(
+                        button(
+                            row![
+                                text(s.kind_app_badge)
+                                    .size(10)
+                                    .font(FONT_UI_SEMIBOLD)
+                                    .color(palette.text_muted),
+                                text(app_name.as_str())
+                                    .size(12)
+                                    .font(FONT_UI_MEDIUM)
+                                    .color(palette.text_primary),
+                                icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                            ]
+                            .spacing(5)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding([4, 8])
+                        .style(badge_button_style(palette, STRICT_WARNING_AMBER))
+                        .on_press(Message::RemoveExceptionFromRule(
+                            rule.id.clone(),
+                            RuleKind::App,
+                            app_name.clone(),
+                        )),
+                    );
+                }
+                ex_row.wrap().into()
+            };
+
+        drawer_col = drawer_col.push(hairline(palette)).push(
+            column![
+                text(s.rule_exceptions_title)
+                    .size(11)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_muted),
+                text(s.rule_exceptions_helper)
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+                ex_add_bar,
+                ex_chips,
+            ]
+            .spacing(6),
+        );
+    }
+
+    if !app.open_windows.is_empty() {
+        let resolved_radar = resolve_rule_targets(rule);
+        let mut radar_items = column![].spacing(4);
+        for open_app in app.open_windows.iter().take(8) {
+            let norm_app = hyperlock_core::normalize_app_target(&open_app.app_name);
+            let already_added = norm_app
+                .as_deref()
+                .map(|norm| {
+                    resolved_radar
+                        .apps
+                        .iter()
+                        .any(|a| hyperlock_core::normalize_app_target(a).as_deref() == Some(norm))
+                })
+                .unwrap_or(false);
+            let action_btn: Element<'a, Message> = if already_added {
+                text(s.open_apps_in_list)
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted)
+                    .into()
+            } else {
+                button(text(s.btn_block).size(11).font(FONT_UI_SEMIBOLD))
+                    .padding([3, 8])
                     .style(outline_button_style(palette, false))
-                    .on_press(Message::AddQuickRule(
-                        RuleKind::App,
+                    .on_press(Message::AddSingleAppToRule(
+                        rule.id.clone(),
                         open_app.app_name.clone(),
                     ))
                     .into()
             };
+            radar_items = radar_items.push(
+                row![
+                    text(open_app.app_name.as_str())
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    text(truncate_chars(&open_app.window_title, 28))
+                        .size(11)
+                        .font(FONT_UI)
+                        .color(palette.text_muted)
+                        .width(Length::Fill),
+                    action_btn,
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        drawer_col = drawer_col.push(hairline(palette)).push(radar_items);
+    }
 
-            items = items.push(
+    container(drawer_col).padding([10, 12]).into()
+}
+
+fn preset_chip_with_tooltip<'a>(
+    preset: &'static BlockingPreset,
+    selected: bool,
+    lang: Lang,
+    palette: ThemePalette,
+    on_press: Message,
+) -> Element<'a, Message> {
+    let (label, desc) = match lang {
+        Lang::Es => (preset.name_es, preset.description_es),
+        Lang::En => (preset.name_en, preset.description_en),
+    };
+    let icon = if selected {
+        IconKind::Check
+    } else {
+        IconKind::Plus
+    };
+    let chip = button(
+        row![
+            icons::lucide(
+                icon,
+                if selected {
+                    palette.break_accent
+                } else {
+                    palette.text_muted
+                },
+                10.0,
+            ),
+            text(format!("{label} · {}", preset.domains.len()))
+                .size(11)
+                .font(if selected {
+                    FONT_UI_SEMIBOLD
+                } else {
+                    FONT_UI_MEDIUM
+                }),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(outline_button_style(palette, selected))
+    .on_press(on_press);
+
+    tooltip(
+        chip,
+        container(
+            text(desc)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_primary),
+        )
+        .padding([5, 8])
+        .style(tooltip_box_style(palette)),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
+fn rule_editor_card<'a>(
+    editor: &'a RuleEditorDraft,
+    lang: Lang,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let s = strings(lang);
+    let is_editing = editor.editing_rule_id.is_some();
+    let title = if is_editing {
+        s.editor_title_edit
+    } else {
+        s.editor_title_new
+    };
+
+    let header = row![
+        text(title)
+            .size(13)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_primary)
+            .width(Length::Fill),
+        button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+            .width(Length::Fixed(24.0))
+            .height(Length::Fixed(24.0))
+            .padding(5)
+            .style(header_icon_button_style(palette, false))
+            .on_press(Message::CloseRuleEditor),
+    ]
+    .align_y(Alignment::Center);
+
+    let mut body = column![].spacing(10);
+
+    {
+        let mut preset_chips = row![].spacing(6);
+        for preset in all_presets() {
+            let selected = editor
+                .preset_ids
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(preset.id));
+            preset_chips = preset_chips.push(preset_chip_with_tooltip(
+                preset,
+                selected,
+                lang,
+                palette,
+                Message::EditorTogglePreset(preset.id),
+            ));
+        }
+        let mut templates_col = column![
+            text(s.editor_lbl_templates)
+                .size(11)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_muted),
+            preset_chips.wrap(),
+        ]
+        .spacing(6);
+
+        if !editor.preset_ids.is_empty() {
+            let mut preview_domains = std::collections::BTreeSet::new();
+            let mut preview_apps = std::collections::BTreeSet::new();
+            for id in &editor.preset_ids {
+                if let Some(p) = find_preset(id) {
+                    preview_domains.extend(p.domains.iter().copied());
+                    preview_apps.extend(p.apps.iter().copied());
+                }
+            }
+            templates_col = templates_col.push(
+                text(fmt_preset_summary_line(
+                    lang,
+                    editor.preset_ids.len(),
+                    preview_domains.len(),
+                    preview_apps.len(),
+                ))
+                .size(11)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.break_accent),
+            );
+        }
+        body = body.push(templates_col);
+    }
+
+    let name_row = column![
+        text(s.editor_lbl_name)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_muted),
+        text_input(s.editor_name_placeholder, &editor.name)
+            .on_input(Message::EditorNameChanged)
+            .font(FONT_UI)
+            .padding([6, 10])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(4);
+
+    let mut mode_pills = row![].spacing(2);
+    for mk in RuleModeKind::ALL {
+        mode_pills = mode_pills.push(
+            button(
+                container(
+                    text(rule_mode_kind_label(mk, s))
+                        .size(11)
+                        .font(FONT_UI_MEDIUM),
+                )
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            )
+            .width(Length::Fill)
+            .padding([5, 6])
+            .style(segmented_pill_style(palette, editor.mode_kind == mk))
+            .on_press(Message::EditorModeChanged(mk)),
+        );
+    }
+    let mode_row = column![
+        text(s.editor_lbl_mode)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_muted),
+        container(mode_pills)
+            .width(Length::Fill)
+            .padding(2)
+            .style(capsule_style(palette, 8.0)),
+    ]
+    .spacing(4);
+
+    let mut lock_pills = row![].spacing(2);
+    for lvl in [LockLevel::Level1, LockLevel::Level2, LockLevel::Level3] {
+        lock_pills = lock_pills.push(
+            button(
+                container(
+                    text(lock_level_short(lvl, s))
+                        .size(11)
+                        .font(FONT_MONO_SEMIBOLD),
+                )
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            )
+            .width(Length::Fill)
+            .padding([5, 6])
+            .style(segmented_pill_style(palette, editor.lock_level == lvl))
+            .on_press(Message::EditorLockLevelChanged(lvl)),
+        );
+    }
+    let lock_row = column![
+        text(s.editor_lbl_lock_level)
+            .size(11)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_muted),
+        container(lock_pills)
+            .width(Length::Fill)
+            .padding(2)
+            .style(capsule_style(palette, 8.0)),
+    ]
+    .spacing(4);
+
+    body = body.push(name_row).push(mode_row).push(lock_row);
+
+    match editor.mode_kind {
+        RuleModeKind::DuringFocus => {
+            body = body.push(
                 row![
                     column![
-                        text(open_app.app_name.as_str())
-                            .size(13)
+                        text(s.editor_lbl_focus_include_breaks)
+                            .size(12)
                             .font(FONT_UI_MEDIUM)
                             .color(palette.text_primary),
-                        text(truncate_chars(&open_app.window_title, 42))
-                            .size(11)
+                        text(s.editor_hint_focus_include_breaks)
+                            .size(10)
                             .font(FONT_UI)
                             .color(palette.text_muted),
                     ]
-                    .spacing(1)
+                    .spacing(2)
                     .width(Length::Fill),
-                    action_el,
+                    minimal_switch(
+                        editor.include_breaks,
+                        Message::EditorFocusIncludeBreaksToggled(!editor.include_breaks),
+                        palette,
+                    ),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
             );
         }
-        items.into()
-    };
-
-    let radar_card = container(column![
-        container(radar_header).padding([9, 12]),
-        hairline(palette),
-        container(radar_list).padding([9, 12]),
-    ])
-    .style(shadcn_card_style(palette, 10.0));
-
-    // Tarjeta 2: Packs rápidos + Importar/Exportar
-    let mut packs_row = row![].spacing(6);
-    for pack in QuickPack::ALL {
-        packs_row = packs_row.push(
-            button(
+        RuleModeKind::Always => {}
+        RuleModeKind::Detox => {
+            let presets = row![
+                detox_preset_btn(s.editor_detox_1d, 24, &editor.detox_hours_input, palette),
+                detox_preset_btn(s.editor_detox_3d, 72, &editor.detox_hours_input, palette),
+                detox_preset_btn(s.editor_detox_7d, 168, &editor.detox_hours_input, palette),
+                detox_preset_btn(s.editor_detox_30d, 720, &editor.detox_hours_input, palette),
+            ]
+            .spacing(6);
+            body = body.push(
+                column![
+                    text(s.editor_lbl_detox_hours)
+                        .size(11)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_muted),
+                    row![
+                        text_input("24", &editor.detox_hours_input)
+                            .on_input(Message::EditorDetoxHoursChanged)
+                            .font(FONT_MONO_SEMIBOLD)
+                            .padding([6, 10])
+                            .size(12)
+                            .width(Length::Fixed(96.0))
+                            .style(shadcn_input_style(palette)),
+                        presets,
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(4),
+            );
+        }
+        RuleModeKind::Quota => {
+            let source_toggle = container(
                 row![
-                    icons::lucide(IconKind::Plus, palette.text_muted, 11.0),
-                    text(pack.label_for(lang)).size(12).font(FONT_UI_MEDIUM),
+                    button(
+                        container(text(s.editor_quota_daily).size(11).font(FONT_UI_MEDIUM))
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding([5, 6])
+                    .style(segmented_pill_style(
+                        palette,
+                        editor.quota_source_kind == EditorQuotaSourceKind::DailyFixed,
+                    ))
+                    .on_press(Message::EditorQuotaSourceChanged(
+                        EditorQuotaSourceKind::DailyFixed
+                    )),
+                    button(
+                        container(text(s.editor_quota_earned).size(11).font(FONT_UI_MEDIUM))
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .width(Length::Fill)
+                    .padding([5, 6])
+                    .style(segmented_pill_style(
+                        palette,
+                        editor.quota_source_kind == EditorQuotaSourceKind::EarnedByFocus,
+                    ))
+                    .on_press(Message::EditorQuotaSourceChanged(
+                        EditorQuotaSourceKind::EarnedByFocus
+                    )),
+                ]
+                .spacing(2),
+            )
+            .width(Length::Fill)
+            .padding(2)
+            .style(capsule_style(palette, 8.0));
+
+            let mut quota_fields = column![
+                text(s.editor_lbl_quota_source)
+                    .size(11)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_muted),
+                source_toggle,
+            ]
+            .spacing(6);
+
+            match editor.quota_source_kind {
+                EditorQuotaSourceKind::DailyFixed => {
+                    quota_fields = quota_fields.push(
+                        row![
+                            labeled_num_input(
+                                s.editor_lbl_daily_mins,
+                                &editor.quota_daily_mins_input,
+                                Message::EditorQuotaDailyMinsChanged,
+                                palette,
+                            ),
+                            labeled_num_input(
+                                s.editor_lbl_pass_mins,
+                                &editor.quota_pass_mins_input,
+                                Message::EditorQuotaPassMinsChanged,
+                                palette,
+                            ),
+                            labeled_num_input(
+                                s.editor_lbl_reset_hour,
+                                &editor.quota_reset_hour_input,
+                                Message::EditorQuotaResetHourChanged,
+                                palette,
+                            ),
+                        ]
+                        .spacing(8),
+                    );
+                }
+                EditorQuotaSourceKind::EarnedByFocus => {
+                    quota_fields = quota_fields
+                        .push(
+                            row![
+                                labeled_num_input(
+                                    s.editor_lbl_pomodoros,
+                                    &editor.quota_pomodoros_input,
+                                    Message::EditorQuotaPomodorosChanged,
+                                    palette,
+                                ),
+                                labeled_num_input(
+                                    s.editor_lbl_reward_mins,
+                                    &editor.quota_reward_mins_input,
+                                    Message::EditorQuotaRewardMinsChanged,
+                                    palette,
+                                ),
+                                labeled_num_input(
+                                    s.editor_lbl_daily_cap,
+                                    &editor.quota_daily_cap_input,
+                                    Message::EditorQuotaCapMinsChanged,
+                                    palette,
+                                ),
+                            ]
+                            .spacing(8),
+                        )
+                        .push(
+                            row![
+                                labeled_num_input(
+                                    s.editor_lbl_pass_mins,
+                                    &editor.quota_pass_mins_input,
+                                    Message::EditorQuotaPassMinsChanged,
+                                    palette,
+                                ),
+                                labeled_num_input(
+                                    s.editor_lbl_reset_hour,
+                                    &editor.quota_reset_hour_input,
+                                    Message::EditorQuotaResetHourChanged,
+                                    palette,
+                                ),
+                            ]
+                            .spacing(8),
+                        );
+                }
+            }
+
+            quota_fields = quota_fields.push(
+                row![
+                    text(s.editor_lbl_allow_breaks)
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary)
+                        .width(Length::Fill),
+                    minimal_switch(
+                        editor.quota_allow_during_breaks,
+                        Message::EditorQuotaAllowBreaksToggled(!editor.quota_allow_during_breaks),
+                        palette,
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+            body = body.push(quota_fields);
+        }
+    }
+
+    if !is_editing {
+        body = body.push(
+            row![
+                column![
+                    text(s.editor_lbl_initial_domains)
+                        .size(11)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_muted),
+                    text_input(s.add_web_placeholder, &editor.initial_domains_input)
+                        .on_input(Message::EditorInitialDomainsChanged)
+                        .font(FONT_UI)
+                        .padding([6, 10])
+                        .size(12)
+                        .style(shadcn_input_style(palette)),
                 ]
                 .spacing(4)
-                .align_y(Alignment::Center),
-            )
-            .padding([5, 9])
-            .style(outline_button_style(palette, false))
-            .on_press(Message::ApplyQuickPack(pack)),
+                .width(Length::Fill),
+                column![
+                    text(s.editor_lbl_initial_apps)
+                        .size(11)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_muted),
+                    text_input(s.add_app_placeholder, &editor.initial_apps_input)
+                        .on_input(Message::EditorInitialAppsChanged)
+                        .font(FONT_UI)
+                        .padding([6, 10])
+                        .size(12)
+                        .style(shadcn_input_style(palette)),
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+            ]
+            .spacing(8),
         );
     }
 
-    let io_row = row![
+    if let Some(err) = &editor.validation_error {
+        body = body.push(
+            text(err.as_str())
+                .size(11)
+                .font(FONT_UI_MEDIUM)
+                .color(STRICT_WARNING_AMBER),
+        );
+    }
+
+    let footer_btns = row![
+        Space::with_width(Length::Fill),
+        button(text(s.editor_btn_cancel).size(12).font(FONT_UI_MEDIUM))
+            .padding([6, 12])
+            .style(outline_button_style(palette, false))
+            .on_press(Message::CloseRuleEditor),
         button(
-            row![
-                icons::lucide(IconKind::Upload, palette.text_muted, 12.0),
-                text(s.btn_import).size(12).font(FONT_UI_MEDIUM),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+            text(if is_editing {
+                s.editor_btn_save
+            } else {
+                s.editor_btn_create
+            })
+            .size(12)
+            .font(FONT_UI_SEMIBOLD),
         )
-        .padding([6, 10])
-        .style(outline_button_style(palette, false))
-        .on_press(Message::ImportRules),
-        button(
-            row![
-                icons::lucide(IconKind::Download, palette.text_muted, 12.0),
-                text(s.btn_export).size(12).font(FONT_UI_MEDIUM),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .padding([6, 10])
-        .style(outline_button_style(palette, false))
-        .on_press(Message::ExportRules),
+        .padding([6, 14])
+        .style(neutral_primary_button_style(palette, 8.0))
+        .on_press(Message::SaveRuleEditor),
     ]
     .spacing(8);
 
-    let packs_io_card = container(column![
-        container(
-            column![
-                text(s.quick_packs_title)
-                    .size(13)
-                    .font(FONT_UI_SEMIBOLD)
-                    .color(palette.text_primary),
-                packs_row.wrap(),
-            ]
-            .spacing(8),
-        )
-        .padding([10, 12]),
+    container(column![
+        container(header).padding([9, 12]),
         hairline(palette),
-        container(io_row).padding([9, 12]),
+        container(column![body, footer_btns].spacing(12)).padding([10, 12]),
     ])
-    .style(shadcn_card_style(palette, 10.0));
+    .width(Length::Fill)
+    .style(shadcn_card_style(palette, 10.0))
+    .into()
+}
 
-    // Tarjeta 3: Alta manual + Badges removibles
+fn detox_preset_btn<'a>(
+    label: &'static str,
+    hours: u32,
+    current_val: &str,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let active = current_val.trim().parse::<u32>().ok() == Some(hours);
+    button(text(label).size(11).font(FONT_UI_MEDIUM))
+        .padding([4, 8])
+        .style(outline_button_style(palette, active))
+        .on_press(Message::EditorDetoxPreset(hours))
+        .into()
+}
+
+fn labeled_num_input<'a, F>(
+    label: &'static str,
+    value: &'a str,
+    on_input: F,
+    palette: ThemePalette,
+) -> Element<'a, Message>
+where
+    F: Fn(String) -> Message + 'static,
+{
+    column![
+        text(label).size(11).font(FONT_UI).color(palette.text_muted),
+        text_input("", value)
+            .on_input(on_input)
+            .font(FONT_MONO_SEMIBOLD)
+            .padding([6, 8])
+            .size(12)
+            .style(shadcn_input_style(palette)),
+    ]
+    .spacing(3)
+    .width(Length::Fill)
+    .into()
+}
+
+fn l3_allowlist_card<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+    let lang = app.lang();
+    let s = strings(lang);
+    let now_utc = chrono::Utc::now().timestamp();
     let kind_toggle = container(
         row![
-            button(text(s.add_web).size(12).font(FONT_UI_MEDIUM))
-                .padding([5, 9])
+            button(text(s.add_web).size(11).font(FONT_UI_MEDIUM))
+                .padding([4, 8])
                 .style(segmented_pill_style(
                     palette,
                     app.new_rule_kind == RuleKind::Domain,
                 ))
                 .on_press(Message::NewRuleKindChanged(RuleKind::Domain)),
-            button(text(s.add_app).size(12).font(FONT_UI_MEDIUM))
-                .padding([5, 9])
+            button(text(s.add_app).size(11).font(FONT_UI_MEDIUM))
+                .padding([4, 8])
                 .style(segmented_pill_style(
                     palette,
                     app.new_rule_kind == RuleKind::App,
@@ -1139,7 +2475,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         .spacing(2),
     )
     .padding(2)
-    .style(capsule_style(palette, 8.0));
+    .style(capsule_style(palette, 7.0));
 
     let add_bar = row![
         kind_toggle,
@@ -1155,92 +2491,416 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         .on_submit(Message::AddRule)
         .font(FONT_UI)
         .padding([6, 10])
-        .size(13)
+        .size(12)
         .style(shadcn_input_style(palette)),
         button(
-            container(icons::lucide(IconKind::Plus, palette.accent_fg, 14.0))
+            container(icons::lucide(IconKind::Plus, palette.accent_fg, 13.0))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
                 .align_y(Alignment::Center),
         )
-        .width(Length::Fixed(30.0))
-        .height(Length::Fixed(30.0))
+        .width(Length::Fixed(28.0))
+        .height(Length::Fixed(28.0))
         .padding(0)
-        .style(primary_button_style(palette, 8.0, None))
+        .style(primary_button_style(palette, 7.0, None))
         .on_press(Message::AddRule),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let filtered: Vec<_> = app
+    let allowed: Vec<_> = app
         .rules
         .iter()
-        .filter(|r| r.mode == app.new_rule_mode)
+        .filter(|r| r.mode == RuleMode::Allowlist)
         .collect();
 
-    let badge_accent = match app.new_rule_mode {
-        RuleMode::Blacklist => palette.friction_accent,
-        RuleMode::Allowlist => palette.break_accent,
-    };
-
-    let badges_area: Element<'a, Message> = if filtered.is_empty() {
-        container(
-            text(s.rules_empty)
-                .size(12)
-                .font(FONT_UI)
-                .color(palette.text_muted),
-        )
-        .padding([4, 2])
-        .into()
+    let badges_area: Element<'a, Message> = if allowed.is_empty() {
+        text(s.rules_empty)
+            .size(12)
+            .font(FONT_UI)
+            .color(palette.text_muted)
+            .into()
     } else {
         let mut badges = row![].spacing(6).align_y(Alignment::Center);
-        for rule in filtered {
+        for rule in allowed {
             let kind_prefix = match rule.kind {
                 RuleKind::Domain => s.kind_web_badge,
                 RuleKind::App => s.kind_app_badge,
             };
             let pat = rule.pattern.clone();
-            badges = badges.push(
-                button(
-                    row![
-                        text(kind_prefix)
-                            .size(11)
-                            .font(FONT_UI_SEMIBOLD)
-                            .color(palette.text_muted),
-                        text(rule.pattern.as_str())
-                            .size(12)
-                            .font(FONT_UI_MEDIUM)
-                            .color(palette.text_primary),
-                        icons::lucide(IconKind::X, palette.text_muted, 11.0),
-                    ]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-                )
-                .padding([4, 9])
-                .style(badge_button_style(palette, badge_accent))
-                .on_press(Message::DeleteRule(pat)),
+            let chip = button(
+                row![
+                    text(kind_prefix)
+                        .size(10)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_muted),
+                    text(rule.pattern.as_str())
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_primary),
+                    icons::lucide(IconKind::X, palette.text_muted, 10.0),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .padding([4, 8])
+            .style(badge_button_style(palette, palette.break_accent))
+            .on_press(Message::DeleteRule(pat));
+
+            let conflicts = find_allowlist_conflicts(
+                rule.kind,
+                &rule.pattern,
+                &app.config.block_rules,
+                now_utc,
             );
+            if conflicts.is_empty() {
+                badges = badges.push(chip);
+            } else {
+                let conflict_label = fmt_allowlist_item_conflict_badge(lang, &conflicts);
+                let conflict_pill = tooltip(
+                    container(
+                        row![
+                            icons::lucide(IconKind::ShieldAlert, STRICT_WARNING_AMBER, 10.0),
+                            text(conflict_label)
+                                .size(10)
+                                .font(FONT_UI_MEDIUM)
+                                .color(STRICT_WARNING_AMBER),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([3, 7])
+                    .style(capsule_style(palette, 6.0)),
+                    container(
+                        text(s.allowlist_conflict_tooltip)
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                    )
+                    .padding([5, 8])
+                    .style(tooltip_box_style(palette)),
+                    tooltip::Position::Top,
+                )
+                .gap(6);
+
+                badges = badges.push(
+                    row![chip, conflict_pill]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                );
+            }
         }
         badges.wrap().into()
     };
 
-    let rules_card = container(column![
-        container(add_bar).padding([10, 12]),
+    let mut body_col = column![add_bar].spacing(8);
+
+    if let Some(notice) = &app.allowlist_conflict_notice {
+        body_col = body_col.push(
+            container(
+                row![
+                    icons::lucide(IconKind::ShieldAlert, STRICT_WARNING_AMBER, 13.0),
+                    text(notice.as_str())
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(STRICT_WARNING_AMBER)
+                        .width(Length::Fill),
+                    button(icons::lucide(IconKind::X, palette.text_muted, 11.0))
+                        .padding([2, 4])
+                        .style(ghost_button_style(palette))
+                        .on_press(Message::DismissAllowlistNotice),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 10])
+            .style(capsule_style(palette, 7.0)),
+        );
+    }
+
+    body_col = body_col.push(badges_area);
+
+    container(column![
+        container(
+            column![
+                text(s.allowlist_card_title)
+                    .size(13)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary),
+                text(s.allowlist_card_desc)
+                    .size(11)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            ]
+            .spacing(2),
+        )
+        .padding([9, 12]),
         hairline(palette),
-        container(badges_area).padding([10, 12]),
+        container(body_col).padding([10, 12]),
     ])
+    .width(Length::Fill)
+    .style(shadcn_card_style(palette, 10.0))
+    .into()
+}
+
+fn ratchet_modal_overlay<'a>(
+    modal: &'a RatchetModalState,
+    lang: Lang,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let s = strings(lang);
+
+    let (title, body_el, footer_el): (&'static str, Element<'a, Message>, Element<'a, Message>) =
+        match &modal.kind {
+            RatchetModalKind::ConfirmL1 => (
+                s.ratchet_l1_title,
+                column![
+                    text(modal.rule_name.as_str())
+                        .size(13)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_primary),
+                    text(s.ratchet_l1_body)
+                        .size(12)
+                        .font(FONT_UI)
+                        .color(palette.text_muted),
+                ]
+                .spacing(6)
+                .into(),
+                row![
+                    Space::with_width(Length::Fill),
+                    button(text(s.editor_btn_cancel).size(12).font(FONT_UI_MEDIUM))
+                        .padding([6, 12])
+                        .style(outline_button_style(palette, false))
+                        .on_press(Message::RatchetDismiss),
+                    button(text(s.ratchet_l1_confirm).size(12).font(FONT_UI_SEMIBOLD))
+                        .padding([6, 14])
+                        .style(neutral_primary_button_style(palette, 8.0))
+                        .on_press(Message::RatchetConfirm),
+                ]
+                .spacing(8)
+                .into(),
+            ),
+            RatchetModalKind::FrictionL2 {
+                wait_secs,
+                elapsed_secs,
+                phrase_input,
+                paste_blocked,
+            } => {
+                let remaining = wait_secs.saturating_sub(*elapsed_secs);
+                let phrase_ok = phrase_input
+                    .trim()
+                    .eq_ignore_ascii_case(s.ratchet_l2_phrase);
+                let can_apply = remaining == 0 && phrase_ok;
+
+                let mut body = column![text(modal.rule_name.as_str())
+                    .size(13)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary),]
+                .spacing(8);
+
+                if remaining > 0 {
+                    body = body.push(
+                        text(fmt_ratchet_l2_wait(lang, remaining))
+                            .size(13)
+                            .font(FONT_MONO_SEMIBOLD)
+                            .color(STRICT_WARNING_AMBER),
+                    );
+                }
+
+                body = body.push(
+                    text(fmt_ratchet_l2_prompt(lang, s.ratchet_l2_phrase))
+                        .size(12)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_muted),
+                );
+
+                let mut input = text_input(s.ratchet_l2_placeholder, phrase_input)
+                    .on_input(Message::RatchetPhraseChanged)
+                    .on_paste(|_| Message::RatchetPasteBlocked)
+                    .font(FONT_UI)
+                    .padding([8, 10])
+                    .size(12)
+                    .style(shadcn_input_style(palette));
+                if can_apply {
+                    input = input.on_submit(Message::RatchetConfirm);
+                }
+                body = body.push(input);
+
+                if *paste_blocked {
+                    body = body.push(
+                        text(s.ratchet_l2_paste_blocked)
+                            .size(11)
+                            .font(FONT_UI_MEDIUM)
+                            .color(STRICT_WARNING_AMBER),
+                    );
+                }
+
+                let apply_btn: Element<'a, Message> = if can_apply {
+                    button(text(s.ratchet_l2_confirm).size(12).font(FONT_UI_SEMIBOLD))
+                        .padding([6, 14])
+                        .style(neutral_primary_button_style(palette, 8.0))
+                        .on_press(Message::RatchetConfirm)
+                        .into()
+                } else {
+                    button(text(s.ratchet_l2_confirm).size(12).font(FONT_UI_SEMIBOLD))
+                        .padding([6, 14])
+                        .style(outline_button_style(palette, false))
+                        .into()
+                };
+
+                (
+                    s.ratchet_l2_title,
+                    body.into(),
+                    row![
+                        Space::with_width(Length::Fill),
+                        button(text(s.editor_btn_cancel).size(12).font(FONT_UI_MEDIUM))
+                            .padding([6, 12])
+                            .style(outline_button_style(palette, false))
+                            .on_press(Message::RatchetDismiss),
+                        apply_btn,
+                    ]
+                    .spacing(8)
+                    .into(),
+                )
+            }
+            RatchetModalKind::CooldownL3Request { .. } => (
+                s.ratchet_l3_title,
+                column![
+                    text(modal.rule_name.as_str())
+                        .size(13)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(palette.text_primary),
+                    text(s.ratchet_l3_request_body)
+                        .size(12)
+                        .font(FONT_UI)
+                        .color(palette.text_muted),
+                ]
+                .spacing(6)
+                .into(),
+                row![
+                    Space::with_width(Length::Fill),
+                    button(text(s.ratchet_l3_cancel_btn).size(12).font(FONT_UI_MEDIUM))
+                        .padding([6, 12])
+                        .style(outline_button_style(palette, false))
+                        .on_press(Message::RatchetDismiss),
+                    button(
+                        text(s.ratchet_l3_request_btn)
+                            .size(12)
+                            .font(FONT_UI_SEMIBOLD),
+                    )
+                    .padding([6, 14])
+                    .style(neutral_primary_button_style(palette, 8.0))
+                    .on_press(Message::RatchetRequestL3Unlock),
+                ]
+                .spacing(8)
+                .into(),
+            ),
+            RatchetModalKind::CooldownL3Pending { remaining_secs } => {
+                let rem_str = format_cooldown_remaining(*remaining_secs, lang);
+                (
+                    s.ratchet_l3_title,
+                    column![
+                        text(modal.rule_name.as_str())
+                            .size(13)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.text_primary),
+                        text(fmt_ratchet_l3_pending_body(lang, &rem_str))
+                            .size(12)
+                            .font(FONT_UI)
+                            .color(STRICT_WARNING_AMBER),
+                    ]
+                    .spacing(6)
+                    .into(),
+                    row![
+                        button(text(s.btn_cancel_l3_unlock).size(12).font(FONT_UI_MEDIUM),)
+                            .padding([6, 12])
+                            .style(outline_button_style(palette, false))
+                            .on_press(Message::RatchetCancelL3Unlock(modal.rule_id.clone())),
+                        Space::with_width(Length::Fill),
+                        button(
+                            text(s.ratchet_l3_cancel_btn)
+                                .size(12)
+                                .font(FONT_UI_SEMIBOLD)
+                        )
+                        .padding([6, 14])
+                        .style(neutral_primary_button_style(palette, 8.0))
+                        .on_press(Message::RatchetDismiss),
+                    ]
+                    .spacing(8)
+                    .into(),
+                )
+            }
+        };
+
+    let dialog = container(column![
+        container(
+            row![
+                icons::lucide(IconKind::ShieldAlert, STRICT_WARNING_AMBER, 15.0),
+                text(title)
+                    .size(13)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary)
+                    .width(Length::Fill),
+                button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+                    .width(Length::Fixed(24.0))
+                    .height(Length::Fixed(24.0))
+                    .padding(5)
+                    .style(header_icon_button_style(palette, false))
+                    .on_press(Message::RatchetDismiss),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([10, 14]),
+        hairline(palette),
+        container(column![body_el, footer_el].spacing(14)).padding([12, 14]),
+    ])
+    .width(Length::Fixed(420.0))
     .style(shadcn_card_style(palette, 10.0));
 
-    column![
-        service_card,
-        mode_toggle,
-        radar_card,
-        packs_io_card,
-        rules_card
-    ]
-    .spacing(12)
+    mouse_area(
+        container(dialog)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center)
+            .style(modal_backdrop_style(palette)),
+    )
     .into()
+}
+
+fn notice_banner_style(
+    palette: ThemePalette,
+    accent: Color,
+) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        text_color: Some(palette.text_primary),
+        background: Some(Background::Color(palette.card_bg)),
+        border: Border {
+            color: Color { a: 0.55, ..accent },
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        shadow: Shadow::default(),
+    }
+}
+
+fn modal_backdrop_style(palette: ThemePalette) -> impl Fn(&Theme) -> container::Style {
+    move |_theme| container::Style {
+        text_color: None,
+        background: Some(Background::Color(Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: if palette.is_dark { 0.62 } else { 0.36 },
+        })),
+        border: Border {
+            radius: 0.0.into(),
+            ..Border::default()
+        },
+        shadow: Shadow::default(),
+    }
 }
 
 fn web_blocker_service_card<'a>(

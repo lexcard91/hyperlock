@@ -111,22 +111,11 @@ pub struct Strings {
     pub svc_processing: &'static str,
     pub svc_uninstall: &'static str,
     pub svc_enable: &'static str,
-    pub mode_blocked: &'static str,
-    pub mode_allowed: &'static str,
     pub btn_block: &'static str,
-    pub btn_allow: &'static str,
-    pub open_apps_title: &'static str,
     pub open_apps_searching: &'static str,
-    pub open_apps_refresh: &'static str,
-    pub open_apps_empty: &'static str,
     pub open_apps_in_list: &'static str,
     pub btn_import: &'static str,
     pub btn_export: &'static str,
-    pub quick_packs_title: &'static str,
-    pub pack_social: &'static str,
-    pub pack_video: &'static str,
-    pub pack_news: &'static str,
-    pub pack_games: &'static str,
     pub add_web: &'static str,
     pub add_app: &'static str,
     pub add_web_placeholder: &'static str,
@@ -134,6 +123,95 @@ pub struct Strings {
     pub rules_empty: &'static str,
     pub kind_web_badge: &'static str,
     pub kind_app_badge: &'static str,
+    pub blocks_title: &'static str,
+    pub blocks_subtitle: &'static str,
+    pub btn_new_rule: &'static str,
+    pub rule_cards_empty: &'static str,
+    pub allowlist_card_title: &'static str,
+    pub allowlist_card_desc: &'static str,
+    pub allowlist_conflict_tooltip: &'static str,
+    pub mode_focus_label: &'static str,
+    pub mode_always_label: &'static str,
+    pub mode_detox_label: &'static str,
+    pub mode_quota_label: &'static str,
+    pub mode_focus_desc: &'static str,
+    pub mode_always_desc: &'static str,
+    pub lock_badge_l1: &'static str,
+    pub lock_badge_l2: &'static str,
+    pub lock_badge_l3: &'static str,
+    pub quota_break_allowed: &'static str,
+    pub quota_break_blocked: &'static str,
+    pub btn_extend_detox_24h: &'static str,
+    pub btn_cancel_l3_unlock: &'static str,
+    pub detox_expired_badge: &'static str,
+    pub rule_open_radar_btn: &'static str,
+    pub editor_lbl_templates: &'static str,
+    pub rule_categories_title: &'static str,
+    pub rule_categories_empty: &'static str,
+    pub rule_add_category_title: &'static str,
+    pub rule_manual_targets_label: &'static str,
+    pub rule_manual_targets_empty: &'static str,
+    pub rule_exceptions_title: &'static str,
+    pub rule_exceptions_helper: &'static str,
+    pub rule_exceptions_empty: &'static str,
+    pub rule_exception_placeholder: &'static str,
+    pub target_already_in_rule: &'static str,
+    pub target_added_notice: &'static str,
+    pub target_restored_notice: &'static str,
+    pub exception_already_excluded: &'static str,
+    pub exception_is_manual: &'static str,
+    pub rule_search_placeholder: &'static str,
+    pub rule_show_all: &'static str,
+    pub rule_show_less: &'static str,
+    pub editor_title_new: &'static str,
+    pub editor_title_edit: &'static str,
+    pub editor_lbl_name: &'static str,
+    pub editor_name_placeholder: &'static str,
+    pub editor_lbl_mode: &'static str,
+    pub editor_lbl_lock_level: &'static str,
+    pub editor_lbl_detox_hours: &'static str,
+    pub editor_detox_1d: &'static str,
+    pub editor_detox_3d: &'static str,
+    pub editor_detox_7d: &'static str,
+    pub editor_detox_30d: &'static str,
+    pub editor_lbl_quota_source: &'static str,
+    pub editor_quota_daily: &'static str,
+    pub editor_quota_earned: &'static str,
+    pub editor_lbl_daily_mins: &'static str,
+    pub editor_lbl_pomodoros: &'static str,
+    pub editor_lbl_reward_mins: &'static str,
+    pub editor_lbl_daily_cap: &'static str,
+    pub editor_lbl_pass_mins: &'static str,
+    pub editor_lbl_reset_hour: &'static str,
+    pub editor_lbl_allow_breaks: &'static str,
+    pub editor_lbl_focus_include_breaks: &'static str,
+    pub editor_hint_focus_include_breaks: &'static str,
+    pub mode_focus_breaks_desc: &'static str,
+    pub editor_lbl_initial_domains: &'static str,
+    pub editor_lbl_initial_apps: &'static str,
+    pub editor_btn_save: &'static str,
+    pub editor_btn_create: &'static str,
+    pub editor_btn_cancel: &'static str,
+    pub rule_err_empty_name: &'static str,
+    pub rule_err_detox_hours: &'static str,
+    pub rule_err_quota_daily: &'static str,
+    pub rule_err_quota_pomodoros: &'static str,
+    pub rule_err_quota_reward: &'static str,
+    pub rule_err_quota_cap: &'static str,
+    pub rule_err_quota_pass: &'static str,
+    pub rule_err_quota_reset_hour: &'static str,
+    pub ratchet_l1_title: &'static str,
+    pub ratchet_l1_body: &'static str,
+    pub ratchet_l1_confirm: &'static str,
+    pub ratchet_l2_title: &'static str,
+    pub ratchet_l2_phrase: &'static str,
+    pub ratchet_l2_placeholder: &'static str,
+    pub ratchet_l2_paste_blocked: &'static str,
+    pub ratchet_l2_confirm: &'static str,
+    pub ratchet_l3_title: &'static str,
+    pub ratchet_l3_request_body: &'static str,
+    pub ratchet_l3_request_btn: &'static str,
+    pub ratchet_l3_cancel_btn: &'static str,
     // Configurator -> Appearance
     pub sec_visual_pos: &'static str,
     pub lbl_theme: &'static str,
@@ -361,22 +439,11 @@ static STRINGS_ES: Strings = Strings {
     svc_processing: "Procesando...",
     svc_uninstall: "Desinstalar",
     svc_enable: "Activar servicio",
-    mode_blocked: "Bloqueados (L1/L2)",
-    mode_allowed: "Permitidos (L3)",
     btn_block: "+ Bloquear",
-    btn_allow: "+ Permitir",
-    open_apps_title: "Apps abiertas ahora",
     open_apps_searching: "Buscando...",
-    open_apps_refresh: "Actualizar",
-    open_apps_empty: "No se detectaron otras ventanas visibles. Pulsa Actualizar.",
     open_apps_in_list: "En lista",
     btn_import: "Importar (.txt/.csv)",
     btn_export: "Exportar (.csv)",
-    quick_packs_title: "Packs rápidos",
-    pack_social: "Redes sociales",
-    pack_video: "Video y streaming",
-    pack_news: "Noticias",
-    pack_games: "Juegos",
     add_web: "Web",
     add_app: "App",
     add_web_placeholder: "youtube.com, x.com...",
@@ -384,6 +451,95 @@ static STRINGS_ES: Strings = Strings {
     rules_empty: "Sin entradas en esta lista.",
     kind_web_badge: "web",
     kind_app_badge: "app",
+    blocks_title: "Reglas de bloqueo",
+    blocks_subtitle: "Los bloqueos activos se combinan en todo momento.",
+    btn_new_rule: "Nueva regla",
+    rule_cards_empty: "No hay reglas de bloqueo configuradas.",
+    allowlist_card_title: "Permitidos en Bóveda L3",
+    allowlist_card_desc: "Sitios y apps permitidos aun en nivel L3.",
+    allowlist_conflict_tooltip: "Este ítem coincide con un bloqueo explícito activo. Los bloqueos explícitos siempre tienen prioridad sobre Permitidos en Bóveda L3.",
+    mode_focus_label: "Enfoque",
+    mode_always_label: "Permanente",
+    mode_detox_label: "Detox",
+    mode_quota_label: "Cupo",
+    mode_focus_desc: "Activo durante Pomodoro y Flow.",
+    mode_always_desc: "Bloqueado de forma continua 24/7.",
+    lock_badge_l1: "L1",
+    lock_badge_l2: "L2",
+    lock_badge_l3: "L3",
+    quota_break_allowed: "Pases en descanso",
+    quota_break_blocked: "Solo en reposo",
+    btn_extend_detox_24h: "+24h",
+    btn_cancel_l3_unlock: "Cancelar solicitud",
+    detox_expired_badge: "Finalizado",
+    rule_open_radar_btn: "Apps abiertas",
+    editor_lbl_templates: "Categorías sugeridas",
+    rule_categories_title: "Categorías",
+    rule_categories_empty: "Sin categorías vinculadas.",
+    rule_add_category_title: "Añadir categoría",
+    rule_manual_targets_label: "Dominios y apps manuales",
+    rule_manual_targets_empty: "Sin dominios ni apps manuales.",
+    rule_exceptions_title: "Excepciones",
+    rule_exceptions_helper: "Excluye sitios o apps puntuales de las categorías de esta regla.",
+    rule_exceptions_empty: "Sin excepciones activas.",
+    rule_exception_placeholder: "youtube.com, discord...",
+    target_already_in_rule: "Ya está en esta regla.",
+    target_added_notice: "Añadido.",
+    target_restored_notice: "Quitado de excepciones; vuelve a estar bloqueado.",
+    exception_already_excluded: "Ya está en excepciones.",
+    exception_is_manual: "Es una entrada manual; quítala de la lista manual para desbloquearla.",
+    rule_search_placeholder: "Buscar en esta regla...",
+    rule_show_all: "Mostrar todos",
+    rule_show_less: "Mostrar menos",
+    editor_title_new: "Nueva regla de bloqueo",
+    editor_title_edit: "Editar regla",
+    editor_lbl_name: "Nombre",
+    editor_name_placeholder: "Redes sociales, Juegos, Noticias...",
+    editor_lbl_mode: "Modo",
+    editor_lbl_lock_level: "Nivel de trinquete",
+    editor_lbl_detox_hours: "Duración (horas)",
+    editor_detox_1d: "24h",
+    editor_detox_3d: "3d",
+    editor_detox_7d: "7d",
+    editor_detox_30d: "30d",
+    editor_lbl_quota_source: "Origen del cupo",
+    editor_quota_daily: "Cupo diario fijo",
+    editor_quota_earned: "Ganado por Enfoque",
+    editor_lbl_daily_mins: "Minutos / día",
+    editor_lbl_pomodoros: "Pomodoros / premio",
+    editor_lbl_reward_mins: "Minutos / premio",
+    editor_lbl_daily_cap: "Tope diario (min)",
+    editor_lbl_pass_mins: "Duración del pase (min)",
+    editor_lbl_reset_hour: "Hora de reinicio (0-23)",
+    editor_lbl_allow_breaks: "Permitir pases durante descansos",
+    editor_lbl_focus_include_breaks: "Mantener bloqueo en descansos",
+    editor_hint_focus_include_breaks: "El bloqueo continúa en descansos cortos y largos hasta volver a Idle",
+    mode_focus_breaks_desc: "Activo durante Focus, Flow y descansos",
+    editor_lbl_initial_domains: "Dominios iniciales (opcional)",
+    editor_lbl_initial_apps: "Apps iniciales (opcional)",
+    editor_btn_save: "Guardar",
+    editor_btn_create: "Crear regla",
+    editor_btn_cancel: "Cancelar",
+    rule_err_empty_name: "Ingresa un nombre para la regla.",
+    rule_err_detox_hours: "Horas de Detox inválidas (1–8760).",
+    rule_err_quota_daily: "Minutos diarios inválidos (0–1440).",
+    rule_err_quota_pomodoros: "Pomodoros inválidos (1–48).",
+    rule_err_quota_reward: "Minutos por premio inválidos (1–480).",
+    rule_err_quota_cap: "Tope diario inválido (1–1440).",
+    rule_err_quota_pass: "Duración del pase inválida (1–720).",
+    rule_err_quota_reset_hour: "Hora de reinicio inválida (0–23).",
+    ratchet_l1_title: "Confirmar relajación (L1)",
+    ratchet_l1_body: "Vas a reducir o quitar una protección activa en esta regla.",
+    ratchet_l1_confirm: "Confirmar",
+    ratchet_l2_title: "Trinquete L2 — Fricción consciente",
+    ratchet_l2_phrase: "confirmo relajar bloqueo",
+    ratchet_l2_placeholder: "Escribe la frase exacta sin pegar...",
+    ratchet_l2_paste_blocked: "Pegar está deshabilitado aquí.",
+    ratchet_l2_confirm: "Aplicar cambio",
+    ratchet_l3_title: "Bóveda L3 — Período de enfriamiento",
+    ratchet_l3_request_body: "Esta regla está protegida por L3. Relajarla o eliminarla requiere un enfriamiento obligatorio de 24 horas.",
+    ratchet_l3_request_btn: "Solicitar desbloqueo (24h)",
+    ratchet_l3_cancel_btn: "Cerrar",
     sec_visual_pos: "Visual y posición",
     lbl_theme: "Tema",
     theme_system: "Sistema",
@@ -605,22 +761,11 @@ static STRINGS_EN: Strings = Strings {
     svc_processing: "Working...",
     svc_uninstall: "Uninstall",
     svc_enable: "Enable service",
-    mode_blocked: "Blocked (L1/L2)",
-    mode_allowed: "Allowed (L3)",
     btn_block: "+ Block",
-    btn_allow: "+ Allow",
-    open_apps_title: "Open apps now",
     open_apps_searching: "Scanning...",
-    open_apps_refresh: "Refresh",
-    open_apps_empty: "No other visible windows detected. Click Refresh.",
     open_apps_in_list: "Listed",
     btn_import: "Import (.txt/.csv)",
     btn_export: "Export (.csv)",
-    quick_packs_title: "Quick packs",
-    pack_social: "Social media",
-    pack_video: "Video & streaming",
-    pack_news: "News",
-    pack_games: "Games",
     add_web: "Web",
     add_app: "App",
     add_web_placeholder: "youtube.com, x.com...",
@@ -628,6 +773,95 @@ static STRINGS_EN: Strings = Strings {
     rules_empty: "No entries in this list.",
     kind_web_badge: "web",
     kind_app_badge: "app",
+    blocks_title: "Blocking rules",
+    blocks_subtitle: "Active blocks are combined at all times.",
+    btn_new_rule: "New rule",
+    rule_cards_empty: "No blocking rules configured.",
+    allowlist_card_title: "L3 Vault allowlist",
+    allowlist_card_desc: "Sites & apps allowed even under L3 vault.",
+    allowlist_conflict_tooltip: "This item matches an active explicit block. Explicit blocks always take precedence over L3 Vault Allowlist.",
+    mode_focus_label: "Focus",
+    mode_always_label: "Permanent",
+    mode_detox_label: "Detox",
+    mode_quota_label: "Quota",
+    mode_focus_desc: "Active during Pomodoro and Flow.",
+    mode_always_desc: "Blocked continuously 24/7.",
+    lock_badge_l1: "L1",
+    lock_badge_l2: "L2",
+    lock_badge_l3: "L3",
+    quota_break_allowed: "Passes in breaks",
+    quota_break_blocked: "Idle only",
+    btn_extend_detox_24h: "+24h",
+    btn_cancel_l3_unlock: "Cancel request",
+    detox_expired_badge: "Finished",
+    rule_open_radar_btn: "Open apps",
+    editor_lbl_templates: "Category templates",
+    rule_categories_title: "Categories",
+    rule_categories_empty: "No linked categories.",
+    rule_add_category_title: "Add category",
+    rule_manual_targets_label: "Manual domains & apps",
+    rule_manual_targets_empty: "No manual domains or apps.",
+    rule_exceptions_title: "Exceptions",
+    rule_exceptions_helper: "Exclude specific sites or apps from this rule's categories.",
+    rule_exceptions_empty: "No active exceptions.",
+    rule_exception_placeholder: "youtube.com, discord...",
+    target_already_in_rule: "Already in this rule.",
+    target_added_notice: "Added.",
+    target_restored_notice: "Removed from exceptions; blocked again.",
+    exception_already_excluded: "Already in exceptions.",
+    exception_is_manual: "This is a manual entry; remove it from the manual list to unblock it.",
+    rule_search_placeholder: "Search in this rule...",
+    rule_show_all: "Show all",
+    rule_show_less: "Show less",
+    editor_title_new: "New blocking rule",
+    editor_title_edit: "Edit rule",
+    editor_lbl_name: "Name",
+    editor_name_placeholder: "Social media, Games, News...",
+    editor_lbl_mode: "Mode",
+    editor_lbl_lock_level: "Lock level",
+    editor_lbl_detox_hours: "Duration (hours)",
+    editor_detox_1d: "24h",
+    editor_detox_3d: "3d",
+    editor_detox_7d: "7d",
+    editor_detox_30d: "30d",
+    editor_lbl_quota_source: "Quota source",
+    editor_quota_daily: "Daily fixed quota",
+    editor_quota_earned: "Earned by Focus",
+    editor_lbl_daily_mins: "Minutes / day",
+    editor_lbl_pomodoros: "Pomodoros / reward",
+    editor_lbl_reward_mins: "Minutes / reward",
+    editor_lbl_daily_cap: "Daily cap (min)",
+    editor_lbl_pass_mins: "Pass duration (min)",
+    editor_lbl_reset_hour: "Reset hour (0-23)",
+    editor_lbl_allow_breaks: "Allow passes during breaks",
+    editor_lbl_focus_include_breaks: "Keep blocking during breaks",
+    editor_hint_focus_include_breaks: "Blocking stays active during short and long breaks until returning to Idle",
+    mode_focus_breaks_desc: "Active during Focus, Flow, and breaks",
+    editor_lbl_initial_domains: "Initial domains (optional)",
+    editor_lbl_initial_apps: "Initial apps (optional)",
+    editor_btn_save: "Save",
+    editor_btn_create: "Create rule",
+    editor_btn_cancel: "Cancel",
+    rule_err_empty_name: "Enter a rule name.",
+    rule_err_detox_hours: "Invalid Detox hours (1–8760).",
+    rule_err_quota_daily: "Invalid daily minutes (0–1440).",
+    rule_err_quota_pomodoros: "Invalid pomodoros count (1–48).",
+    rule_err_quota_reward: "Invalid reward minutes (1–480).",
+    rule_err_quota_cap: "Invalid daily cap (1–1440).",
+    rule_err_quota_pass: "Invalid pass duration (1–720).",
+    rule_err_quota_reset_hour: "Invalid reset hour (0–23).",
+    ratchet_l1_title: "Confirm weakening (L1)",
+    ratchet_l1_body: "You are about to reduce or remove an active protection on this rule.",
+    ratchet_l1_confirm: "Confirm",
+    ratchet_l2_title: "L2 Ratchet — Conscious friction",
+    ratchet_l2_phrase: "confirm weaken lock",
+    ratchet_l2_placeholder: "Type the exact phrase without pasting...",
+    ratchet_l2_paste_blocked: "Pasting is disabled here.",
+    ratchet_l2_confirm: "Apply change",
+    ratchet_l3_title: "L3 Vault — Cooldown period",
+    ratchet_l3_request_body: "This rule is locked with L3. Weakening or deleting it requires a mandatory 24-hour cooldown.",
+    ratchet_l3_request_btn: "Request unlock (24h)",
+    ratchet_l3_cancel_btn: "Close",
     sec_visual_pos: "Visuals & position",
     lbl_theme: "Theme",
     theme_system: "System",
@@ -915,6 +1149,356 @@ pub fn fmt_focus_done_body(
             }
         },
     }
+}
+
+pub fn fmt_rule_count_summary(
+    lang: Lang,
+    domains: usize,
+    apps: usize,
+    exceptions: usize,
+) -> String {
+    if exceptions == 0 {
+        match lang {
+            Lang::Es => format!("{domains} dominios · {apps} apps"),
+            Lang::En => format!("{domains} domains · {apps} apps"),
+        }
+    } else {
+        match lang {
+            Lang::Es => {
+                let ex_label = if exceptions == 1 {
+                    "1 excepción".to_string()
+                } else {
+                    format!("{exceptions} excepciones")
+                };
+                format!("{domains} dominios · {apps} apps · {ex_label}")
+            }
+            Lang::En => {
+                let ex_label = if exceptions == 1 {
+                    "1 exception".to_string()
+                } else {
+                    format!("{exceptions} exceptions")
+                };
+                format!("{domains} domains · {apps} apps · {ex_label}")
+            }
+        }
+    }
+}
+
+pub fn fmt_preset_summary_line(
+    lang: Lang,
+    categories: usize,
+    domains: usize,
+    apps: usize,
+) -> String {
+    match lang {
+        Lang::Es => {
+            let cat_label = if categories == 1 {
+                "1 categoría vinculada".to_string()
+            } else {
+                format!("{categories} categorías vinculadas")
+            };
+            format!("{cat_label} ({domains} dominios · {apps} apps)")
+        }
+        Lang::En => {
+            let cat_label = if categories == 1 {
+                "1 linked category".to_string()
+            } else {
+                format!("{categories} linked categories")
+            };
+            format!("{cat_label} ({domains} domains · {apps} apps)")
+        }
+    }
+}
+
+pub fn fmt_preset_attached_notice(lang: Lang, preset_name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Categoría «{preset_name}» vinculada."),
+        Lang::En => format!("Category \"{preset_name}\" linked."),
+    }
+}
+
+pub fn fmt_preset_detached_notice(lang: Lang, preset_name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Categoría «{preset_name}» desvinculada."),
+        Lang::En => format!("Category \"{preset_name}\" detached."),
+    }
+}
+
+pub fn fmt_exception_added_notice(lang: Lang, target: &str) -> String {
+    match lang {
+        Lang::Es => format!("Excepción añadida: {target}"),
+        Lang::En => format!("Exception added: {target}"),
+    }
+}
+
+pub fn fmt_exception_removed_notice(lang: Lang, target: &str) -> String {
+    match lang {
+        Lang::Es => format!("Excepción eliminada: {target}"),
+        Lang::En => format!("Exception removed: {target}"),
+    }
+}
+
+pub fn fmt_domains_showing_of(lang: Lang, shown: usize, total: usize) -> String {
+    match lang {
+        Lang::Es => format!("Mostrando {shown} de {total}"),
+        Lang::En => format!("Showing {shown} of {total}"),
+    }
+}
+
+pub fn fmt_rule_open_pass_btn(lang: Lang, pass_mins: u32) -> String {
+    match lang {
+        Lang::Es => format!("Abrir pase ({pass_mins}m)"),
+        Lang::En => format!("Open pass ({pass_mins}m)"),
+    }
+}
+
+pub fn fmt_rule_active_pass_btn(lang: Lang, mm_ss: &str) -> String {
+    match lang {
+        Lang::Es => format!("Terminar pase ({mm_ss})"),
+        Lang::En => format!("End pass ({mm_ss})"),
+    }
+}
+
+pub fn fmt_quota_status_daily(lang: Lang, remaining: &str, daily_mins: u32) -> String {
+    match lang {
+        Lang::Es => format!("Saldo hoy: {remaining} / {daily_mins}m"),
+        Lang::En => format!("Balance today: {remaining} / {daily_mins}m"),
+    }
+}
+
+pub fn fmt_quota_status_earned(
+    lang: Lang,
+    remaining: &str,
+    cap_mins: u32,
+    cycles_today: u32,
+    pomodoros_per_reward: u32,
+    reward_mins: u32,
+) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Saldo: {remaining} (máx {cap_mins}m) · Ciclos hoy: {cycles_today} (+{reward_mins}m c/{pomodoros_per_reward})"
+        ),
+        Lang::En => format!(
+            "Balance: {remaining} (cap {cap_mins}m) · Cycles today: {cycles_today} (+{reward_mins}m / {pomodoros_per_reward})"
+        ),
+    }
+}
+
+pub fn fmt_detox_remaining_line(lang: Lang, remaining_str: &str) -> String {
+    match lang {
+        Lang::Es => format!("Restante: {remaining_str}"),
+        Lang::En => format!("Remaining: {remaining_str}"),
+    }
+}
+
+pub fn fmt_l3_cooldown_pending_line(lang: Lang, remaining_str: &str) -> String {
+    match lang {
+        Lang::Es => format!("Desbloqueo L3 pendiente: {remaining_str}"),
+        Lang::En => format!("L3 unlock pending: {remaining_str}"),
+    }
+}
+
+pub fn fmt_l3_unlocked_banner(lang: Lang) -> String {
+    match lang {
+        Lang::Es => "Enfriamiento L3 completado — puedes editar o eliminar.".to_string(),
+        Lang::En => "L3 cooldown finished — you can edit or delete now.".to_string(),
+    }
+}
+
+pub fn fmt_ratchet_l2_wait(lang: Lang, remaining_secs: u64) -> String {
+    match lang {
+        Lang::Es => format!("Espera: {remaining_secs} s"),
+        Lang::En => format!("Wait: {remaining_secs} s"),
+    }
+}
+
+pub fn fmt_ratchet_l2_prompt(lang: Lang, phrase: &str) -> String {
+    match lang {
+        Lang::Es => format!("Escribe exactamente: «{phrase}»"),
+        Lang::En => format!("Type exactly: \"{phrase}\""),
+    }
+}
+
+pub fn fmt_ratchet_l3_pending_body(lang: Lang, remaining_str: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Solicitud de desbloqueo L3 activa. Restan {remaining_str} de enfriamiento antes de poder aplicar este cambio."
+        ),
+        Lang::En => format!(
+            "L3 unlock request active. {remaining_str} remaining in cooldown before this change can be applied."
+        ),
+    }
+}
+
+pub fn fmt_guard_deny_reason(
+    lang: Lang,
+    reason: &hyperlock_core::GuardDenyReason,
+    remaining_str: Option<&str>,
+) -> String {
+    match reason {
+        hyperlock_core::GuardDenyReason::DuringActiveFocus => match lang {
+            Lang::Es => {
+                "Bloqueado bajo L2/L3 mientras una sesión de Enfoque está activa.".to_string()
+            }
+            Lang::En => "Locked under L2/L3 while a Focus session is active.".to_string(),
+        },
+        hyperlock_core::GuardDenyReason::DetoxIrreversibleUntilExpiry { .. } => {
+            let rem = remaining_str.unwrap_or("...");
+            match lang {
+                Lang::Es => {
+                    format!("Regla Detox bajo L3: irreversible hasta expirar ({rem} restantes).")
+                }
+                Lang::En => format!("L3 Detox rule: irreversible until expiry ({rem} remaining)."),
+            }
+        }
+        hyperlock_core::GuardDenyReason::QuotaLockedUntilReset => match lang {
+            Lang::Es => {
+                "Cupo agotado: esta regla L3 queda bloqueada hasta el reinicio diario.".to_string()
+            }
+            Lang::En => {
+                "Quota exhausted: this L3 rule stays locked until next daily reset.".to_string()
+            }
+        },
+    }
+}
+
+pub fn fmt_tray_end_pass(lang: Lang, name: &str, mm_ss: &str) -> String {
+    match lang {
+        Lang::Es => format!("Terminar pase: {name} ({mm_ss})"),
+        Lang::En => format!("End pass: {name} ({mm_ss})"),
+    }
+}
+
+pub fn fmt_tray_start_pass(lang: Lang, name: &str, avail_mins: u32, pass_mins: u32) -> String {
+    match lang {
+        Lang::Es => format!("Abrir pase: {name} ({avail_mins}m disp. · {pass_mins}m)"),
+        Lang::En => format!("Open pass: {name} ({avail_mins}m left · {pass_mins}m)"),
+    }
+}
+
+pub fn fmt_pass_started_notice(lang: Lang, name: &str, mins: u32) -> String {
+    match lang {
+        Lang::Es => format!("Pase abierto para «{name}» ({mins}m)."),
+        Lang::En => format!("Pass opened for \"{name}\" ({mins}m)."),
+    }
+}
+
+pub fn fmt_pass_ended_notice(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Pase terminado para «{name}»."),
+        Lang::En => format!("Pass ended for \"{name}\"."),
+    }
+}
+
+pub fn fmt_pass_error_notice(lang: Lang, err: &hyperlock_core::PassError) -> String {
+    use hyperlock_core::PassError;
+    match err {
+        PassError::RuleNotFound | PassError::NotAQuotaRule => match lang {
+            Lang::Es => "Regla de cupo no encontrada.".to_string(),
+            Lang::En => "Quota rule not found.".to_string(),
+        },
+        PassError::RuleDisabled => match lang {
+            Lang::Es => "La regla está deshabilitada.".to_string(),
+            Lang::En => "Rule is disabled.".to_string(),
+        },
+        PassError::AlreadyActive { .. } => match lang {
+            Lang::Es => "Ya hay un pase activo para esta regla.".to_string(),
+            Lang::En => "A pass is already active for this rule.".to_string(),
+        },
+        PassError::QuotaExhausted => match lang {
+            Lang::Es => "No hay saldo disponible en este ciclo.".to_string(),
+            Lang::En => "No remaining quota balance in this cycle.".to_string(),
+        },
+        PassError::FocusActive => match lang {
+            Lang::Es => "No se pueden abrir pases durante un bloque de Enfoque.".to_string(),
+            Lang::En => "Passes cannot be opened during an active Focus session.".to_string(),
+        },
+        PassError::BreaksDisallowed => match lang {
+            Lang::Es => "Esta regla no permite abrir pases durante descansos.".to_string(),
+            Lang::En => "This rule does not allow passes during breaks.".to_string(),
+        },
+    }
+}
+
+pub fn fmt_allowlist_conflict_notice(lang: Lang, target: &str, rules: &[String]) -> String {
+    let joined = rules.join(", ");
+    match lang {
+        Lang::Es => format!(
+            "{target} está bloqueada por {joined}. Los bloqueos explícitos siempre tienen prioridad sobre Permitidos en Bóveda L3."
+        ),
+        Lang::En => format!(
+            "{target} is blocked by {joined}. Explicit blocks always take precedence over L3 Vault Allowlist."
+        ),
+    }
+}
+
+pub fn fmt_allowlist_item_conflict_badge(lang: Lang, rules: &[String]) -> String {
+    let joined = rules.join(", ");
+    match lang {
+        Lang::Es => format!("Bloqueada por {joined}"),
+        Lang::En => format!("Blocked by {joined}"),
+    }
+}
+
+pub fn fmt_target_covered_by_preset(lang: Lang, preset_name: &str) -> String {
+    match lang {
+        Lang::Es => format!("Ya está cubierto por la categoría {preset_name}."),
+        Lang::En => format!("Already covered by the {preset_name} category."),
+    }
+}
+
+pub fn fmt_target_overlap_note(lang: Lang, base: &str, rule_names: &[String]) -> String {
+    let joined = rule_names.join(", ");
+    match lang {
+        Lang::Es => format!("{base} Nota: también está bloqueado por {joined}."),
+        Lang::En => format!("{base} Note: also blocked by {joined}."),
+    }
+}
+
+pub fn fmt_target_batch_parts(
+    lang: Lang,
+    added: usize,
+    restored: usize,
+    already_covered: usize,
+) -> String {
+    let mut parts = Vec::new();
+    if added > 0 {
+        parts.push(match lang {
+            Lang::Es => {
+                if added == 1 {
+                    "1 añadido".to_string()
+                } else {
+                    format!("{added} añadidos")
+                }
+            }
+            Lang::En => format!("{added} added"),
+        });
+    }
+    if restored > 0 {
+        parts.push(match lang {
+            Lang::Es => {
+                if restored == 1 {
+                    "1 restaurado de excepciones".to_string()
+                } else {
+                    format!("{restored} restaurados de excepciones")
+                }
+            }
+            Lang::En => format!("{restored} restored from exceptions"),
+        });
+    }
+    if already_covered > 0 {
+        parts.push(match lang {
+            Lang::Es => {
+                if already_covered == 1 {
+                    "1 ya cubierto".to_string()
+                } else {
+                    format!("{already_covered} ya cubiertos")
+                }
+            }
+            Lang::En => format!("{already_covered} already covered"),
+        });
+    }
+    parts.join(" · ")
 }
 
 #[cfg(test)]

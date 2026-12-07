@@ -3,7 +3,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    glass_shell_style, primary_button_style, shadcn_input_style, FONT_UI, FONT_UI_MEDIUM,
+    primary_button_style, shadcn_input_style, solid_shell_style, FONT_UI, FONT_UI_MEDIUM,
     FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
@@ -50,6 +50,6 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill)
     .padding([10, 14])
-    .style(glass_shell_style(palette, 8.0))
+    .style(solid_shell_style(palette, 0.0))
     .into()
 }

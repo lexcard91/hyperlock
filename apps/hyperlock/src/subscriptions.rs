@@ -9,12 +9,14 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use crate::mqtt::{subscribe_bridge_events, MqttBridgeEvent};
 use crate::views::transitions::ANIMATION_FRAME_MS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleBubble,
     OpenConfigurator,
     BrainDump,
     Quit,
+    StartQuotaPass(String),
+    EndQuotaPass(String),
 }
 
 #[derive(Debug, Clone)]
@@ -22,6 +24,8 @@ pub enum SubscriptionEvent {
     TimerTick,
     AnimationFrame,
     WindowWatchTick,
+    BlockingMaintenanceTick,
+    ConfiguratorCountdownTick,
     Tray(TrayAction),
     HotkeyPressed,
     KeyEscape(window::Id),
@@ -41,9 +45,34 @@ pub const TRAY_ID_TOGGLE_BUBBLE: &str = "toggle_bubble";
 pub const TRAY_ID_OPEN_CONFIGURATOR: &str = "open_configurator";
 pub const TRAY_ID_BRAIN_DUMP: &str = "brain_dump";
 pub const TRAY_ID_QUIT: &str = "quit";
+pub const TRAY_PREFIX_START_PASS: &str = "quota_start:";
+pub const TRAY_PREFIX_END_PASS: &str = "quota_end:";
+
+pub fn parse_tray_menu_id(id: &str) -> Option<TrayAction> {
+    match id {
+        TRAY_ID_TOGGLE_BUBBLE => Some(TrayAction::ToggleBubble),
+        TRAY_ID_OPEN_CONFIGURATOR => Some(TrayAction::OpenConfigurator),
+        TRAY_ID_BRAIN_DUMP => Some(TrayAction::BrainDump),
+        TRAY_ID_QUIT => Some(TrayAction::Quit),
+        _ => {
+            if let Some(rule_id) = id.strip_prefix(TRAY_PREFIX_START_PASS) {
+                if !rule_id.is_empty() {
+                    return Some(TrayAction::StartQuotaPass(rule_id.to_string()));
+                }
+            } else if let Some(rule_id) = id.strip_prefix(TRAY_PREFIX_END_PASS) {
+                if !rule_id.is_empty() {
+                    return Some(TrayAction::EndQuotaPass(rule_id.to_string()));
+                }
+            }
+            None
+        }
+    }
+}
 
 pub fn build_subscriptions(
-    lock_active: bool,
+    watch_windows: bool,
+    maintenance_active: bool,
+    configurator_live_tick: bool,
     capturing_hotkey: bool,
     animating_transition: bool,
 ) -> Subscription<SubscriptionEvent> {
@@ -65,8 +94,16 @@ pub fn build_subscriptions(
         subs.push(hotkey_capture_subscription());
     }
 
-    if lock_active {
+    if watch_windows {
         subs.push(window_watcher_subscription());
+    }
+
+    if maintenance_active {
+        subs.push(blocking_maintenance_subscription());
+    }
+
+    if configurator_live_tick {
+        subs.push(configurator_countdown_subscription());
     }
 
     Subscription::batch(subs)
@@ -159,6 +196,44 @@ fn window_watcher_subscription() -> Subscription<SubscriptionEvent> {
     })
 }
 
+fn blocking_maintenance_subscription() -> Subscription<SubscriptionEvent> {
+    Subscription::run(|| {
+        stream::channel(4, |mut sender| async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if sender
+                    .send(SubscriptionEvent::BlockingMaintenanceTick)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    })
+}
+
+fn configurator_countdown_subscription() -> Subscription<SubscriptionEvent> {
+    Subscription::run(|| {
+        stream::channel(4, |mut sender| async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if sender
+                    .send(SubscriptionEvent::ConfiguratorCountdownTick)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    })
+}
+
 fn tray_subscription() -> Subscription<SubscriptionEvent> {
     Subscription::run(|| {
         stream::channel(16, |mut sender| async move {
@@ -168,14 +243,7 @@ fn tray_subscription() -> Subscription<SubscriptionEvent> {
                 interval.tick().await;
 
                 while let Ok(menu_event) = MenuEvent::receiver().try_recv() {
-                    let action = match menu_event.id.0.as_str() {
-                        TRAY_ID_TOGGLE_BUBBLE => Some(TrayAction::ToggleBubble),
-                        TRAY_ID_OPEN_CONFIGURATOR => Some(TrayAction::OpenConfigurator),
-                        TRAY_ID_BRAIN_DUMP => Some(TrayAction::BrainDump),
-                        TRAY_ID_QUIT => Some(TrayAction::Quit),
-                        _ => None,
-                    };
-                    if let Some(act) = action {
+                    if let Some(act) = parse_tray_menu_id(menu_event.id.0.as_str()) {
                         if sender.send(SubscriptionEvent::Tray(act)).await.is_err() {
                             return;
                         }
@@ -271,4 +339,28 @@ fn mqtt_subscription() -> Subscription<SubscriptionEvent> {
             }
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_tray_menu_id_handles_static_and_quota_ids() {
+        assert_eq!(
+            parse_tray_menu_id(TRAY_ID_TOGGLE_BUBBLE),
+            Some(TrayAction::ToggleBubble)
+        );
+        assert_eq!(parse_tray_menu_id(TRAY_ID_QUIT), Some(TrayAction::Quit));
+        assert_eq!(
+            parse_tray_menu_id("quota_start:social-rule"),
+            Some(TrayAction::StartQuotaPass("social-rule".to_string()))
+        );
+        assert_eq!(
+            parse_tray_menu_id("quota_end:games-rule"),
+            Some(TrayAction::EndQuotaPass("games-rule".to_string()))
+        );
+        assert_eq!(parse_tray_menu_id("quota_start:"), None);
+        assert_eq!(parse_tray_menu_id("unknown"), None);
+    }
 }

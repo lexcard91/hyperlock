@@ -12,7 +12,7 @@ use hyperlock_core::{BreakKind, LockLevel, TimerState};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    bubble_border_overlay_style, bubble_border_spec, bubble_glass_bg_style, capsule_style,
+    bubble_border_overlay_style, bubble_border_spec, bubble_solid_bg_style, capsule_style,
     contrast_fg, flow_break_circle_style, header_icon_button_style, neutral_primary_button_style,
     pill_cta_button_style, pin_button_style, primary_button_style, segmented_pill_style,
     tooltip_box_style, ThemePalette, BUBBLE_CORNER_RADIUS, FONT_MONO_SEMIBOLD, FONT_UI_MEDIUM,
@@ -52,7 +52,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(0)
-        .style(bubble_glass_bg_style(palette, BUBBLE_CORNER_RADIUS));
+        .style(bubble_solid_bg_style(palette, BUBBLE_CORNER_RADIUS));
 
     let glow_layer = canvas(GlowCanvas { wash, border_width })
         .width(Length::Fill)

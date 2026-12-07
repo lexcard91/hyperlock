@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod blocking_ui;
 mod diagnostics;
 mod i18n;
 mod mqtt;
@@ -16,23 +17,49 @@ use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::GlobalHotKeyManager;
 use hyperlock_config::AppConfig;
 use hyperlock_platform::default_platform_provider;
-use tray_icon::menu::{Menu, MenuItem};
+use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::app::HyperlockApp;
-use crate::i18n::{strings, Lang};
+use crate::blocking_ui::{format_pass_countdown_mm_ss, TrayQuotaPassItem};
+use crate::i18n::{fmt_tray_end_pass, fmt_tray_start_pass, strings, Lang};
 use crate::subscriptions::{
     TRAY_ID_BRAIN_DUMP, TRAY_ID_OPEN_CONFIGURATOR, TRAY_ID_QUIT, TRAY_ID_TOGGLE_BUBBLE,
+    TRAY_PREFIX_END_PASS, TRAY_PREFIX_START_PASS,
 };
 use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
+
+fn format_tray_quota_item_parts(lang: Lang, item: &TrayQuotaPassItem) -> (String, String, bool) {
+    if let Some(rem_secs) = item.active_pass_remaining_secs {
+        let id = format!("{TRAY_PREFIX_END_PASS}{}", item.rule_id);
+        let label = fmt_tray_end_pass(
+            lang,
+            &item.rule_name,
+            &format_pass_countdown_mm_ss(rem_secs),
+        );
+        (id, label, item.enabled_in_tray)
+    } else {
+        let id = format!("{TRAY_PREFIX_START_PASS}{}", item.rule_id);
+        let label = fmt_tray_start_pass(
+            lang,
+            &item.rule_name,
+            item.available_mins,
+            item.pass_duration_mins,
+        );
+        (id, label, item.enabled_in_tray)
+    }
+}
 
 #[cfg(not(target_os = "linux"))]
 #[derive(Clone)]
 pub struct TrayMenuHandles {
+    pub menu: Menu,
     pub bubble: MenuItem,
     pub configurator: MenuItem,
     pub braindump: MenuItem,
     pub quit: MenuItem,
+    dynamic_sep: std::sync::Arc<std::sync::Mutex<Option<PredefinedMenuItem>>>,
+    dynamic_quota_items: std::sync::Arc<std::sync::Mutex<Vec<MenuItem>>>,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -44,11 +71,36 @@ impl TrayMenuHandles {
         self.braindump.set_text(s.tray_braindump);
         self.quit.set_text(s.tray_quit);
     }
+
+    pub fn sync_quota_passes(&self, lang: Lang, items: &[TrayQuotaPassItem]) {
+        if let Ok(mut guard) = self.dynamic_quota_items.lock() {
+            for old_item in guard.drain(..) {
+                let _ = self.menu.remove(&old_item);
+            }
+            if let Ok(mut sep_guard) = self.dynamic_sep.lock() {
+                if let Some(old_sep) = sep_guard.take() {
+                    let _ = self.menu.remove(&old_sep);
+                }
+                if !items.is_empty() {
+                    let sep = PredefinedMenuItem::separator();
+                    let _ = self.menu.insert(&sep, 3);
+                    *sep_guard = Some(sep);
+                    for (idx, item) in items.iter().enumerate() {
+                        let (id, label, enabled) = format_tray_quota_item_parts(lang, item);
+                        let menu_item = MenuItem::with_id(id, label, enabled, None);
+                        let _ = self.menu.insert(&menu_item, 4 + idx);
+                        guard.push(menu_item);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
 enum TrayThreadCommand {
     ApplyLang(Lang),
+    SyncQuotaPasses(Lang, Vec<TrayQuotaPassItem>),
 }
 
 #[cfg(target_os = "linux")]
@@ -61,6 +113,12 @@ pub struct TrayMenuHandles {
 impl TrayMenuHandles {
     pub fn apply_lang(&self, lang: Lang) {
         let _ = self.tx.send(TrayThreadCommand::ApplyLang(lang));
+    }
+
+    pub fn sync_quota_passes(&self, lang: Lang, items: &[TrayQuotaPassItem]) {
+        let _ = self
+            .tx
+            .send(TrayThreadCommand::SyncQuotaPasses(lang, items.to_vec()));
     }
 }
 
@@ -145,14 +203,42 @@ fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
     ]);
 
     let handles = TrayMenuHandles {
+        menu: menu.clone(),
         bubble: item_bubble,
         configurator: item_configurator,
         braindump: item_braindump,
         quit: item_quit,
+        dynamic_sep: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        dynamic_quota_items: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
     };
 
     let tray = build_tray_icon(menu);
     (tray, Some(handles))
+}
+
+#[cfg(target_os = "linux")]
+fn build_linux_tray_menu(lang: Lang, quota_items: &[TrayQuotaPassItem]) -> Menu {
+    let s = strings(lang);
+    let menu = Menu::new();
+    let item_bubble = MenuItem::with_id(TRAY_ID_TOGGLE_BUBBLE, s.tray_toggle_bubble, true, None);
+    let item_configurator =
+        MenuItem::with_id(TRAY_ID_OPEN_CONFIGURATOR, s.tray_configurator, true, None);
+    let item_braindump = MenuItem::with_id(TRAY_ID_BRAIN_DUMP, s.tray_braindump, true, None);
+    let item_quit = MenuItem::with_id(TRAY_ID_QUIT, s.tray_quit, true, None);
+
+    let _ = menu.append(&item_bubble);
+    let _ = menu.append(&item_configurator);
+    let _ = menu.append(&item_braindump);
+    if !quota_items.is_empty() {
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        for item in quota_items {
+            let (id, label, enabled) = format_tray_quota_item_parts(lang, item);
+            let quota_item = MenuItem::with_id(id, label, enabled, None);
+            let _ = menu.append(&quota_item);
+        }
+    }
+    let _ = menu.append(&item_quit);
+    menu
 }
 
 #[cfg(target_os = "linux")]
@@ -169,52 +255,47 @@ fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
                 return;
             }
 
-            let s = strings(lang);
-            let menu = Menu::new();
-            let item_bubble =
-                MenuItem::with_id(TRAY_ID_TOGGLE_BUBBLE, s.tray_toggle_bubble, true, None);
-            let item_configurator =
-                MenuItem::with_id(TRAY_ID_OPEN_CONFIGURATOR, s.tray_configurator, true, None);
-            let item_braindump =
-                MenuItem::with_id(TRAY_ID_BRAIN_DUMP, s.tray_braindump, true, None);
-            let item_quit = MenuItem::with_id(TRAY_ID_QUIT, s.tray_quit, true, None);
+            let mut current_lang = lang;
+            let mut current_quota_items: Vec<TrayQuotaPassItem> = Vec::new();
+            let menu = build_linux_tray_menu(current_lang, &current_quota_items);
 
-            let _ = menu.append_items(&[
-                &item_bubble,
-                &item_configurator,
-                &item_braindump,
-                &item_quit,
-            ]);
-
-            let tray = build_tray_icon(menu);
-            if tray.is_none() {
+            let Some(tray) = build_tray_icon(menu) else {
                 let _ = ready_tx.send(None);
                 return;
-            }
+            };
 
             let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<TrayThreadCommand>();
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || loop {
-                match cmd_rx.try_recv() {
-                    Ok(TrayThreadCommand::ApplyLang(next_lang)) => {
-                        let next_s = strings(next_lang);
-                        item_bubble.set_text(next_s.tray_toggle_bubble);
-                        item_configurator.set_text(next_s.tray_configurator);
-                        item_braindump.set_text(next_s.tray_braindump);
-                        item_quit.set_text(next_s.tray_quit);
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {
-                        return gtk::glib::ControlFlow::Continue;
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                        gtk::main_quit();
-                        return gtk::glib::ControlFlow::Break;
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(200), move || {
+                let mut needs_rebuild = false;
+                loop {
+                    match cmd_rx.try_recv() {
+                        Ok(TrayThreadCommand::ApplyLang(next_lang)) => {
+                            current_lang = next_lang;
+                            needs_rebuild = true;
+                        }
+                        Ok(TrayThreadCommand::SyncQuotaPasses(next_lang, next_items)) => {
+                            current_lang = next_lang;
+                            current_quota_items = next_items;
+                            needs_rebuild = true;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            if needs_rebuild {
+                                let rebuilt =
+                                    build_linux_tray_menu(current_lang, &current_quota_items);
+                                tray.set_menu(Some(Box::new(rebuilt)));
+                            }
+                            return gtk::glib::ControlFlow::Continue;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            let _keep = &tray;
+                            gtk::main_quit();
+                            return gtk::glib::ControlFlow::Break;
+                        }
                     }
                 }
             });
 
             let _ = ready_tx.send(Some(TrayMenuHandles { tx: cmd_tx }));
-            // Keep `_tray` alive on the GTK thread while running its event loop.
-            let _keep_tray = tray;
             gtk::main();
         });
 
