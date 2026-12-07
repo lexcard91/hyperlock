@@ -69,11 +69,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    // Embed Windows executable icon resource when targeting Windows.
+    // Embed Windows executable icon and VS_VERSION_INFO metadata when targeting Windows.
     #[cfg(target_os = "windows")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let version = env!("CARGO_PKG_VERSION");
         let mut res = winresource::WindowsResource::new();
         res.set_icon(&ico_path.to_string_lossy());
+        res.set("ProductName", "Hyperlock");
+        res.set("FileDescription", "Hyperlock Focus Timer & Blocking Engine");
+        res.set("CompanyName", "Hyperlock Open Source");
+        res.set("OriginalFilename", "hyperlock.exe");
+        res.set("InternalName", "hyperlock");
+        res.set("LegalCopyright", "Copyright (c) Hyperlock Contributors");
+        res.set("ProductVersion", version);
+        res.set("FileVersion", version);
         res.compile()?;
     }
 

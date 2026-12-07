@@ -75,9 +75,11 @@ jobs:
 
           $stage = "dist\stage\hyperlock-$tag-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage\presets" | Out-Null
           Copy-Item "target\release\hyperlock.exe" "$stage\hyperlock.exe"
           Copy-Item "target\release\hyperlock-helper.exe" "$stage\hyperlock-helper.exe"
           Copy-Item "apps\hyperlock\assets\hyperlock.ico" "$stage\hyperlock.ico"
+          Copy-Item "crates\hyperlock-core\data\presets\*.txt" "$stage\presets\"
           Copy-Item "LICENSE" "$stage\LICENSE"
           Copy-Item "README.md" "$stage\README.md"
           Compress-Archive -Path "$stage\*" -DestinationPath "dist\hyperlock-$tag-windows-x86_64.zip" -Force
@@ -162,11 +164,12 @@ jobs:
 
           # 1. Universal .tar.gz bundle + install.sh
           TAR_STAGE="dist/tar-stage/hyperlock-${TAG}-linux-x86_64"
-          mkdir -p "$TAR_STAGE"
+          mkdir -p "$TAR_STAGE/presets"
           cp target/release/hyperlock "$TAR_STAGE/hyperlock"
           cp target/release/hyperlock-helper "$TAR_STAGE/hyperlock-helper"
           cp dist/hyperlock.desktop "$TAR_STAGE/hyperlock.desktop"
           cp exported-assets/icon_512.png "$TAR_STAGE/hyperlock.png"
+          cp crates/hyperlock-core/data/presets/*.txt "$TAR_STAGE/presets/"
           chmod 0755 "$TAR_STAGE/hyperlock" "$TAR_STAGE/hyperlock-helper"
 
           cat > "$TAR_STAGE/install.sh" << 'EOF'
@@ -176,11 +179,13 @@ jobs:
           BIN_DIR="${HOME}/.local/bin"
           APP_DIR="${HOME}/.local/share/applications"
           ICON_DIR="${HOME}/.local/share/icons/hicolor/512x512/apps"
+          PRESETS_DIR="${HOME}/.local/share/hyperlock/presets"
 
-          mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+          mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$PRESETS_DIR"
           install -m 0755 "$SCRIPT_DIR/hyperlock" "$BIN_DIR/hyperlock"
           install -m 0755 "$SCRIPT_DIR/hyperlock-helper" "$BIN_DIR/hyperlock-helper"
           install -m 0644 "$SCRIPT_DIR/hyperlock.png" "$ICON_DIR/hyperlock.png"
+          install -m 0644 "$SCRIPT_DIR/presets/"*.txt "$PRESETS_DIR/"
           sed "s|^Exec=.*|Exec=${BIN_DIR}/hyperlock|" "$SCRIPT_DIR/hyperlock.desktop" > "$APP_DIR/hyperlock.desktop"
           chmod 0644 "$APP_DIR/hyperlock.desktop"
 
@@ -203,11 +208,13 @@ jobs:
             "$DEB_ROOT/DEBIAN" \
             "$DEB_ROOT/usr/bin" \
             "$DEB_ROOT/usr/share/applications" \
+            "$DEB_ROOT/usr/share/hyperlock/presets" \
             "$DEB_ROOT/usr/share/icons/hicolor/512x512/apps"
 
           install -m 0755 target/release/hyperlock "$DEB_ROOT/usr/bin/hyperlock"
           install -m 0755 target/release/hyperlock-helper "$DEB_ROOT/usr/bin/hyperlock-helper"
           install -m 0644 dist/hyperlock.desktop "$DEB_ROOT/usr/share/applications/hyperlock.desktop"
+          install -m 0644 crates/hyperlock-core/data/presets/*.txt "$DEB_ROOT/usr/share/hyperlock/presets/"
           install -m 0644 exported-assets/icon_512.png "$DEB_ROOT/usr/share/icons/hicolor/512x512/apps/hyperlock.png"
 
           cat > "$DEB_ROOT/DEBIAN/control" << EOF
@@ -283,12 +290,13 @@ jobs:
             local APP_DIR="${STAGE}/Hyperlock.app"
 
             rm -rf "$STAGE"
-            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources/presets"
 
             cp "target/${RUST_TARGET}/release/hyperlock" "${APP_DIR}/Contents/MacOS/hyperlock"
             cp "target/${RUST_TARGET}/release/hyperlock-helper" "${APP_DIR}/Contents/MacOS/hyperlock-helper"
             chmod 0755 "${APP_DIR}/Contents/MacOS/hyperlock" "${APP_DIR}/Contents/MacOS/hyperlock-helper"
             cp "exported-assets/hyperlock.icns" "${APP_DIR}/Contents/Resources/hyperlock.icns"
+            cp crates/hyperlock-core/data/presets/*.txt "${APP_DIR}/Contents/Resources/presets/"
 
             cat > "${APP_DIR}/Contents/Info.plist" << EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -369,16 +377,16 @@ jobs:
           body: |
             ### What's New in ${{ github.ref_name }}
 
-            - **Symmetrical `110 | 80 | 110` Focus Bubble Grid & Stationary Centered Clock:** Rebuilt the Focus Bubble (`320 × 52 px`) on fixed columns (`10 | 110 | 80 | 110 | 10 px`) with the `JetBrains Mono` readout centered horizontally at `x = 160 px` and vertically centered over the full pill height (`HorizonBar` overlaid in a `Stack`), eliminating horizontal and vertical jitter across all states and hover transitions.
-            - **Transient State-Change Bottom Glow Engine:** Full-bleed rounded Canvas glow smoothly washes the bottom edge on timer state transitions using the incoming state's color (`0.0` at rest, zero idle redraws, 30 fps only during active transitions, accessible toggle in **Settings → Appearance**), while keeping pill borders strictly neutral (`L1` / `L2` / `L3`).
-            - **Streamlined Controls & Monochrome Active Pin:** Removed the redundant `Paused` timer state/button (`+5m` handles brief interruptions and `Stop` cleanly aborts), introduced a clean `StopSquare` SVG icon and bordered `+ Flow` / `+5m` pills, and switched the active `Pin` button to crisp neutral Zinc monochrome styling.
+            - **Externalized Category Presets (`presets/*.txt`):** Moved the 10-category offline domain lists out of the compiled `.rdata` binary section into standalone `presets/*.txt` files packaged beside `hyperlock` across Windows, Linux, and macOS, reducing static PE entropy and ML false positives while preserving identical offline preset functionality.
+            - **Native Windows PE Metadata (`VS_VERSION_INFO`):** Embedded complete `ProductName`, `FileDescription`, `CompanyName`, `OriginalFilename`, `InternalName`, `LegalCopyright`, and `FileVersion`/`ProductVersion` resources in both `hyperlock.exe` and `hyperlock-helper.exe`, paired with a Defender-friendly standard `[profile.release]` (`opt-level = 3`, `lto = "thin"`, `strip = "none"`).
+            - **Windows Installer Migration to `Program Files\Hyperlock`:** Updated the Inno Setup installer to target `{autopf}\Hyperlock` with `PrivilegesRequired=admin`, clean up legacy `%LOCALAPPDATA%\Hyperlock` binaries/shortcuts without touching user `hyperlock.db` or `config.toml` data, and migrate existing autostart registry entries cleanly.
 
             ### Installation by OS
 
             - **Windows (`x86_64`):** Download **`Hyperlock-*-windows-x64-setup.exe`** (recommended installer, also used by the built-in auto-updater) or the portable archive `hyperlock-${{ github.ref_name }}-windows-x86_64.zip`. To block websites without repeated UAC prompts, enable the background service under **Settings → Blocking**.
             - **Linux (`x86_64`):**
               - Debian / Ubuntu: `sudo apt install ./hyperlock_*_amd64.deb`
-              - Other distributions: extract `hyperlock-${{ github.ref_name }}-linux-x86_64.tar.gz` and run `./install.sh` (installs to `~/.local/bin` and `~/.local/share/applications`).
+              - Other distributions: extract `hyperlock-${{ github.ref_name }}-linux-x86_64.tar.gz` and run `./install.sh` (installs to `~/.local/bin`, `~/.local/share/hyperlock/presets`, and `~/.local/share/applications`).
             - **macOS (`Apple Silicon aarch64` / `Intel x86_64`):** Download the `.dmg` for your architecture and drag `Hyperlock.app` to **Applications**. On first launch, **right-click → Open** (or go to **System Settings → Privacy & Security → Open Anyway**), or run in Terminal:
               ```bash
               xattr -cr /Applications/Hyperlock.app
