@@ -465,7 +465,7 @@ pub fn outline_button_style(
             }
             button::Status::Hovered => palette.tonal_hover,
             button::Status::Pressed => palette.tonal_pressed,
-            button::Status::Disabled => palette.muted_bg,
+            button::Status::Disabled => palette.canvas_bg,
         };
         button::Style {
             background: Some(Background::Color(bg)),

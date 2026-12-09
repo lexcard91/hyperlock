@@ -245,7 +245,11 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             Space::with_width(Length::Fill),
             text(app.status_banner.as_deref().unwrap_or(s.footer_autosaved))
                 .size(12)
-                .font(FONT_UI)
+                .font(if app.status_banner.is_some() {
+                    FONT_UI_MEDIUM
+                } else {
+                    FONT_UI
+                })
                 .color(if app.status_banner.is_some() {
                     palette.focus_accent
                 } else {
@@ -930,14 +934,111 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     ]
     .align_y(Alignment::Center);
 
+    let hotkey_card = brain_dump_hotkey_card(app, palette);
+
     column![
         column![timeline_header, timeline_card].spacing(8),
         column![section_heading(s.sec_end_of_focus, palette), switches_card].spacing(8),
         column![section_heading(s.sec_breaks, palette), breaks_card].spacing(8),
         column![section_heading(s.sec_alerts_clock, palette), alerts_card].spacing(8),
+        column![section_heading(s.sec_quick_capture, palette), hotkey_card].spacing(8),
     ]
     .spacing(16)
     .into()
+}
+
+fn brain_dump_hotkey_card<'a>(
+    app: &'a HyperlockApp,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let s = strings(app.lang());
+
+    let capture_btn_label = if app.capturing_hotkey {
+        s.hotkey_press
+    } else {
+        s.hotkey_capture
+    };
+
+    let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
+        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
+            .padding([5, 10])
+            .style(primary_button_style(
+                palette,
+                6.0,
+                Some(palette.focus_accent),
+            ))
+            .on_press(Message::ToggleHotkeyCapture)
+            .into()
+    } else {
+        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
+            .padding([5, 10])
+            .style(outline_button_style(palette, false))
+            .on_press(Message::ToggleHotkeyCapture)
+            .into()
+    };
+
+    let hotkey_cap = container(
+        text(app.config.brain_dump_hotkey.as_str())
+            .size(11.5)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(palette.text_primary),
+    )
+    .padding([2, 7])
+    .style(capsule_style(palette, 5.0));
+
+    let mut hotkey_block = column![row![
+        column![
+            text(s.lbl_hotkey)
+                .size(13)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+            hotkey_cap,
+        ]
+        .spacing(4)
+        .width(Length::Fill),
+        capture_btn,
+        button(
+            text(if app.manual_hotkey_edit {
+                s.hotkey_hide
+            } else {
+                s.hotkey_edit
+            })
+            .size(12)
+            .font(FONT_UI_MEDIUM),
+        )
+        .padding([5, 8])
+        .style(ghost_button_style(palette))
+        .on_press(Message::ToggleManualHotkeyEdit),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center),]
+    .spacing(8);
+
+    if app.manual_hotkey_edit {
+        hotkey_block = hotkey_block.push(
+            row![
+                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
+                    .on_input(Message::ConfigHotkeyChanged)
+                    .on_submit(Message::SaveHotkeyConfig)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .padding([6, 10])
+                    .size(12)
+                    .style(shadcn_input_style(palette)),
+                button(text(s.hotkey_apply).size(12).font(FONT_UI_SEMIBOLD))
+                    .padding([6, 12])
+                    .style(primary_button_style(palette, 6.0, None))
+                    .on_press(Message::SaveHotkeyConfig),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    container(hotkey_block)
+        .width(Length::Fill)
+        .padding([12, 12])
+        .style(shadcn_card_style(palette, 10.0))
+        .into()
 }
 
 fn focus_segment_pill<'a>(
@@ -1019,7 +1120,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     .spacing(10)
     .align_y(Alignment::Center);
 
-    let mut content = column![top_header].spacing(12);
+    let mut rules_section = column![top_header].spacing(10);
 
     if let Some(notice) = &app.blocks_notice {
         let notice_card = container(
@@ -1042,17 +1143,15 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         )
         .padding([9, 12])
         .style(notice_banner_style(palette, STRICT_WARNING_AMBER));
-        content = content.push(notice_card);
+        rules_section = rules_section.push(notice_card);
     }
 
-    content = content.push(web_blocker_service_card(app, palette));
-
     if let Some(editor) = &app.rule_editor {
-        content = content.push(rule_editor_card(editor, lang, palette));
+        rules_section = rules_section.push(rule_editor_card(editor, lang, palette));
     }
 
     if app.config.block_rules.is_empty() {
-        content = content.push(
+        rules_section = rules_section.push(
             container(
                 text(s.rule_cards_empty)
                     .size(12)
@@ -1065,7 +1164,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         );
     } else {
         for rule in &app.config.block_rules {
-            content = content.push(block_rule_card(
+            rules_section = rules_section.push(block_rule_card(
                 app,
                 rule,
                 now_utc,
@@ -1075,8 +1174,21 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         }
     }
 
-    content = content.push(l3_allowlist_card(app, palette));
-    content.into()
+    let vault_section = column![
+        section_heading(s.sec_blocks_vault, palette),
+        l3_allowlist_card(app, palette),
+    ]
+    .spacing(8);
+
+    let service_section = column![
+        section_heading(s.sec_blocks_service, palette),
+        web_blocker_service_card(app, palette),
+    ]
+    .spacing(8);
+
+    column![rules_section, vault_section, service_section]
+        .spacing(16)
+        .into()
 }
 
 fn rule_mode_badge_label(mode: &BlockingRuleMode, s: &crate::i18n::Strings) -> &'static str {
@@ -3033,7 +3145,7 @@ fn web_blocker_service_card<'a>(
 }
 
 // -----------------------------------------------------------------------------
-// Tab 3: Apariencia (Swatches + Mapa Monitor + Atajo Brain Dump)
+// Tab 3: Apariencia (Idioma, Temas, Colores de estado y Posición)
 // -----------------------------------------------------------------------------
 
 fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
@@ -3314,81 +3426,6 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     .width(Length::Fill)
     .style(shadcn_card_style(palette, 10.0));
 
-    let capture_btn_label = if app.capturing_hotkey {
-        s.hotkey_press
-    } else {
-        s.hotkey_capture
-    };
-
-    let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
-        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
-            .padding([5, 10])
-            .style(primary_button_style(
-                palette,
-                6.0,
-                Some(palette.focus_accent),
-            ))
-            .on_press(Message::ToggleHotkeyCapture)
-            .into()
-    } else {
-        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
-            .padding([5, 10])
-            .style(outline_button_style(palette, false))
-            .on_press(Message::ToggleHotkeyCapture)
-            .into()
-    };
-
-    let mut hotkey_block = column![row![
-        column![
-            text(s.lbl_hotkey)
-                .size(13)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_primary),
-            text(app.config.brain_dump_hotkey.as_str())
-                .size(12)
-                .font(FONT_MONO_SEMIBOLD)
-                .color(palette.text_muted),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        capture_btn,
-        button(
-            text(if app.manual_hotkey_edit {
-                s.hotkey_hide
-            } else {
-                s.hotkey_edit
-            })
-            .size(12)
-            .font(FONT_UI_MEDIUM),
-        )
-        .padding([5, 8])
-        .style(ghost_button_style(palette))
-        .on_press(Message::ToggleManualHotkeyEdit),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center),]
-    .spacing(8);
-
-    if app.manual_hotkey_edit {
-        hotkey_block = hotkey_block.push(
-            row![
-                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
-                    .on_input(Message::ConfigHotkeyChanged)
-                    .on_submit(Message::SaveHotkeyConfig)
-                    .font(FONT_MONO_SEMIBOLD)
-                    .padding([6, 10])
-                    .size(12)
-                    .style(shadcn_input_style(palette)),
-                button(text(s.hotkey_apply).size(12).font(FONT_UI_SEMIBOLD))
-                    .padding([6, 12])
-                    .style(primary_button_style(palette, 6.0, None))
-                    .on_press(Message::SaveHotkeyConfig),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
-    }
-
     let mut state_color_block = column![
         container(
             text(s.lbl_state_colors)
@@ -3472,21 +3509,15 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         .width(Length::Fill)
         .style(shadcn_card_style(palette, 10.0));
 
-    let hotkey_card = container(hotkey_block)
-        .width(Length::Fill)
-        .padding([12, 12])
-        .style(shadcn_card_style(palette, 10.0));
-
     column![
-        section_heading(s.sec_lang_theme, palette),
-        swatches_card,
-        state_colors_card,
-        container(section_heading(s.sec_window, palette)).padding([6, 0]),
-        anchor_card,
-        container(section_heading(s.sec_shortcuts, palette)).padding([6, 0]),
-        hotkey_card,
+        column![
+            section_heading(s.sec_lang_theme, palette),
+            column![swatches_card, state_colors_card].spacing(10),
+        ]
+        .spacing(8),
+        column![section_heading(s.sec_window, palette), anchor_card].spacing(8),
     ]
-    .spacing(10)
+    .spacing(16)
     .into()
 }
 
@@ -4189,12 +4220,14 @@ fn integrations_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
 
     container(
         column![
-            section_heading(s.sec_integrations, palette),
-            webhook_card,
-            mqtt_card,
+            column![
+                section_heading(s.sec_integrations, palette),
+                column![webhook_card, mqtt_card].spacing(10),
+            ]
+            .spacing(8),
             future_note,
         ]
-        .spacing(10),
+        .spacing(12),
     )
     .width(Length::Fill)
     .padding(iced::Padding {
@@ -4588,14 +4621,19 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     .style(shadcn_card_style(palette, 10.0));
 
     column![
-        section_heading(s.sec_about, palette),
-        identity_card,
-        guide_card,
-        updates_card,
-        feedback_card,
-        paths_card,
+        column![section_heading(s.sec_about, palette), identity_card].spacing(8),
+        column![
+            section_heading(s.sec_about_updates, palette),
+            column![guide_card, updates_card].spacing(10),
+        ]
+        .spacing(8),
+        column![
+            section_heading(s.sec_about_support, palette),
+            column![feedback_card, paths_card].spacing(10),
+        ]
+        .spacing(8),
     ]
-    .spacing(10)
+    .spacing(16)
     .into()
 }
 
