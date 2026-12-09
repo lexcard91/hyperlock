@@ -34,7 +34,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     // Encabezado con intención de la sesión actual + tiempo restante destacados
     let session_banner = container(
         row![
-            icons::lucide(level_icon, palette.friction_accent, 15.0),
+            icons::icon(level_icon, true, palette.friction_accent, 15.0),
             text(intent_reminder)
                 .size(13)
                 .font(FONT_UI_SEMIBOLD)
@@ -60,11 +60,16 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                 .font(FONT_UI_SEMIBOLD)
                 .color(palette.text_primary),
             Space::with_width(Length::Fill),
-            text(crate::i18n::lock_level_label(lang, level))
-                .size(11)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_muted),
+            container(
+                text(crate::i18n::lock_level_label(lang, level))
+                    .size(11)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_muted),
+            )
+            .padding([3, 8])
+            .style(capsule_style(palette, 6.0)),
         ]
+        .spacing(10)
         .align_y(Alignment::Center),
     ]
     .spacing(10);
@@ -79,11 +84,16 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                         .size(13)
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_muted),
-                    text(format!("{remaining}s"))
-                        .size(14)
-                        .font(FONT_MONO_SEMIBOLD)
-                        .color(palette.paused_accent),
+                    container(
+                        text(format!("{remaining}s"))
+                            .size(13)
+                            .font(FONT_MONO_SEMIBOLD)
+                            .color(palette.paused_accent),
+                    )
+                    .padding([2, 7])
+                    .style(capsule_style(palette, 6.0)),
                 ]
+                .spacing(4)
                 .align_y(Alignment::Center)
             } else {
                 row![text(s.fric_l1_ready)
@@ -206,11 +216,16 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
                             .size(14)
                             .font(FONT_UI)
                             .color(palette.text_muted),
-                        text(format!("{remaining}s"))
-                            .size(17)
-                            .font(FONT_MONO_SEMIBOLD)
-                            .color(palette.friction_accent),
+                        container(
+                            text(format!("{remaining}s"))
+                                .size(15)
+                                .font(FONT_MONO_SEMIBOLD)
+                                .color(palette.friction_accent),
+                        )
+                        .padding([3, 8])
+                        .style(capsule_style(palette, 6.0)),
                     ]
+                    .spacing(4)
                     .align_y(Alignment::Center)
                 } else {
                     row![text(s.fric_l3_ready)

@@ -2,20 +2,26 @@ use iced::font::{self, Font};
 use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
 
-use hyperlock_config::{CustomStateColors, StatePalette, ThemePreference};
+use hyperlock_config::{CustomStateColors, StatePalette, ThemeFamily, ThemeMode, ThemePreference};
 use hyperlock_core::LockLevel;
 
+pub const MANROPE_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/Manrope-Regular.ttf");
+pub const MANROPE_MEDIUM_BYTES: &[u8] = include_bytes!("../assets/fonts/Manrope-Medium.ttf");
+pub const MANROPE_SEMIBOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Manrope-SemiBold.ttf");
 pub const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+pub const JETBRAINS_MONO_SEMIBOLD_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf");
 
-// Jerarquía tipográfica dual: Sans-Serif del sistema para UI, JetBrains Mono solo para dígitos de tiempo y reto Nivel 2.
-pub const FONT_UI: Font = Font::DEFAULT;
+// Jerarquía tipográfica dual embebida: Manrope (Regular/Medium/SemiBold TTF con métricas idénticas)
+// para UI nítida y moderna, y JetBrains Mono (Regular/SemiBold) para dígitos y atajos.
+pub const FONT_UI: Font = Font::with_name("Manrope");
 pub const FONT_UI_MEDIUM: Font = Font {
     weight: font::Weight::Medium,
-    ..Font::DEFAULT
+    ..FONT_UI
 };
 pub const FONT_UI_SEMIBOLD: Font = Font {
     weight: font::Weight::Semibold,
-    ..Font::DEFAULT
+    ..FONT_UI
 };
 pub const FONT_MONO: Font = Font::with_name("JetBrains Mono");
 pub const FONT_MONO_SEMIBOLD: Font = Font {
@@ -48,6 +54,19 @@ pub fn contrast_fg(bg: Color) -> Color {
     }
 }
 
+/// Mixes `fg` over `bg` in sRGB and returns a 100% opaque color (`a == 1.0`).
+/// Avoids wgpu linear-space alpha wash-out on dark surfaces.
+pub fn blend_opaque(fg: Color, bg: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    Color {
+        r: fg.r * t + bg.r * inv,
+        g: fg.g * t + bg.g * inv,
+        b: fg.b * t + bg.b * inv,
+        a: 1.0,
+    }
+}
+
 pub fn resolve_palette_preview_colors(
     state_palette: StatePalette,
     is_dark: bool,
@@ -56,10 +75,10 @@ pub fn resolve_palette_preview_colors(
     // Orden alineado con la Línea de Tiempo: (Focus, Descanso corto, Descanso largo, Flow/Hiperfoco)
     match state_palette {
         StatePalette::Standard => (
-            rgb8(13, 148, 136), // Teal Focus #0D9488
+            rgb8(59, 130, 246), // Blue Focus #3B82F6 (estándar moderno calma/enfoque, 57° separado de Emerald)
             rgb8(16, 185, 129), // Emerald Descanso corto #10B981
-            rgb8(52, 211, 153), // Emerald claro Descanso largo #34D399
-            rgb8(124, 58, 237), // Violeta Flow/Hiperfoco #7C3AED
+            rgb8(20, 184, 166), // Teal Descanso largo #14B8A6
+            rgb8(139, 92, 246), // Violet Flow/Hiperfoco #8B5CF6
         ),
         StatePalette::Heatmap => (
             rgb8(239, 68, 68),  // Rojo Focus #EF4444
@@ -102,10 +121,12 @@ pub fn resolve_palette_preview_colors(
             let (pr, pg, pb) = custom.resolve_paused_rgb();
             let (flr, flg, flb) = custom.resolve_flow_rgb();
             let short_break = rgb8(br, bg, bb);
-            let long_break = Color {
-                a: 0.65,
-                ..short_break
+            let surface_ref = if is_dark {
+                rgb8(24, 24, 27)
+            } else {
+                rgb8(255, 255, 255)
             };
+            let long_break = blend_opaque(short_break, surface_ref, 0.72);
             let _ = (pr, pg, pb);
             (
                 rgb8(fr, fg, fb),
@@ -143,24 +164,25 @@ pub struct ThemePalette {
 impl ThemePalette {
     pub fn resolve(
         pref: ThemePreference,
+        mode: ThemeMode,
         state_palette: StatePalette,
         custom: &CustomStateColors,
     ) -> Self {
-        let effective_pref = match pref {
-            ThemePreference::System => {
-                if matches!(dark_light::detect(), dark_light::Mode::Light) {
-                    ThemePreference::Light
-                } else {
-                    ThemePreference::Dark
-                }
-            }
-            other => other,
+        let is_dark = match mode {
+            ThemeMode::System => !matches!(dark_light::detect(), dark_light::Mode::Light),
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
         };
-        let is_dark = matches!(
-            effective_pref,
-            ThemePreference::Dark | ThemePreference::Midnight | ThemePreference::Nord
-        );
+        Self::resolve_for_family(pref.family(), is_dark, state_palette, custom)
+    }
 
+    /// Resolves a 100% opaque palette for any `(ThemeFamily, is_dark)` combination.
+    pub fn resolve_for_family(
+        family: ThemeFamily,
+        is_dark: bool,
+        state_palette: StatePalette,
+        custom: &CustomStateColors,
+    ) -> Self {
         let (focus_accent, break_accent, long_break_accent, flow_accent) =
             resolve_palette_preview_colors(state_palette, is_dark, custom);
         let paused_accent = match state_palette {
@@ -174,8 +196,9 @@ impl ThemePalette {
         };
         let friction_accent = rgb8(220, 38, 38); // #DC2626 Red
 
-        match effective_pref {
-            ThemePreference::Midnight => Self {
+        match (family, is_dark) {
+            // --- Midnight (Cool Slate Dark & Daylight Slate Light) ---
+            (ThemeFamily::Midnight, true) => Self {
                 is_dark: true,
                 accent: rgb8(248, 250, 252),
                 accent_fg: rgb8(11, 17, 32),
@@ -195,18 +218,40 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Nord => Self {
+            (ThemeFamily::Midnight, false) => Self {
+                is_dark: false,
+                accent: rgb8(15, 23, 42),       // Slate-900
+                accent_fg: rgb8(248, 250, 252), // Slate-50
+                canvas_bg: rgb8(241, 245, 249), // Slate-100 #F1F5F9
+                card_bg: rgb8(255, 255, 255),   // #FFFFFF
+                muted_bg: rgb8(226, 232, 240),  // Slate-200 #E2E8F0
+                border: rgb8(203, 213, 225),    // Slate-300 #CBD5E1
+                tonal_hover: rgb8(203, 213, 225),
+                tonal_pressed: rgb8(182, 195, 212),
+                tooltip_bg: rgb8(255, 255, 255),
+                text_primary: rgb8(15, 23, 42), // Slate-900 #0F172A
+                text_muted: rgb8(71, 85, 105),  // Slate-600 #475569
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+            },
+
+            // --- Nord (Polar Night Dark & Snow Storm Light) ---
+            (ThemeFamily::Nord, true) => Self {
                 is_dark: true,
                 accent: rgb8(236, 239, 244),
                 accent_fg: rgb8(46, 52, 64),
-                canvas_bg: rgb8(46, 52, 64),
-                card_bg: rgb8(59, 66, 82),
-                muted_bg: rgb8(67, 76, 94),
-                border: rgb8(76, 86, 106),
+                canvas_bg: rgb8(46, 52, 64), // Nord0 #2E3440
+                card_bg: rgb8(59, 66, 82),   // Nord1 #3B4252
+                muted_bg: rgb8(67, 76, 94),  // Nord2 #434C5E
+                border: rgb8(76, 86, 106),   // Nord3 #4C566A
                 tonal_hover: rgb8(76, 86, 106),
                 tonal_pressed: rgb8(94, 105, 128),
                 tooltip_bg: rgb8(46, 52, 64),
-                text_primary: rgb8(236, 239, 244),
+                text_primary: rgb8(236, 239, 244), // Nord6 #ECEFF4
                 text_muted: rgb8(178, 187, 204),
                 focus_accent,
                 flow_accent,
@@ -215,14 +260,36 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Paper => Self {
+            (ThemeFamily::Nord, false) => Self {
+                is_dark: false,
+                accent: rgb8(46, 52, 64),       // Nord0 #2E3440
+                accent_fg: rgb8(236, 239, 244), // Nord6 #ECEFF4
+                canvas_bg: rgb8(236, 239, 244), // Nord6 #ECEFF4
+                card_bg: rgb8(247, 249, 252),   // Snow Storm card #F7F9FC
+                muted_bg: rgb8(229, 233, 240),  // Nord5 #E5E9F0
+                border: rgb8(216, 222, 233),    // Nord4 #D8DEE9
+                tonal_hover: rgb8(216, 222, 233),
+                tonal_pressed: rgb8(199, 208, 224),
+                tooltip_bg: rgb8(247, 249, 252),
+                text_primary: rgb8(46, 52, 64), // Nord0 #2E3440
+                text_muted: rgb8(76, 86, 106),  // Nord3 #4C566A
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+            },
+
+            // --- Paper (Warm Ivory Light & Warm Espresso Dark) ---
+            (ThemeFamily::Paper, false) => Self {
                 is_dark: false,
                 accent: rgb8(41, 37, 36),
                 accent_fg: rgb8(249, 245, 235),
-                canvas_bg: rgb8(249, 245, 235),
-                card_bg: rgb8(255, 252, 245),
-                muted_bg: rgb8(240, 233, 218),
-                border: rgb8(221, 211, 192),
+                canvas_bg: rgb8(249, 245, 235), // #F9F5EB
+                card_bg: rgb8(255, 252, 245),   // #FFFCF5
+                muted_bg: rgb8(240, 233, 218),  // #F0E9DA
+                border: rgb8(221, 211, 192),    // #DDD3C0
                 tonal_hover: rgb8(228, 219, 202),
                 tonal_pressed: rgb8(214, 203, 184),
                 tooltip_bg: rgb8(255, 252, 245),
@@ -235,7 +302,29 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Dark | ThemePreference::System => Self {
+            (ThemeFamily::Paper, true) => Self {
+                is_dark: true,
+                accent: rgb8(245, 240, 230),     // Warm Ivory Ink #F5F0E6
+                accent_fg: rgb8(20, 18, 16),     // Espresso #141210
+                canvas_bg: rgb8(20, 18, 16),     // Warm Espresso #141210
+                card_bg: rgb8(30, 27, 24),       // Warm Stone-900 #1E1B18
+                muted_bg: rgb8(43, 38, 34),      // Warm Stone-800 #2B2622
+                border: rgb8(61, 54, 48),        // Warm Stone border #3D3630
+                tonal_hover: rgb8(56, 49, 43),   // #38312B
+                tonal_pressed: rgb8(72, 63, 56), // #483F38
+                tooltip_bg: rgb8(30, 27, 24),
+                text_primary: rgb8(245, 240, 230),
+                text_muted: rgb8(168, 160, 149),
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+            },
+
+            // --- Neutral (Zinc Dark & Light) ---
+            (ThemeFamily::Neutral, true) => Self {
                 is_dark: true,
                 accent: rgb8(250, 250, 250), // Zinc-50 #FAFAFA
                 accent_fg: rgb8(9, 9, 11),   // Zinc-950 #09090B
@@ -255,7 +344,7 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Light => Self {
+            (ThemeFamily::Neutral, false) => Self {
                 is_dark: false,
                 accent: rgb8(24, 24, 27),       // Zinc-900 #18181B
                 accent_fg: rgb8(250, 250, 250), // #FAFAFA
@@ -465,7 +554,12 @@ pub fn outline_button_style(
             }
             button::Status::Hovered => palette.tonal_hover,
             button::Status::Pressed => palette.tonal_pressed,
-            button::Status::Disabled => palette.muted_bg,
+            button::Status::Disabled => palette.canvas_bg,
+        };
+        let border_color = if active && !matches!(status, button::Status::Disabled) {
+            blend_opaque(palette.text_muted, palette.border, 0.55)
+        } else {
+            palette.border
         };
         button::Style {
             background: Some(Background::Color(bg)),
@@ -475,7 +569,7 @@ pub fn outline_button_style(
                 palette.text_primary
             },
             border: Border {
-                color: palette.border,
+                color: border_color,
                 width: 1.0,
                 radius: 8.0.into(),
             },
@@ -484,35 +578,35 @@ pub fn outline_button_style(
     }
 }
 
-/// Badge shadcn removible (para reglas de bloqueo).
+/// Badge shadcn removible 100% opaco (para reglas de bloqueo).
 pub fn badge_button_style(
     palette: ThemePalette,
     accent_color: Color,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = match status {
-            button::Status::Active => Color {
-                a: if palette.is_dark { 0.14 } else { 0.08 },
-                ..accent_color
-            },
-            button::Status::Hovered => Color {
-                a: if palette.is_dark { 0.22 } else { 0.14 },
-                ..accent_color
-            },
-            button::Status::Pressed => Color {
-                a: if palette.is_dark { 0.28 } else { 0.20 },
-                ..accent_color
-            },
+            button::Status::Active => blend_opaque(
+                accent_color,
+                palette.card_bg,
+                if palette.is_dark { 0.14 } else { 0.10 },
+            ),
+            button::Status::Hovered => blend_opaque(
+                accent_color,
+                palette.card_bg,
+                if palette.is_dark { 0.22 } else { 0.16 },
+            ),
+            button::Status::Pressed => blend_opaque(
+                accent_color,
+                palette.card_bg,
+                if palette.is_dark { 0.30 } else { 0.22 },
+            ),
             button::Status::Disabled => palette.muted_bg,
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: palette.text_primary,
             border: Border {
-                color: Color {
-                    a: 0.35,
-                    ..accent_color
-                },
+                color: blend_opaque(accent_color, palette.border, 0.45),
                 width: 1.0,
                 radius: 999.0.into(),
             },
@@ -612,7 +706,7 @@ pub fn segmented_pill_style(
                 } else {
                     Color::TRANSPARENT
                 },
-                width: if selected { 1.0 } else { 0.0 },
+                width: 1.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),
@@ -620,26 +714,27 @@ pub fn segmented_pill_style(
     }
 }
 
-/// Botón Primary shadcn (Zinc-900 en Light / Zinc-50 en Dark, o color semántico explícito).
+/// Botón Primary shadcn 100% opaco (con feedback táctil en hover/press).
 pub fn primary_button_style(
     palette: ThemePalette,
     radius: f32,
     override_color: Option<Color>,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let color = override_color.unwrap_or(palette.accent);
-        let alpha = match status {
-            button::Status::Active | button::Status::Hovered => 1.0,
-            button::Status::Pressed => 0.90,
-            button::Status::Disabled => 0.45,
+        let base = override_color.unwrap_or(palette.accent);
+        let bg = match status {
+            button::Status::Active => base,
+            button::Status::Hovered => blend_opaque(base, palette.canvas_bg, 0.88),
+            button::Status::Pressed => blend_opaque(base, palette.canvas_bg, 0.78),
+            button::Status::Disabled => blend_opaque(base, palette.canvas_bg, 0.45),
         };
         let text_color = if override_color.is_some() {
-            contrast_fg(color)
+            contrast_fg(base)
         } else {
             palette.accent_fg
         };
         button::Style {
-            background: Some(Background::Color(Color { a: alpha, ..color })),
+            background: Some(Background::Color(bg)),
             text_color,
             border: Border {
                 radius: radius.into(),
@@ -650,25 +745,22 @@ pub fn primary_button_style(
     }
 }
 
-/// Botón primario neutro shadcn/ui (#FAFAFA/#18181B en oscuro, #18181B/#FAFAFA en claro).
+/// Botón primario neutro shadcn/ui 100% opaco respetando el tema activo.
 pub fn neutral_primary_button_style(
     palette: ThemePalette,
     radius: f32,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg_rgb, text_color) = if palette.is_dark {
-            (rgb8(250, 250, 250), rgb8(24, 24, 27))
-        } else {
-            (rgb8(24, 24, 27), rgb8(250, 250, 250))
-        };
-        let alpha = match status {
-            button::Status::Active | button::Status::Hovered => 1.0,
-            button::Status::Pressed => 0.90,
-            button::Status::Disabled => 0.45,
+        let base = palette.accent;
+        let bg = match status {
+            button::Status::Active => base,
+            button::Status::Hovered => blend_opaque(base, palette.canvas_bg, 0.88),
+            button::Status::Pressed => blend_opaque(base, palette.canvas_bg, 0.78),
+            button::Status::Disabled => blend_opaque(base, palette.canvas_bg, 0.45),
         };
         button::Style {
-            background: Some(Background::Color(Color { a: alpha, ..bg_rgb })),
-            text_color,
+            background: Some(Background::Color(bg)),
+            text_color: palette.accent_fg,
             border: Border {
                 radius: radius.into(),
                 ..NO_BORDER
@@ -678,65 +770,53 @@ pub fn neutral_primary_button_style(
     }
 }
 
-/// Botón neutral monocromático para `Fijar` en la píldora (sin acento de color de foco).
+/// Botón neutral monocromático 100% opaco para `Fijar` en la píldora (sin lavado alpha wgpu).
 pub fn pin_button_style(
     palette: ThemePalette,
     pinned: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let base_rgb = if palette.is_dark {
-            rgb8(255, 255, 255)
+        let rest_pinned_bg = if palette.is_dark {
+            palette.card_bg
         } else {
-            rgb8(24, 24, 27)
+            palette.muted_bg
+        };
+        let hover_pinned_bg = if palette.is_dark {
+            palette.muted_bg
+        } else {
+            palette.tonal_hover
         };
         let background = if pinned {
-            let alpha = match status {
-                button::Status::Active => {
-                    if palette.is_dark {
-                        0.12
-                    } else {
-                        0.10
-                    }
-                }
-                button::Status::Hovered => {
-                    if palette.is_dark {
-                        0.18
-                    } else {
-                        0.15
-                    }
-                }
-                button::Status::Pressed => {
-                    if palette.is_dark {
-                        0.22
-                    } else {
-                        0.20
-                    }
-                }
-                button::Status::Disabled => 0.06,
-            };
-            Some(Background::Color(Color {
-                a: alpha,
-                ..base_rgb
+            Some(Background::Color(match status {
+                button::Status::Active => rest_pinned_bg,
+                button::Status::Hovered => hover_pinned_bg,
+                button::Status::Pressed => palette.tonal_pressed,
+                button::Status::Disabled => palette.canvas_bg,
             }))
         } else {
             match status {
-                button::Status::Hovered => Some(Background::Color(Color {
-                    a: 0.08,
-                    ..base_rgb
-                })),
-                button::Status::Pressed => Some(Background::Color(Color {
-                    a: if palette.is_dark { 0.14 } else { 0.12 },
-                    ..base_rgb
-                })),
+                button::Status::Hovered => Some(Background::Color(palette.muted_bg)),
+                button::Status::Pressed => Some(Background::Color(palette.tonal_pressed)),
                 _ => None,
             }
         };
-        let text_color = if pinned {
-            if palette.is_dark {
-                rgb8(250, 250, 250)
-            } else {
-                rgb8(24, 24, 27)
+        let border = if pinned {
+            Border {
+                color: match status {
+                    button::Status::Hovered | button::Status::Pressed => palette.tonal_hover,
+                    _ => palette.border,
+                },
+                width: 1.0,
+                radius: 6.0.into(),
             }
+        } else {
+            Border {
+                radius: 6.0.into(),
+                ..NO_BORDER
+            }
+        };
+        let text_color = if pinned {
+            palette.text_primary
         } else {
             match status {
                 button::Status::Hovered | button::Status::Pressed => palette.text_primary,
@@ -746,38 +826,41 @@ pub fn pin_button_style(
         button::Style {
             background,
             text_color,
-            border: Border {
-                radius: 6.0.into(),
-                ..NO_BORDER
-            },
+            border,
             shadow: Shadow::default(),
         }
     }
 }
 
-/// Círculo neutro discreto para pasar de Flow a descanso en hover.
+/// Círculo neutro discreto 100% opaco para pasar de Flow a descanso en hover.
 pub fn flow_break_circle_style(
     palette: ThemePalette,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, border_color, text_color) = if palette.is_dark {
-            let bg = match status {
-                button::Status::Hovered => rgb8(63, 63, 70),
-                button::Status::Pressed => rgb8(82, 82, 91),
-                _ => rgb8(39, 39, 42),
-            };
-            (bg, rgba8(255, 255, 255, 0.12), rgb8(250, 250, 250))
+        let rest_bg = if palette.is_dark {
+            palette.card_bg
         } else {
-            let bg = match status {
-                button::Status::Hovered => rgb8(228, 228, 231),
-                button::Status::Pressed => rgb8(212, 212, 216),
-                _ => rgb8(244, 244, 245),
-            };
-            (bg, rgba8(24, 24, 27, 0.14), rgb8(24, 24, 27))
+            palette.muted_bg
+        };
+        let hover_bg = if palette.is_dark {
+            palette.muted_bg
+        } else {
+            palette.tonal_hover
+        };
+        let bg = match status {
+            button::Status::Hovered => hover_bg,
+            button::Status::Pressed => palette.tonal_pressed,
+            _ => rest_bg,
+        };
+        let border_color = match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                blend_opaque(palette.text_muted, palette.border, 0.50)
+            }
+            _ => palette.border,
         };
         button::Style {
             background: Some(Background::Color(bg)),
-            text_color,
+            text_color: palette.text_primary,
             border: Border {
                 color: border_color,
                 width: 1.0,
@@ -788,30 +871,36 @@ pub fn flow_break_circle_style(
     }
 }
 
-/// Píldora compacta con borde sutil y fondo apagado (`+ Flow`, `+5m`).
+/// Píldora compacta 100% opaca con borde hairline del tema (`+ Flow`, `+5m`).
 pub fn pill_cta_button_style(
     palette: ThemePalette,
     radius: f32,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, border_color, text_color) = if palette.is_dark {
-            let bg = match status {
-                button::Status::Hovered => rgb8(63, 63, 70),
-                button::Status::Pressed => rgb8(82, 82, 91),
-                _ => rgb8(39, 39, 42),
-            };
-            (bg, rgba8(255, 255, 255, 0.14), rgb8(250, 250, 250))
+        let rest_bg = if palette.is_dark {
+            palette.card_bg
         } else {
-            let bg = match status {
-                button::Status::Hovered => rgb8(228, 228, 231),
-                button::Status::Pressed => rgb8(212, 212, 216),
-                _ => rgb8(244, 244, 245),
-            };
-            (bg, rgba8(24, 24, 27, 0.16), rgb8(24, 24, 27))
+            palette.muted_bg
+        };
+        let hover_bg = if palette.is_dark {
+            palette.muted_bg
+        } else {
+            palette.tonal_hover
+        };
+        let bg = match status {
+            button::Status::Hovered => hover_bg,
+            button::Status::Pressed => palette.tonal_pressed,
+            _ => rest_bg,
+        };
+        let border_color = match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                blend_opaque(palette.text_muted, palette.border, 0.50)
+            }
+            _ => palette.border,
         };
         button::Style {
             background: Some(Background::Color(bg)),
-            text_color,
+            text_color: palette.text_primary,
             border: Border {
                 color: border_color,
                 width: 1.0,
@@ -822,18 +911,18 @@ pub fn pill_cta_button_style(
     }
 }
 
-/// Input shadcn con borde 1px Zinc.
+/// Input shadcn 100% opaco con borde 1px y foco claro.
 pub fn shadcn_input_style(
     palette: ThemePalette,
 ) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
     move |_theme, status| {
         let bg = match status {
-            text_input::Status::Active | text_input::Status::Disabled => palette.card_bg,
-            text_input::Status::Hovered => palette.muted_bg,
-            text_input::Status::Focused => palette.card_bg,
+            text_input::Status::Disabled => palette.canvas_bg,
+            _ => palette.card_bg,
         };
         let border_color = match status {
-            text_input::Status::Focused => palette.text_muted,
+            text_input::Status::Focused => blend_opaque(palette.text_primary, palette.border, 0.55),
+            text_input::Status::Hovered => blend_opaque(palette.text_muted, palette.border, 0.45),
             _ => palette.border,
         };
         text_input::Style {
@@ -846,10 +935,7 @@ pub fn shadcn_input_style(
             icon: palette.text_muted,
             placeholder: palette.text_muted,
             value: palette.text_primary,
-            selection: Color {
-                a: 0.24,
-                ..palette.focus_accent
-            },
+            selection: blend_opaque(palette.focus_accent, bg, 0.28),
         }
     }
 }
@@ -882,7 +968,7 @@ pub fn sidebar_nav_button_style(
                 } else {
                     Color::TRANSPARENT
                 },
-                width: if selected { 1.0 } else { 0.0 },
+                width: 1.0,
                 radius: 8.0.into(),
             },
             shadow: Shadow::default(),
@@ -890,21 +976,24 @@ pub fn sidebar_nav_button_style(
     }
 }
 
-/// Switch shadcn 36x20px sin texto interno.
+/// Switch shadcn 36x20px 100% opaco sin texto interno.
 pub fn minimal_switch_button_style(
     palette: ThemePalette,
     enabled: bool,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
         let bg = if enabled {
-            let alpha = match status {
-                button::Status::Hovered => 1.0,
-                button::Status::Pressed => 0.86,
-                _ => 0.94,
-            };
-            Color {
-                a: alpha,
-                ..palette.focus_accent
+            match status {
+                button::Status::Active => palette.focus_accent,
+                button::Status::Hovered => {
+                    blend_opaque(palette.focus_accent, palette.text_primary, 0.90)
+                }
+                button::Status::Pressed => {
+                    blend_opaque(palette.focus_accent, palette.canvas_bg, 0.84)
+                }
+                button::Status::Disabled => {
+                    blend_opaque(palette.focus_accent, palette.canvas_bg, 0.45)
+                }
             }
         } else {
             match status {
@@ -917,12 +1006,8 @@ pub fn minimal_switch_button_style(
             background: Some(Background::Color(bg)),
             text_color: Color::TRANSPARENT,
             border: Border {
-                color: if enabled {
-                    Color::TRANSPARENT
-                } else {
-                    palette.border
-                },
-                width: if enabled { 0.0 } else { 1.0 },
+                color: if enabled { bg } else { palette.border },
+                width: 1.0,
                 radius: 10.0.into(),
             },
             shadow: Shadow::default(),
@@ -1004,31 +1089,166 @@ mod tests {
     #[test]
     fn all_theme_structural_surfaces_are_fully_opaque() {
         let custom = CustomStateColors::default();
-        let prefs = [
-            ThemePreference::Dark,
-            ThemePreference::Light,
-            ThemePreference::Paper,
-            ThemePreference::Nord,
-            ThemePreference::Midnight,
-            ThemePreference::System,
+        let families = [
+            ThemeFamily::Neutral,
+            ThemeFamily::Paper,
+            ThemeFamily::Nord,
+            ThemeFamily::Midnight,
         ];
 
-        for pref in prefs {
-            let p = ThemePalette::resolve(pref, StatePalette::Standard, &custom);
-            let surfaces = [
-                ("canvas_bg", p.canvas_bg),
-                ("card_bg", p.card_bg),
-                ("muted_bg", p.muted_bg),
-                ("border", p.border),
-                ("tonal_hover", p.tonal_hover),
-                ("tonal_pressed", p.tonal_pressed),
-                ("tooltip_bg", p.tooltip_bg),
-            ];
-            for (name, color) in surfaces {
+        for family in families {
+            for is_dark in [false, true] {
+                let p = ThemePalette::resolve_for_family(
+                    family,
+                    is_dark,
+                    StatePalette::Standard,
+                    &custom,
+                );
+                assert_eq!(p.is_dark, is_dark, "{family:?} is_dark mismatch");
+                let surfaces = [
+                    ("canvas_bg", p.canvas_bg),
+                    ("card_bg", p.card_bg),
+                    ("muted_bg", p.muted_bg),
+                    ("border", p.border),
+                    ("tonal_hover", p.tonal_hover),
+                    ("tonal_pressed", p.tonal_pressed),
+                    ("tooltip_bg", p.tooltip_bg),
+                ];
+                for (name, color) in surfaces {
+                    assert!(
+                        (color.a - 1.0).abs() < f32::EPSILON,
+                        "{family:?} dark={is_dark} .{name} expected alpha == 1.0, got {}",
+                        color.a
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interactive_button_tokens_are_fully_opaque() {
+        let custom = CustomStateColors::default();
+        let families = [
+            ThemeFamily::Neutral,
+            ThemeFamily::Paper,
+            ThemeFamily::Nord,
+            ThemeFamily::Midnight,
+        ];
+        let statuses = [
+            button::Status::Active,
+            button::Status::Hovered,
+            button::Status::Pressed,
+            button::Status::Disabled,
+        ];
+
+        for family in families {
+            for is_dark in [false, true] {
+                let p = ThemePalette::resolve_for_family(
+                    family,
+                    is_dark,
+                    StatePalette::Standard,
+                    &custom,
+                );
+                for status in statuses {
+                    let styles = [
+                        (
+                            "primary",
+                            primary_button_style(p, 8.0, None)(&Theme::Dark, status),
+                        ),
+                        (
+                            "neutral_primary",
+                            neutral_primary_button_style(p, 8.0)(&Theme::Dark, status),
+                        ),
+                        (
+                            "pin_active",
+                            pin_button_style(p, true)(&Theme::Dark, status),
+                        ),
+                        (
+                            "pill_cta",
+                            pill_cta_button_style(p, 6.0)(&Theme::Dark, status),
+                        ),
+                        (
+                            "flow_break",
+                            flow_break_circle_style(p)(&Theme::Dark, status),
+                        ),
+                        (
+                            "badge",
+                            badge_button_style(p, p.focus_accent)(&Theme::Dark, status),
+                        ),
+                        (
+                            "switch_on",
+                            minimal_switch_button_style(p, true)(&Theme::Dark, status),
+                        ),
+                    ];
+                    for (name, style) in styles {
+                        if let Some(Background::Color(bg)) = style.background {
+                            assert!(
+                                (bg.a - 1.0).abs() < f32::EPSILON,
+                                "{family:?} dark={is_dark} {name} {status:?} bg alpha={} != 1.0",
+                                bg.a
+                            );
+                        }
+                        if style.border.width > 0.0 {
+                            assert!(
+                                (style.border.color.a - 1.0).abs() < f32::EPSILON,
+                                "{family:?} dark={is_dark} {name} {status:?} border alpha={} != 1.0",
+                                style.border.color.a
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_state_palettes_and_input_selection_are_fully_opaque() {
+        let custom = CustomStateColors::default();
+        let palettes = [
+            StatePalette::Standard,
+            StatePalette::Heatmap,
+            StatePalette::TrafficLight,
+            StatePalette::Monochrome,
+            StatePalette::Rainbow,
+            StatePalette::Custom,
+        ];
+        for state_palette in palettes {
+            for is_dark in [true, false] {
+                let (focus, short_brk, long_brk, flow) =
+                    resolve_palette_preview_colors(state_palette, is_dark, &custom);
+                for (name, c) in [
+                    ("focus", focus),
+                    ("short_break", short_brk),
+                    ("long_break", long_brk),
+                    ("flow", flow),
+                ] {
+                    assert!(
+                        (c.a - 1.0).abs() < f32::EPSILON,
+                        "{state_palette:?} dark={is_dark} {name} alpha={} != 1.0",
+                        c.a
+                    );
+                }
+            }
+        }
+
+        for family in [
+            ThemeFamily::Neutral,
+            ThemeFamily::Paper,
+            ThemeFamily::Nord,
+            ThemeFamily::Midnight,
+        ] {
+            for is_dark in [true, false] {
+                let p = ThemePalette::resolve_for_family(
+                    family,
+                    is_dark,
+                    StatePalette::Standard,
+                    &custom,
+                );
+                let style = shadcn_input_style(p)(&Theme::Dark, text_input::Status::Focused);
                 assert!(
-                    (color.a - 1.0).abs() < f32::EPSILON,
-                    "{pref:?}.{name} expected alpha == 1.0, got {}",
-                    color.a
+                    (style.selection.a - 1.0).abs() < f32::EPSILON,
+                    "{family:?} dark={is_dark} input selection alpha={} != 1.0",
+                    style.selection.a
                 );
             }
         }

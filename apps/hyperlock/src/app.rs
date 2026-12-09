@@ -16,7 +16,7 @@ use hyperlock_config::{
     default_config_path, default_db_path, find_preset, validate_webhook_url, AppConfig,
     BlockRuleRecord, BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference,
     ListMode, NewBlockRule, NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord,
-    StatePalette, StrictBreakBehavior, ThemePreference,
+    StartupState, StatePalette, StrictBreakBehavior, ThemeFamily, ThemeMode, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -63,10 +63,14 @@ use crate::rules_io::{format_rules_csv, parse_rules_text};
 use crate::subscriptions::{build_subscriptions, SubscriptionEvent, TrayAction};
 use crate::theme::{ThemePalette, STRICT_WARNING_AMBER};
 use crate::updater::{
-    check_latest_release, download_release_asset, launch_update_installer, UpdateStatus,
-    REPO_RELEASES_URL,
+    check_latest_release, current_release_tag_url, download_release_asset, launch_update_installer,
+    UpdateStatus, REPO_RELEASES_URL,
 };
 use crate::views;
+use crate::views::onboarding::{
+    apply_onboarding_presets_to_config, OnboardingMode, OnboardingState, OnboardingStep,
+    TourCycleSimState, ONBOARDING_HEIGHT, ONBOARDING_WIDTH,
+};
 use crate::views::transitions::{
     detect_state_transition, ActiveTransition, StateKind, FLOW_NUDGE_DURATION_MS,
     STRICT_REMINDER_DURATION_MS, STRICT_RESET_DURATION_MS,
@@ -201,7 +205,8 @@ pub enum Message {
     ConfigToggleCompletionNotification,
     PreviewCompletionChime,
     CompletionAlertDispatched,
-    ConfigThemeChanged(ThemePreference),
+    ConfigThemeFamilyChanged(ThemeFamily),
+    ConfigThemeModeChanged(ThemeMode),
     ConfigLanguageChanged(LanguagePreference),
     ConfigStatePaletteChanged(StatePalette),
     ConfigCustomColorChanged(StateColorSlot, String),
@@ -315,6 +320,15 @@ pub enum Message {
     RatchetCancelL3Unlock(String),
     RatchetDismiss,
     DismissAllowlistNotice,
+    OpenOnboardingReplay,
+    OnboardingSelectSimState(TourCycleSimState),
+    OnboardingTogglePreset(&'static str),
+    OnboardingNext,
+    OnboardingBack,
+    OnboardingSkip,
+    OnboardingFinish,
+    OpenWhatsNew,
+    DismissWhatsNewBanner,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -368,6 +382,9 @@ pub struct HyperlockApp {
     pub config_tab: ConfigTab,
     pub friction_window: Option<window::Id>,
     pub braindump_window: Option<window::Id>,
+    pub onboarding_window: Option<window::Id>,
+    pub onboarding: Option<OnboardingState>,
+    pub has_unseen_update: bool,
 
     pub quick_preset: QuickPreset,
     pub selected_focus_mins: u64,
@@ -434,15 +451,23 @@ impl HyperlockApp {
     ) -> (Self, Task<Message>) {
         let mut status_banner: Option<String> = None;
 
-        let (mut config, mut config_dirty) = match AppConfig::load_or_init_with_prune_flag() {
-            Ok(pair) => pair,
-            Err(err) => {
-                status_banner = Some(format!("Config por defecto ({err})"));
-                let mut fallback = AppConfig::default();
-                fallback.migrate_legacy_blocks();
-                (fallback, false)
-            }
-        };
+        let (mut config, mut config_dirty, startup_state) =
+            match AppConfig::load_or_init_for_version(env!("CARGO_PKG_VERSION")) {
+                Ok(triple) => triple,
+                Err(err) => {
+                    status_banner = Some(format!("Config por defecto ({err})"));
+                    let mut fallback = AppConfig::default();
+                    fallback.migrate_legacy_blocks();
+                    (
+                        fallback,
+                        false,
+                        StartupState {
+                            show_onboarding: false,
+                            has_unseen_update: false,
+                        },
+                    )
+                }
+            };
 
         let db = match Database::open_default() {
             Ok(db) => db,
@@ -518,6 +543,7 @@ impl HyperlockApp {
         }
         let palette = ThemePalette::resolve(
             config.theme,
+            config.effective_theme_mode(),
             config.state_palette,
             &config.custom_state_colors,
         );
@@ -569,6 +595,9 @@ impl HyperlockApp {
             config_tab: ConfigTab::Focus,
             friction_window: None,
             braindump_window: None,
+            onboarding_window: None,
+            onboarding: None,
+            has_unseen_update: startup_state.has_unseen_update,
             quick_preset,
             selected_focus_mins,
             selected_timeline_segment: TimelineSegment::Focus,
@@ -623,7 +652,11 @@ impl HyperlockApp {
         };
 
         app.sync_tray_quota_menu();
-        let open_task = app.open_bubble_window();
+        let open_task = if startup_state.show_onboarding {
+            app.open_onboarding_window(OnboardingMode::FirstRun)
+        } else {
+            app.open_bubble_window()
+        };
         let update_task = spawn_update_check();
         let service_task = spawn_service_status_check(Arc::clone(&app.platform));
         let hosts_recovery_task =
@@ -676,6 +709,8 @@ impl HyperlockApp {
             s.title_friction.to_string()
         } else if Some(window_id) == self.braindump_window {
             s.title_braindump.to_string()
+        } else if Some(window_id) == self.onboarding_window {
+            s.title_onboarding.to_string()
         } else {
             "Hyperlock".to_string()
         }
@@ -1030,8 +1065,18 @@ impl HyperlockApp {
                 None,
             ),
             Message::CompletionAlertDispatched => Task::none(),
-            Message::ConfigThemeChanged(pref) => {
-                self.config.theme = pref;
+            Message::ConfigThemeFamilyChanged(family) => {
+                let mode = self.config.effective_theme_mode();
+                self.config.theme = ThemePreference::from_family_and_mode(family, mode);
+                self.config.theme_mode = Some(mode);
+                let _ = self.config.save();
+                self.refresh_palette();
+                Task::none()
+            }
+            Message::ConfigThemeModeChanged(mode) => {
+                let family = self.config.theme.family();
+                self.config.theme_mode = Some(mode);
+                self.config.theme = ThemePreference::from_family_and_mode(family, mode);
                 let _ = self.config.save();
                 self.refresh_palette();
                 Task::none()
@@ -2216,6 +2261,59 @@ impl HyperlockApp {
                 self.ratchet_modal = None;
                 Task::none()
             }
+            Message::OpenOnboardingReplay => self.open_onboarding_window(OnboardingMode::Replay),
+            Message::OnboardingSelectSimState(sim) => {
+                if let Some(onb) = self.onboarding.as_mut() {
+                    onb.sim_state = sim;
+                }
+                Task::none()
+            }
+            Message::OnboardingTogglePreset(preset_id) => {
+                if let Some(onb) = self.onboarding.as_mut() {
+                    onb.toggle_preset(preset_id);
+                }
+                Task::none()
+            }
+            Message::OnboardingBack => {
+                if let Some(onb) = self.onboarding.as_mut() {
+                    if let Some(prev) = onb.step.prev() {
+                        onb.step = prev;
+                    }
+                }
+                Task::none()
+            }
+            Message::OnboardingNext => {
+                let apply_step3 = self
+                    .onboarding
+                    .as_ref()
+                    .is_some_and(|o| o.step == OnboardingStep::OptionalBlock);
+                if apply_step3 {
+                    if let Some(onb) = &self.onboarding {
+                        if apply_onboarding_presets_to_config(
+                            &mut self.config,
+                            onb.mode,
+                            &onb.selected_presets,
+                        ) {
+                            let _ = self.config.save();
+                            self.lock_guard
+                                .set_persistent_rules(self.config.block_rules.clone());
+                        }
+                    }
+                }
+                if let Some(onb) = self.onboarding.as_mut() {
+                    if let Some(next) = onb.step.next() {
+                        onb.step = next;
+                    }
+                }
+                Task::none()
+            }
+            Message::OnboardingSkip => self.complete_onboarding(false),
+            Message::OnboardingFinish => self.complete_onboarding(true),
+            Message::OpenWhatsNew => self.open_whats_new(),
+            Message::DismissWhatsNewBanner => {
+                self.mark_current_version_seen();
+                Task::none()
+            }
         }
     }
 
@@ -2228,6 +2326,8 @@ impl HyperlockApp {
             views::friction::view(self)
         } else if Some(window_id) == self.braindump_window {
             views::braindump::view(self)
+        } else if Some(window_id) == self.onboarding_window {
+            views::onboarding::view(self, window_id)
         } else {
             views::bubble::view(self, window_id)
         }
@@ -2293,6 +2393,7 @@ impl HyperlockApp {
             SubscriptionEvent::Tray(action) => match action {
                 TrayAction::ToggleBubble => self.toggle_bubble_window(),
                 TrayAction::OpenConfigurator => self.open_configurator_window(),
+                TrayAction::WhatsNew => self.open_whats_new(),
                 TrayAction::BrainDump => self.open_braindump_window(),
                 TrayAction::StartQuotaPass(rule_id) => self.start_quota_pass(&rule_id),
                 TrayAction::EndQuotaPass(rule_id) => self.end_quota_pass(&rule_id),
@@ -2338,6 +2439,8 @@ impl HyperlockApp {
                     self.capturing_hotkey = false;
                     self.configurator_window = None;
                     window::close(win_id)
+                } else if Some(win_id) == self.onboarding_window {
+                    self.complete_onboarding(false)
                 } else {
                     Task::none()
                 }
@@ -2412,6 +2515,15 @@ impl HyperlockApp {
                     self.friction_window = None;
                 } else if Some(win_id) == self.braindump_window {
                     self.braindump_window = None;
+                } else if Some(win_id) == self.onboarding_window {
+                    self.onboarding_window = None;
+                    if let Some(state) = self.onboarding.take() {
+                        if state.mode == OnboardingMode::FirstRun {
+                            self.config.onboarding_completed = true;
+                            let _ = self.config.save();
+                            return self.open_bubble_window();
+                        }
+                    }
                 }
                 Task::none()
             }
@@ -2477,7 +2589,11 @@ impl HyperlockApp {
 
     fn reset_defaults(&mut self) -> Task<Message> {
         let existing_rules = std::mem::take(&mut self.config.block_rules);
+        let existing_onboarding = self.config.onboarding_completed;
+        let existing_seen_version = self.config.last_seen_version.clone();
         self.config = AppConfig::default();
+        self.config.onboarding_completed = existing_onboarding;
+        self.config.last_seen_version = existing_seen_version;
         if !existing_rules.is_empty() {
             self.config.block_rules = existing_rules;
         } else {
@@ -2526,6 +2642,7 @@ impl HyperlockApp {
     fn refresh_palette(&mut self) {
         self.palette = ThemePalette::resolve(
             self.config.theme,
+            self.config.effective_theme_mode(),
             self.config.state_palette,
             &self.config.custom_state_colors,
         );
@@ -2680,7 +2797,7 @@ impl HyperlockApp {
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
-        if self.config.theme == ThemePreference::System {
+        if self.config.effective_theme_mode() == ThemeMode::System {
             self.refresh_palette();
         }
 
@@ -4177,6 +4294,86 @@ impl HyperlockApp {
             window::gain_focus(id),
             text_input::focus(views::braindump::input_id()),
         ])
+    }
+
+    fn open_onboarding_window(&mut self, mode: OnboardingMode) -> Task<Message> {
+        if let Some(id) = self.onboarding_window {
+            if let Some(state) = self.onboarding.as_mut() {
+                if state.mode != mode {
+                    *state = OnboardingState::new(mode, &self.config);
+                }
+            } else {
+                self.onboarding = Some(OnboardingState::new(mode, &self.config));
+            }
+            return window::gain_focus(id);
+        }
+        self.onboarding = Some(OnboardingState::new(mode, &self.config));
+        let settings = resident_window_settings(
+            Size::new(ONBOARDING_WIDTH, ONBOARDING_HEIGHT),
+            window::Position::Centered,
+            window::Level::Normal,
+            false,
+        );
+        let (id, task) = window::open(settings);
+        self.onboarding_window = Some(id);
+        let platform = self.platform.clone();
+        Task::batch([
+            task.then(move |opened_id| {
+                apply_resident_window_effects(opened_id, platform.clone(), false)
+            }),
+            window::gain_focus(id),
+            spawn_service_status_check(Arc::clone(&self.platform)),
+        ])
+    }
+
+    fn complete_onboarding(&mut self, apply_step3: bool) -> Task<Message> {
+        let Some(state) = self.onboarding.take() else {
+            if let Some(id) = self.onboarding_window.take() {
+                return window::close(id);
+            }
+            return Task::none();
+        };
+        if apply_step3 {
+            apply_onboarding_presets_to_config(
+                &mut self.config,
+                state.mode,
+                &state.selected_presets,
+            );
+            self.lock_guard
+                .set_persistent_rules(self.config.block_rules.clone());
+        }
+        if state.mode == OnboardingMode::FirstRun {
+            self.config.onboarding_completed = true;
+            let _ = self.config.save();
+        } else if apply_step3 {
+            let _ = self.config.save();
+        }
+        let mut tasks = Vec::new();
+        if let Some(id) = self.onboarding_window.take() {
+            tasks.push(window::close(id));
+        }
+        if state.mode == OnboardingMode::FirstRun {
+            tasks.push(self.open_bubble_window());
+        }
+        Task::batch(tasks)
+    }
+
+    fn open_whats_new(&mut self) -> Task<Message> {
+        let url = current_release_tag_url();
+        if let Err(err) = open_url_in_os(&url) {
+            self.set_status_banner(err);
+        }
+        self.mark_current_version_seen();
+        Task::none()
+    }
+
+    fn mark_current_version_seen(&mut self) {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        self.has_unseen_update = false;
+        if self.config.last_seen_version.as_deref() != Some(current.as_str()) {
+            self.config.last_seen_version = Some(current);
+            let _ = self.config.save();
+        }
     }
 
     fn start_update_download(&mut self, auto_install: bool) -> Task<Message> {

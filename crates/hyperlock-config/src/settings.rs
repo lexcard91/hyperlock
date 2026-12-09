@@ -22,6 +22,49 @@ pub enum ThemePreference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeFamily {
+    #[default]
+    Neutral,
+    Paper,
+    Nord,
+    Midnight,
+}
+
+impl ThemePreference {
+    pub fn family(self) -> ThemeFamily {
+        match self {
+            Self::System | Self::Light | Self::Dark => ThemeFamily::Neutral,
+            Self::Paper => ThemeFamily::Paper,
+            Self::Nord => ThemeFamily::Nord,
+            Self::Midnight => ThemeFamily::Midnight,
+        }
+    }
+
+    /// Maps a family + mode back into a backward-compatible `ThemePreference` value.
+    pub fn from_family_and_mode(family: ThemeFamily, mode: ThemeMode) -> Self {
+        match family {
+            ThemeFamily::Neutral => match mode {
+                ThemeMode::System => Self::System,
+                ThemeMode::Light => Self::Light,
+                ThemeMode::Dark => Self::Dark,
+            },
+            ThemeFamily::Paper => Self::Paper,
+            ThemeFamily::Nord => Self::Nord,
+            ThemeFamily::Midnight => Self::Midnight,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EndOfFocusAction {
     #[default]
     AskInPill,
@@ -53,8 +96,8 @@ pub struct CustomStateColors {
 impl Default for CustomStateColors {
     fn default() -> Self {
         Self {
-            focus: "#0D9488".to_string(),
-            flow: "#7C3AED".to_string(),
+            focus: "#3B82F6".to_string(),
+            flow: "#8B5CF6".to_string(),
             break_color: "#10B981".to_string(),
             paused: "#D97706".to_string(),
         }
@@ -423,6 +466,12 @@ pub enum StrictBreakBehavior {
     GentleReminder,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupState {
+    pub show_onboarding: bool,
+    pub has_unseen_update: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -467,10 +516,16 @@ pub struct AppConfig {
     pub edge_margin_px: f32,
     pub always_on_top_by_default: bool,
     pub theme: ThemePreference,
+    #[serde(default)]
+    pub theme_mode: Option<ThemeMode>,
     pub language: LanguagePreference,
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
     pub integrations: IntegrationsConfig,
+    #[serde(default = "default_true")]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
     #[serde(default)]
     pub blocked_domains: Vec<String>,
     #[serde(default)]
@@ -510,10 +565,13 @@ impl Default for AppConfig {
             edge_margin_px: default_edge_margin_px(),
             always_on_top_by_default: false,
             theme: ThemePreference::System,
+            theme_mode: Some(ThemeMode::System),
             language: LanguagePreference::System,
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
             integrations: IntegrationsConfig::default(),
+            onboarding_completed: true,
+            last_seen_version: None,
             blocked_domains: Vec::new(),
             blocked_apps: Vec::new(),
             block_rules: Vec::new(),
@@ -522,6 +580,21 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Returns the effective Light/Dark/System mode while preserving legacy `config.toml` behavior
+    /// when `theme_mode` was not yet persisted (`paper` -> Light, `nord`/`midnight` -> Dark).
+    pub fn effective_theme_mode(&self) -> ThemeMode {
+        if let Some(mode) = self.theme_mode {
+            return mode;
+        }
+        match self.theme {
+            ThemePreference::System => ThemeMode::System,
+            ThemePreference::Light | ThemePreference::Paper => ThemeMode::Light,
+            ThemePreference::Dark | ThemePreference::Nord | ThemePreference::Midnight => {
+                ThemeMode::Dark
+            }
+        }
+    }
+
     /// Resets session timing durations to the classic Pomodoro preset (25m / 5m / 15m, 60m max flow).
     pub fn apply_pomodoro_preset(&mut self) {
         self.focus_duration_mins = 25;
@@ -601,6 +674,10 @@ impl AppConfig {
         self.integrations.mqtt.discovery_prefix =
             self.integrations.mqtt.effective_discovery_prefix();
         self.integrations.mqtt.device_id = self.integrations.mqtt.effective_device_id();
+        self.last_seen_version = self
+            .last_seen_version
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         self.block_rules = self
             .block_rules
             .into_iter()
@@ -679,6 +756,30 @@ impl AppConfig {
         }
     }
 
+    pub fn evaluate_startup_state(&self, current_version: &str) -> StartupState {
+        if !self.onboarding_completed {
+            StartupState {
+                show_onboarding: true,
+                has_unseen_update: false,
+            }
+        } else {
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: self.last_seen_version.as_deref() != Some(current_version),
+            }
+        }
+    }
+
+    pub fn load_existing_or_default_readonly() -> Self {
+        let Ok(path) = default_config_path() else {
+            return Self::default();
+        };
+        if !path.exists() {
+            return Self::default();
+        }
+        Self::load_from_path(&path).unwrap_or_default()
+    }
+
     pub fn load_or_init() -> Result<Self, ConfigError> {
         let path = default_config_path()?;
         Self::load_from_path(&path)
@@ -687,6 +788,13 @@ impl AppConfig {
     pub fn load_or_init_with_prune_flag() -> Result<(Self, bool), ConfigError> {
         let path = default_config_path()?;
         Self::load_from_path_with_prune_flag(&path)
+    }
+
+    pub fn load_or_init_for_version(
+        current_version: &str,
+    ) -> Result<(Self, bool, StartupState), ConfigError> {
+        let path = default_config_path()?;
+        Self::load_from_path_for_version(&path, current_version)
     }
 
     pub fn save(&self) -> Result<(), ConfigError> {
@@ -699,12 +807,23 @@ impl AppConfig {
     }
 
     pub fn load_from_path_with_prune_flag(path: &Path) -> Result<(Self, bool), ConfigError> {
+        Self::load_from_path_for_version(path, env!("CARGO_PKG_VERSION"))
+            .map(|(cfg, pruned, _)| (cfg, pruned))
+    }
+
+    pub fn load_from_path_for_version(
+        path: &Path,
+        current_version: &str,
+    ) -> Result<(Self, bool, StartupState), ConfigError> {
         if !path.exists() {
             let mut defaults = Self::default();
+            defaults.onboarding_completed = false;
+            defaults.last_seen_version = Some(current_version.to_string());
             defaults.migrate_legacy_blocks();
             let pruned = defaults.prune_redundant_manual_targets();
             defaults.save_to_path(path)?;
-            return Ok((defaults, pruned));
+            let startup = defaults.evaluate_startup_state(current_version);
+            return Ok((defaults, pruned, startup));
         }
         let raw = fs::read_to_string(path)?;
         let mut parsed: Self = toml::from_str(&raw)?;
@@ -715,7 +834,9 @@ impl AppConfig {
         }
         parsed.migrate_legacy_blocks();
         let pruned = parsed.prune_redundant_manual_targets();
-        Ok((parsed.normalized(), pruned))
+        let normalized = parsed.normalized();
+        let startup = normalized.evaluate_startup_state(current_version);
+        Ok((normalized, pruned, startup))
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), ConfigError> {
@@ -796,7 +917,11 @@ mod tests {
         let cfg_path = dir.join("nested").join("config.toml");
 
         let loaded = AppConfig::load_from_path(&cfg_path).expect("init default config");
-        let mut expected_default = AppConfig::default();
+        let mut expected_default = AppConfig {
+            onboarding_completed: false,
+            last_seen_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            ..AppConfig::default()
+        };
         expected_default.migrate_legacy_blocks();
         assert_eq!(loaded, expected_default);
         assert!(cfg_path.exists());
@@ -830,6 +955,7 @@ mod tests {
             edge_margin_px: 16.0,
             always_on_top_by_default: true,
             theme: ThemePreference::Dark,
+            theme_mode: Some(ThemeMode::Dark),
             language: LanguagePreference::En,
             state_palette: StatePalette::Custom,
             custom_state_colors: CustomStateColors {
@@ -839,6 +965,8 @@ mod tests {
                 paused: "#F59E0B".to_string(),
             },
             integrations: IntegrationsConfig::default(),
+            onboarding_completed: true,
+            last_seen_version: Some("0.5.0".to_string()),
             blocked_domains: Vec::new(),
             blocked_apps: Vec::new(),
             block_rules: vec![default_focus_rule_with_targets(LockLevel::Level3, &[], &[])],
@@ -937,6 +1065,37 @@ auto_flow_extension = false
                 toml::from_str(&format!("theme = \"{raw}\"\n")).expect("parse theme");
             assert_eq!(parsed.theme, expected);
         }
+
+        // Legacy TOML without `theme_mode` preserves historical Light/Dark defaults.
+        let legacy_paper: AppConfig = toml::from_str("theme = \"paper\"\n").expect("legacy paper");
+        assert_eq!(legacy_paper.theme.family(), ThemeFamily::Paper);
+        assert_eq!(legacy_paper.effective_theme_mode(), ThemeMode::Light);
+
+        let legacy_nord: AppConfig = toml::from_str("theme = \"nord\"\n").expect("legacy nord");
+        assert_eq!(legacy_nord.theme.family(), ThemeFamily::Nord);
+        assert_eq!(legacy_nord.effective_theme_mode(), ThemeMode::Dark);
+
+        let legacy_midnight: AppConfig =
+            toml::from_str("theme = \"midnight\"\n").expect("legacy midnight");
+        assert_eq!(legacy_midnight.theme.family(), ThemeFamily::Midnight);
+        assert_eq!(legacy_midnight.effective_theme_mode(), ThemeMode::Dark);
+
+        // Explicit `theme_mode` lets Paper, Nord, and Midnight follow System or flip Light/Dark.
+        let adaptive_nord: AppConfig =
+            toml::from_str("theme = \"nord\"\ntheme_mode = \"system\"\n").expect("adaptive nord");
+        assert_eq!(adaptive_nord.theme.family(), ThemeFamily::Nord);
+        assert_eq!(adaptive_nord.effective_theme_mode(), ThemeMode::System);
+
+        let dark_paper: AppConfig =
+            toml::from_str("theme = \"paper\"\ntheme_mode = \"dark\"\n").expect("dark paper");
+        assert_eq!(dark_paper.theme.family(), ThemeFamily::Paper);
+        assert_eq!(dark_paper.effective_theme_mode(), ThemeMode::Dark);
+
+        let light_midnight: AppConfig =
+            toml::from_str("theme = \"midnight\"\ntheme_mode = \"light\"\n")
+                .expect("light midnight");
+        assert_eq!(light_midnight.theme.family(), ThemeFamily::Midnight);
+        assert_eq!(light_midnight.effective_theme_mode(), ThemeMode::Light);
     }
 
     #[test]
@@ -1439,6 +1598,123 @@ type = "always"
             AppConfig::load_from_path_with_prune_flag(&path).expect("reload clean config");
         assert!(!pruned_again);
         assert_eq!(reloaded.block_rules[0].domains, rule.domains);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_install_without_config_file_triggers_onboarding_without_update_banner() {
+        let dir = temp_test_dir("clean_install");
+        let path = dir.join("config.toml");
+        assert!(!path.exists());
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("clean install");
+        assert!(path.exists());
+        assert!(!cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version.as_deref(), Some("0.5.0"));
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: true,
+                has_unseen_update: false,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_v041_config_without_new_fields_migrates_onboarding_true_and_flags_update() {
+        let dir = temp_test_dir("legacy_v041_upgrade");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+focus_duration_mins = 45
+default_lock_level = 2
+"#,
+        )
+        .expect("write legacy v0.4.1 config");
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("load legacy v0.4.1");
+        assert!(cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version, None);
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: true,
+            }
+        );
+
+        // Startup detection must not auto-overwrite last_seen_version on disk.
+        let (_, _, second_boot) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("reload without dismiss");
+        assert_eq!(
+            second_boot,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: true,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normal_startup_with_same_version_shows_neither_onboarding_nor_update() {
+        let dir = temp_test_dir("normal_boot");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+onboarding_completed = true
+last_seen_version = "0.5.0"
+"#,
+        )
+        .expect("write normal config");
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("load normal config");
+        assert!(cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version.as_deref(), Some("0.5.0"));
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: false,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_from_0_4_1_to_0_5_0_skips_onboarding_and_shows_unseen_update() {
+        let dir = temp_test_dir("upgrade_041_to_050");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+onboarding_completed = true
+last_seen_version = "0.4.1"
+"#,
+        )
+        .expect("write 0.4.1 config");
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("load 0.4.1 -> 0.5.0");
+        assert!(cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version.as_deref(), Some("0.4.1"));
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: true,
+            }
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

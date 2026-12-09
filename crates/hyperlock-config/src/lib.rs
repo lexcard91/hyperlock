@@ -19,8 +19,8 @@ pub use rules::{
 pub use settings::{
     default_config_path, parse_hex_rgb, sanitize_device_id, validate_webhook_url, AppConfig,
     BubbleAnchor, BubblePlacement, CustomStateColors, EndOfFocusAction, IntegrationsConfig,
-    LanguagePreference, MqttConfig, StatePalette, StrictBreakBehavior, ThemePreference,
-    WebhookConfig,
+    LanguagePreference, MqttConfig, StartupState, StatePalette, StrictBreakBehavior, ThemeFamily,
+    ThemeMode, ThemePreference, WebhookConfig,
 };
 
 #[derive(Debug, Error)]

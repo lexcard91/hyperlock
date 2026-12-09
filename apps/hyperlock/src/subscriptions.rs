@@ -13,6 +13,7 @@ use crate::views::transitions::ANIMATION_FRAME_MS;
 pub enum TrayAction {
     ToggleBubble,
     OpenConfigurator,
+    WhatsNew,
     BrainDump,
     Quit,
     StartQuotaPass(String),
@@ -43,6 +44,7 @@ pub enum SubscriptionEvent {
 
 pub const TRAY_ID_TOGGLE_BUBBLE: &str = "toggle_bubble";
 pub const TRAY_ID_OPEN_CONFIGURATOR: &str = "open_configurator";
+pub const TRAY_ID_WHATS_NEW: &str = "whats_new";
 pub const TRAY_ID_BRAIN_DUMP: &str = "brain_dump";
 pub const TRAY_ID_QUIT: &str = "quit";
 pub const TRAY_PREFIX_START_PASS: &str = "quota_start:";
@@ -52,6 +54,7 @@ pub fn parse_tray_menu_id(id: &str) -> Option<TrayAction> {
     match id {
         TRAY_ID_TOGGLE_BUBBLE => Some(TrayAction::ToggleBubble),
         TRAY_ID_OPEN_CONFIGURATOR => Some(TrayAction::OpenConfigurator),
+        TRAY_ID_WHATS_NEW => Some(TrayAction::WhatsNew),
         TRAY_ID_BRAIN_DUMP => Some(TrayAction::BrainDump),
         TRAY_ID_QUIT => Some(TrayAction::Quit),
         _ => {
@@ -350,6 +353,10 @@ mod tests {
         assert_eq!(
             parse_tray_menu_id(TRAY_ID_TOGGLE_BUBBLE),
             Some(TrayAction::ToggleBubble)
+        );
+        assert_eq!(
+            parse_tray_menu_id(TRAY_ID_WHATS_NEW),
+            Some(TrayAction::WhatsNew)
         );
         assert_eq!(parse_tray_menu_id(TRAY_ID_QUIT), Some(TrayAction::Quit));
         assert_eq!(

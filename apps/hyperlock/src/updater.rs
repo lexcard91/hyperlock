@@ -12,6 +12,15 @@ const LATEST_RELEASE_API: &str = "https://api.github.com/repos/lexcard91/hyperlo
 const RELEASES_LIST_API: &str =
     "https://api.github.com/repos/lexcard91/hyperlock/releases?per_page=5";
 
+pub fn release_tag_url_for_version(version: &str) -> String {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    format!("{REPO_RELEASES_URL}/tag/v{clean}")
+}
+
+pub fn current_release_tag_url() -> String {
+    release_tag_url_for_version(env!("CARGO_PKG_VERSION"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
     pub tag: String,
@@ -705,6 +714,25 @@ mod tests {
         assert_eq!(
             select_asset_for_target(&assets, "macos", "aarch64").map(|a| a.name.as_str()),
             Some("hyperlock-v0.2.1-macos-aarch64.dmg")
+        );
+    }
+
+    #[test]
+    fn release_tag_url_builds_exact_version_tag_link() {
+        assert_eq!(
+            release_tag_url_for_version("0.5.0"),
+            "https://github.com/lexcard91/hyperlock/releases/tag/v0.5.0"
+        );
+        assert_eq!(
+            release_tag_url_for_version("v0.4.1"),
+            "https://github.com/lexcard91/hyperlock/releases/tag/v0.4.1"
+        );
+        assert_eq!(
+            current_release_tag_url(),
+            format!(
+                "https://github.com/lexcard91/hyperlock/releases/tag/v{}",
+                env!("CARGO_PKG_VERSION")
+            )
         );
     }
 

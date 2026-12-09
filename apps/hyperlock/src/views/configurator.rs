@@ -11,7 +11,7 @@ use iced::{
 use hyperlock_config::{
     all_presets, find_preset, parse_hex_rgb, validate_webhook_url, BlockRule, BlockingPreset,
     BubbleAnchor, BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
-    RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemePreference,
+    RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemeFamily, ThemeMode,
 };
 use hyperlock_core::{
     find_allowlist_conflicts, resolve_rule_targets, HyperlockEvent, LockLevel, RuleKind, RuleMode,
@@ -35,17 +35,17 @@ use crate::i18n::{
     fmt_quota_status_daily, fmt_quota_status_earned, fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait,
     fmt_ratchet_l3_pending_body, fmt_rule_active_pass_btn, fmt_rule_count_summary,
     fmt_rule_open_pass_btn, fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version,
-    strings, Lang,
+    fmt_whats_new_banner, strings, Lang,
 };
 use crate::mqtt::MqttConnectionState;
 use crate::theme::{
-    badge_button_style, capsule_style, contrast_fg, ghost_button_style, hairline_divider_style,
-    header_icon_button_style, minimal_switch_button_style, minimal_switch_knob_style,
-    neutral_primary_button_style, outline_button_style, primary_button_style,
-    resolve_palette_preview_colors, rgb8, segmented_pill_style, shadcn_card_style,
-    shadcn_input_style, sidebar_nav_button_style, solid_shell_style, thin_scrollable_style,
-    tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
-    STRICT_WARNING_AMBER,
+    badge_button_style, blend_opaque, capsule_style, contrast_fg, ghost_button_style,
+    hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
+    minimal_switch_knob_style, neutral_primary_button_style, outline_button_style,
+    primary_button_style, resolve_palette_preview_colors, rgb8, segmented_pill_style,
+    shadcn_card_style, shadcn_input_style, sidebar_nav_button_style, solid_shell_style,
+    thin_scrollable_style, tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI,
+    FONT_UI_MEDIUM, FONT_UI_SEMIBOLD, STRICT_WARNING_AMBER,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::{UpdateStatus, REPO_SLUG};
@@ -60,11 +60,18 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         row![
             mouse_area(
                 row![
-                    icons::lucide(IconKind::Settings, palette.text_muted, 15.0),
+                    container(icons::lucide(IconKind::Settings, palette.text_muted, 15.0))
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(18.0))
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center),
                     text(s.cfg_header_title)
                         .size(15)
+                        .line_height(text::LineHeight::Absolute(18.0.into()))
                         .font(FONT_UI_SEMIBOLD)
-                        .color(palette.text_primary),
+                        .color(palette.text_primary)
+                        .height(Length::Fixed(18.0))
+                        .align_y(Vertical::Center),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center)
@@ -161,17 +168,79 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         ConfigTab::About => about_tab(app, palette),
     };
 
-    let right_panel = scrollable(
-        container(panel_content)
-            .width(Length::Fill)
-            .padding([14, 18]),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .direction(scrollable::Direction::Vertical(
-        scrollable::Scrollbar::new().width(4).scroller_width(4),
-    ))
-    .style(thin_scrollable_style(palette));
+    let right_inner: Element<'a, Message> = if app.has_unseen_update {
+        let dot = container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0))).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(palette.focus_accent)),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 3.5.into(),
+                },
+                ..Default::default()
+            }
+        });
+        let whats_new_banner = container(
+            row![
+                dot,
+                text(fmt_whats_new_banner(lang, env!("CARGO_PKG_VERSION")))
+                    .size(12.5)
+                    .font(FONT_UI_MEDIUM)
+                    .color(palette.text_primary)
+                    .width(Length::Fill),
+                button(
+                    row![
+                        text(s.wn_view_btn)
+                            .size(11.5)
+                            .line_height(text::LineHeight::Absolute(15.0.into()))
+                            .font(FONT_UI_SEMIBOLD)
+                            .align_y(Vertical::Center),
+                        icons::lucide(IconKind::ExternalLink, palette.accent_fg, 12.0),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([5, 11])
+                .style(neutral_primary_button_style(palette, 6.0))
+                .on_press(Message::OpenWhatsNew),
+                tooltip(
+                    button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+                        .width(Length::Fixed(24.0))
+                        .height(Length::Fixed(24.0))
+                        .padding(5)
+                        .style(header_icon_button_style(palette, false))
+                        .on_press(Message::DismissWhatsNewBanner),
+                    container(
+                        text(s.wn_dismiss_tip)
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                    )
+                    .padding([5, 8])
+                    .style(tooltip_box_style(palette)),
+                    tooltip::Position::Left,
+                )
+                .gap(6),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([10, 14])
+        .style(shadcn_card_style(palette, 10.0));
+
+        column![whats_new_banner, panel_content].spacing(12).into()
+    } else {
+        panel_content
+    };
+
+    let right_panel = scrollable(container(right_inner).width(Length::Fill).padding([14, 18]))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(4).scroller_width(4),
+        ))
+        .style(thin_scrollable_style(palette));
 
     let main_split = row![sidebar, vertical_sep, right_panel]
         .width(Length::Fill)
@@ -182,8 +251,17 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         row![
             button(
                 row![
-                    icons::lucide(IconKind::RotateCcw, palette.text_muted, 13.0),
-                    text(s.footer_reset).size(12).font(FONT_UI_MEDIUM),
+                    container(icons::lucide(IconKind::RotateCcw, palette.text_muted, 13.0))
+                        .width(Length::Fixed(14.0))
+                        .height(Length::Fixed(16.0))
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center),
+                    text(s.footer_reset)
+                        .size(12)
+                        .line_height(text::LineHeight::Absolute(16.0.into()))
+                        .font(FONT_UI_MEDIUM)
+                        .height(Length::Fixed(16.0))
+                        .align_y(Vertical::Center),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -194,12 +272,19 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             Space::with_width(Length::Fill),
             text(app.status_banner.as_deref().unwrap_or(s.footer_autosaved))
                 .size(12)
-                .font(FONT_UI)
+                .line_height(text::LineHeight::Absolute(16.0.into()))
+                .font(if app.status_banner.is_some() {
+                    FONT_UI_MEDIUM
+                } else {
+                    FONT_UI
+                })
                 .color(if app.status_banner.is_some() {
                     palette.focus_accent
                 } else {
                     palette.text_muted
-                }),
+                })
+                .height(Length::Fixed(16.0))
+                .align_y(Vertical::Center),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -243,20 +328,29 @@ fn sidebar_item<'a>(
         palette.text_muted
     };
 
-    let mut content = row![
-        icons::lucide(icon, icon_color, 14.0),
-        text(label)
-            .size(13)
-            .font(if selected {
-                FONT_UI_SEMIBOLD
-            } else {
-                FONT_UI_MEDIUM
-            })
-            .color(icon_color)
-            .width(Length::Fill),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let icon_box = container(icons::icon(icon, selected, icon_color, 15.0))
+        .width(Length::Fixed(16.0))
+        .height(Length::Fixed(16.0))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center);
+
+    let label_el = text(label)
+        .size(13)
+        .line_height(text::LineHeight::Absolute(16.0.into()))
+        .font(if selected {
+            FONT_UI_SEMIBOLD
+        } else {
+            FONT_UI_MEDIUM
+        })
+        .color(icon_color)
+        .width(Length::Fill)
+        .height(Length::Fixed(16.0))
+        .align_y(Vertical::Center);
+
+    let mut content = row![icon_box, label_el]
+        .spacing(8)
+        .height(Length::Fill)
+        .align_y(Alignment::Center);
 
     if show_badge_dot {
         let badge_fg = contrast_fg(palette.focus_accent);
@@ -264,10 +358,13 @@ fn sidebar_item<'a>(
             container(
                 text(badge_label)
                     .size(10)
+                    .line_height(text::LineHeight::Absolute(12.0.into()))
                     .font(FONT_UI_SEMIBOLD)
-                    .color(badge_fg),
+                    .color(badge_fg)
+                    .align_y(Vertical::Center),
             )
-            .padding([1, 5])
+            .padding([2, 6])
+            .align_y(Alignment::Center)
             .style(move |_| container::Style {
                 background: Some(Background::Color(palette.focus_accent)),
                 border: Border {
@@ -282,7 +379,8 @@ fn sidebar_item<'a>(
 
     button(content)
         .width(Length::Fill)
-        .padding([8, 10])
+        .height(Length::Fixed(34.0))
+        .padding([0, 10])
         .style(sidebar_nav_button_style(palette, selected))
         .on_press(Message::SelectConfigTab(tab))
         .into()
@@ -352,10 +450,7 @@ fn sidebar_update_callout<'a>(
                     text_color: Some(palette.text_primary),
                     background: Some(Background::Color(palette.card_bg)),
                     border: Border {
-                        color: Color {
-                            a: 0.55,
-                            ..palette.focus_accent
-                        },
+                        color: blend_opaque(palette.focus_accent, palette.border, 0.55),
                         width: 1.0,
                         radius: 8.0.into(),
                     },
@@ -678,7 +773,10 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     )
     .padding([9, 12]);
 
+    // IA: tres grupos con encabezado propio (fin de enfoque y Flow / descansos / avisos y reloj).
     let mut switch_rows: Vec<Element<'_, Message>> = vec![end_of_focus_row.into()];
+    let mut break_rows: Vec<Element<'_, Message>> = vec![proportional_break_row.into()];
+    let mut alert_rows: Vec<Element<'_, Message>> = vec![sound_row.into()];
 
     if app.config.end_of_focus == EndOfFocusAction::AutoFlow {
         let passive_reading_row = container(
@@ -709,8 +807,6 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         switch_rows.push(passive_reading_row.into());
     }
 
-    switch_rows.push(hairline(palette));
-    switch_rows.push(proportional_break_row.into());
     if app.config.proportional_break_enabled {
         let ratio_row = container(
             row![
@@ -753,7 +849,7 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
             .align_y(Alignment::Center),
         )
         .padding([8, 12]);
-        switch_rows.push(ratio_row.into());
+        break_rows.push(ratio_row.into());
     }
 
     switch_rows.push(hairline(palette));
@@ -794,8 +890,8 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         switch_rows.push(nudge_row.into());
     }
 
-    switch_rows.push(hairline(palette));
-    switch_rows.push(strict_break_row.into());
+    break_rows.push(hairline(palette));
+    break_rows.push(strict_break_row.into());
     if app.config.strict_break_mode {
         let behavior_row = container(
             row![
@@ -832,20 +928,18 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
             .align_y(Alignment::Center),
         )
         .padding([8, 12]);
-        switch_rows.push(behavior_row.into());
+        break_rows.push(behavior_row.into());
     }
 
-    switch_rows.push(hairline(palette));
-    switch_rows.push(sound_row.into());
-    switch_rows.push(hairline(palette));
-    switch_rows.push(switch_row(
+    alert_rows.push(hairline(palette));
+    alert_rows.push(switch_row(
         s.lbl_completion_notif,
         app.config.completion_notification_enabled,
         Message::ConfigToggleCompletionNotification,
         palette,
     ));
-    switch_rows.push(hairline(palette));
-    switch_rows.push(switch_row(
+    alert_rows.push(hairline(palette));
+    alert_rows.push(switch_row(
         s.lbl_show_seconds,
         app.config.show_seconds,
         Message::ToggleShowSeconds,
@@ -853,6 +947,8 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     ));
 
     let switches_card = container(column(switch_rows)).style(shadcn_card_style(palette, 10.0));
+    let breaks_card = container(column(break_rows)).style(shadcn_card_style(palette, 10.0));
+    let alerts_card = container(column(alert_rows)).style(shadcn_card_style(palette, 10.0));
 
     let is_pomodoro = app.config.is_pomodoro_preset();
     let pomodoro_reset_btn = button(
@@ -878,16 +974,111 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     ]
     .align_y(Alignment::Center);
 
+    let hotkey_card = brain_dump_hotkey_card(app, palette);
+
     column![
         column![timeline_header, timeline_card].spacing(8),
-        column![
-            section_heading(s.sec_clock_behavior, palette),
-            switches_card
-        ]
-        .spacing(8),
+        column![section_heading(s.sec_end_of_focus, palette), switches_card].spacing(8),
+        column![section_heading(s.sec_breaks, palette), breaks_card].spacing(8),
+        column![section_heading(s.sec_alerts_clock, palette), alerts_card].spacing(8),
+        column![section_heading(s.sec_quick_capture, palette), hotkey_card].spacing(8),
     ]
     .spacing(16)
     .into()
+}
+
+fn brain_dump_hotkey_card<'a>(
+    app: &'a HyperlockApp,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let s = strings(app.lang());
+
+    let capture_btn_label = if app.capturing_hotkey {
+        s.hotkey_press
+    } else {
+        s.hotkey_capture
+    };
+
+    let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
+        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
+            .padding([5, 10])
+            .style(primary_button_style(
+                palette,
+                6.0,
+                Some(palette.focus_accent),
+            ))
+            .on_press(Message::ToggleHotkeyCapture)
+            .into()
+    } else {
+        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
+            .padding([5, 10])
+            .style(outline_button_style(palette, false))
+            .on_press(Message::ToggleHotkeyCapture)
+            .into()
+    };
+
+    let hotkey_cap = container(
+        text(app.config.brain_dump_hotkey.as_str())
+            .size(11.5)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(palette.text_primary),
+    )
+    .padding([2, 7])
+    .style(capsule_style(palette, 5.0));
+
+    let mut hotkey_block = column![row![
+        column![
+            text(s.lbl_hotkey)
+                .size(13)
+                .font(FONT_UI_MEDIUM)
+                .color(palette.text_primary),
+            hotkey_cap,
+        ]
+        .spacing(4)
+        .width(Length::Fill),
+        capture_btn,
+        button(
+            text(if app.manual_hotkey_edit {
+                s.hotkey_hide
+            } else {
+                s.hotkey_edit
+            })
+            .size(12)
+            .font(FONT_UI_MEDIUM),
+        )
+        .padding([5, 8])
+        .style(ghost_button_style(palette))
+        .on_press(Message::ToggleManualHotkeyEdit),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center),]
+    .spacing(8);
+
+    if app.manual_hotkey_edit {
+        hotkey_block = hotkey_block.push(
+            row![
+                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
+                    .on_input(Message::ConfigHotkeyChanged)
+                    .on_submit(Message::SaveHotkeyConfig)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .padding([6, 10])
+                    .size(12)
+                    .style(shadcn_input_style(palette)),
+                button(text(s.hotkey_apply).size(12).font(FONT_UI_SEMIBOLD))
+                    .padding([6, 12])
+                    .style(primary_button_style(palette, 6.0, None))
+                    .on_press(Message::SaveHotkeyConfig),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+
+    container(hotkey_block)
+        .width(Length::Fill)
+        .padding([12, 12])
+        .style(shadcn_card_style(palette, 10.0))
+        .into()
 }
 
 fn focus_segment_pill<'a>(
@@ -969,7 +1160,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
     .spacing(10)
     .align_y(Alignment::Center);
 
-    let mut content = column![top_header].spacing(12);
+    let mut rules_section = column![top_header].spacing(10);
 
     if let Some(notice) = &app.blocks_notice {
         let notice_card = container(
@@ -992,17 +1183,15 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         )
         .padding([9, 12])
         .style(notice_banner_style(palette, STRICT_WARNING_AMBER));
-        content = content.push(notice_card);
+        rules_section = rules_section.push(notice_card);
     }
 
-    content = content.push(web_blocker_service_card(app, palette));
-
     if let Some(editor) = &app.rule_editor {
-        content = content.push(rule_editor_card(editor, lang, palette));
+        rules_section = rules_section.push(rule_editor_card(editor, lang, palette));
     }
 
     if app.config.block_rules.is_empty() {
-        content = content.push(
+        rules_section = rules_section.push(
             container(
                 text(s.rule_cards_empty)
                     .size(12)
@@ -1015,7 +1204,7 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         );
     } else {
         for rule in &app.config.block_rules {
-            content = content.push(block_rule_card(
+            rules_section = rules_section.push(block_rule_card(
                 app,
                 rule,
                 now_utc,
@@ -1025,8 +1214,21 @@ fn blocks_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, M
         }
     }
 
-    content = content.push(l3_allowlist_card(app, palette));
-    content.into()
+    let vault_section = column![
+        section_heading(s.sec_blocks_vault, palette),
+        l3_allowlist_card(app, palette),
+    ]
+    .spacing(8);
+
+    let service_section = column![
+        section_heading(s.sec_blocks_service, palette),
+        web_blocker_service_card(app, palette),
+    ]
+    .spacing(8);
+
+    column![rules_section, vault_section, service_section]
+        .spacing(16)
+        .into()
 }
 
 fn rule_mode_badge_label(mode: &BlockingRuleMode, s: &crate::i18n::Strings) -> &'static str {
@@ -2878,7 +3080,7 @@ fn notice_banner_style(
         text_color: Some(palette.text_primary),
         background: Some(Background::Color(palette.card_bg)),
         border: Border {
-            color: Color { a: 0.55, ..accent },
+            color: blend_opaque(accent, palette.border, 0.55),
             width: 1.0,
             radius: 10.0.into(),
         },
@@ -2983,7 +3185,7 @@ fn web_blocker_service_card<'a>(
 }
 
 // -----------------------------------------------------------------------------
-// Tab 3: Apariencia (Swatches + Mapa Monitor + Atajo Brain Dump)
+// Tab 3: Apariencia (Idioma, Temas, Colores de estado y Posición)
 // -----------------------------------------------------------------------------
 
 fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
@@ -3025,9 +3227,34 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     .spacing(10)
     .align_y(Alignment::Center);
 
+    let active_family = app.config.theme.family();
+    let active_mode = app.config.effective_theme_mode();
+
+    let mode_row = row![
+        text(s.lbl_theme_mode)
+            .size(13)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary)
+            .width(Length::Fill),
+        container(
+            row![
+                theme_mode_option(s.theme_system, ThemeMode::System, active_mode, palette),
+                theme_mode_option(s.theme_light, ThemeMode::Light, active_mode, palette),
+                theme_mode_option(s.theme_dark, ThemeMode::Dark, active_mode, palette),
+            ]
+            .spacing(2),
+        )
+        .padding(2)
+        .style(capsule_style(palette, 8.0)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
     let swatches_card = container(
         column![
             container(language_row).padding([10, 12]),
+            hairline(palette),
+            container(mode_row).padding([10, 12]),
             hairline(palette),
             container(
                 column![
@@ -3036,43 +3263,32 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_primary),
                     row![
-                        theme_swatch(
-                            s.theme_system,
-                            ThemePreference::System,
-                            app.config.theme,
+                        theme_family_swatch(
+                            s.theme_neutral,
+                            ThemeFamily::Neutral,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
-                        theme_swatch(
-                            s.theme_light,
-                            ThemePreference::Light,
-                            app.config.theme,
-                            palette,
-                        ),
-                        theme_swatch(
+                        theme_family_swatch(
                             s.theme_paper,
-                            ThemePreference::Paper,
-                            app.config.theme,
+                            ThemeFamily::Paper,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
-                    ]
-                    .spacing(8),
-                    row![
-                        theme_swatch(
+                        theme_family_swatch(
                             s.theme_nord,
-                            ThemePreference::Nord,
-                            app.config.theme,
+                            ThemeFamily::Nord,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
-                        theme_swatch(
+                        theme_family_swatch(
                             s.theme_midnight,
-                            ThemePreference::Midnight,
-                            app.config.theme,
-                            palette,
-                        ),
-                        theme_swatch(
-                            s.theme_dark,
-                            ThemePreference::Dark,
-                            app.config.theme,
+                            ThemeFamily::Midnight,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
                     ]
@@ -3264,81 +3480,6 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     .width(Length::Fill)
     .style(shadcn_card_style(palette, 10.0));
 
-    let capture_btn_label = if app.capturing_hotkey {
-        s.hotkey_press
-    } else {
-        s.hotkey_capture
-    };
-
-    let capture_btn: Element<'a, Message> = if app.capturing_hotkey {
-        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
-            .padding([5, 10])
-            .style(primary_button_style(
-                palette,
-                6.0,
-                Some(palette.focus_accent),
-            ))
-            .on_press(Message::ToggleHotkeyCapture)
-            .into()
-    } else {
-        button(text(capture_btn_label).size(12).font(FONT_UI_SEMIBOLD))
-            .padding([5, 10])
-            .style(outline_button_style(palette, false))
-            .on_press(Message::ToggleHotkeyCapture)
-            .into()
-    };
-
-    let mut hotkey_block = column![row![
-        column![
-            text(s.lbl_hotkey)
-                .size(13)
-                .font(FONT_UI_MEDIUM)
-                .color(palette.text_primary),
-            text(app.config.brain_dump_hotkey.as_str())
-                .size(12)
-                .font(FONT_MONO_SEMIBOLD)
-                .color(palette.text_muted),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        capture_btn,
-        button(
-            text(if app.manual_hotkey_edit {
-                s.hotkey_hide
-            } else {
-                s.hotkey_edit
-            })
-            .size(12)
-            .font(FONT_UI_MEDIUM),
-        )
-        .padding([5, 8])
-        .style(ghost_button_style(palette))
-        .on_press(Message::ToggleManualHotkeyEdit),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center),]
-    .spacing(8);
-
-    if app.manual_hotkey_edit {
-        hotkey_block = hotkey_block.push(
-            row![
-                text_input("Control+Shift+Space", &app.config.brain_dump_hotkey)
-                    .on_input(Message::ConfigHotkeyChanged)
-                    .on_submit(Message::SaveHotkeyConfig)
-                    .font(FONT_MONO_SEMIBOLD)
-                    .padding([6, 10])
-                    .size(12)
-                    .style(shadcn_input_style(palette)),
-                button(text(s.hotkey_apply).size(12).font(FONT_UI_SEMIBOLD))
-                    .padding([6, 12])
-                    .style(primary_button_style(palette, 6.0, None))
-                    .on_press(Message::SaveHotkeyConfig),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
-    }
-
     let mut state_color_block = column![
         container(
             text(s.lbl_state_colors)
@@ -3387,7 +3528,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                 s.slot_focus,
                 StateColorSlot::Focus,
                 &app.config.custom_state_colors.focus,
-                rgb8(13, 148, 136),
+                rgb8(59, 130, 246),
                 palette,
             ),
             custom_color_row(
@@ -3401,7 +3542,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                 s.slot_long_break,
                 StateColorSlot::Flow,
                 &app.config.custom_state_colors.flow,
-                rgb8(124, 58, 237),
+                rgb8(139, 92, 246),
                 palette,
             ),
             custom_color_row(
@@ -3422,19 +3563,15 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         .width(Length::Fill)
         .style(shadcn_card_style(palette, 10.0));
 
-    let hotkey_card = container(hotkey_block)
-        .width(Length::Fill)
-        .padding([12, 12])
-        .style(shadcn_card_style(palette, 10.0));
-
     column![
-        section_heading(s.sec_visual_pos, palette),
-        swatches_card,
-        state_colors_card,
-        anchor_card,
-        hotkey_card,
+        column![
+            section_heading(s.sec_lang_theme, palette),
+            column![swatches_card, state_colors_card].spacing(10),
+        ]
+        .spacing(8),
+        column![section_heading(s.sec_window, palette), anchor_card].spacing(8),
     ]
-    .spacing(10)
+    .spacing(16)
     .into()
 }
 
@@ -3627,7 +3764,7 @@ fn custom_color_row<'a>(
                         } else {
                             palette.border
                         },
-                        width: if active { 1.5 } else { 1.0 },
+                        width: 1.5,
                         radius: 10.0.into(),
                     },
                     shadow: Shadow::default(),
@@ -4137,12 +4274,14 @@ fn integrations_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
 
     container(
         column![
-            section_heading(s.sec_integrations, palette),
-            webhook_card,
-            mqtt_card,
+            column![
+                section_heading(s.sec_integrations, palette),
+                column![webhook_card, mqtt_card].spacing(10),
+            ]
+            .spacing(8),
             future_note,
         ]
-        .spacing(10),
+        .spacing(12),
     )
     .width(Length::Fill)
     .padding(iced::Padding {
@@ -4492,14 +4631,63 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     .padding([12, 12])
     .style(shadcn_card_style(palette, 10.0));
 
+    let guide_card = container(
+        column![
+            text(s.about_help_title)
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.about_help_desc)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+            row![
+                button(
+                    row![
+                        icons::lucide(IconKind::ExternalLink, palette.text_primary, 12.0),
+                        text(s.about_whats_new_btn).size(12).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenWhatsNew),
+                button(
+                    row![
+                        icons::lucide(IconKind::RefreshCw, palette.text_muted, 12.0),
+                        text(s.about_replay_guide_btn).size(12).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenOnboardingReplay),
+            ]
+            .spacing(8)
+            .wrap(),
+        ]
+        .spacing(7),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
     column![
-        section_heading(s.sec_about, palette),
-        identity_card,
-        updates_card,
-        feedback_card,
-        paths_card,
+        column![section_heading(s.sec_about, palette), identity_card].spacing(8),
+        column![
+            section_heading(s.sec_about_updates, palette),
+            column![guide_card, updates_card].spacing(10),
+        ]
+        .spacing(8),
+        column![
+            section_heading(s.sec_about_support, palette),
+            column![feedback_card, paths_card].spacing(10),
+        ]
+        .spacing(8),
     ]
-    .spacing(10)
+    .spacing(16)
     .into()
 }
 
@@ -4800,7 +4988,7 @@ fn anchor_screen_card<'a>(
                 } else {
                     palette.border
                 },
-                width: if selected { 1.5 } else { 1.0 },
+                width: 1.5,
                 radius: 9.0.into(),
             },
             shadow: Shadow::default(),
@@ -5034,66 +5222,74 @@ const fn rgba_opaque_bg(r: u8, g: u8, b: u8, a: f32) -> Color {
     }
 }
 
-fn theme_swatch<'a>(
+fn theme_mode_option<'a>(
     label: &'static str,
-    pref: ThemePreference,
-    active: ThemePreference,
+    mode: ThemeMode,
+    active: ThemeMode,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let selected = pref == active;
+    let selected = mode == active;
+    button(
+        text(label)
+            .size(12)
+            .font(if selected {
+                FONT_UI_SEMIBOLD
+            } else {
+                FONT_UI_MEDIUM
+            })
+            .color(if selected {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            }),
+    )
+    .padding([4, 9])
+    .style(segmented_pill_style(palette, selected))
+    .on_press(Message::ConfigThemeModeChanged(mode))
+    .into()
+}
 
-    let preview: Element<'a, Message> = match pref {
-        ThemePreference::Light => {
-            swatch_single_preview((250, 250, 250), (228, 228, 231), (24, 24, 27))
-        }
-        ThemePreference::Paper => {
-            swatch_single_preview((249, 245, 235), (221, 211, 192), (41, 37, 36))
-        }
-        ThemePreference::Dark => swatch_single_preview((9, 9, 11), (39, 39, 42), (250, 250, 250)),
-        ThemePreference::Midnight => {
-            swatch_single_preview((11, 17, 32), (51, 65, 85), (248, 250, 252))
-        }
-        ThemePreference::Nord => {
-            swatch_single_preview((46, 52, 64), (76, 86, 106), (236, 239, 244))
-        }
-        ThemePreference::System => row![
-            container(Space::with_width(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fixed(38.0))
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgb8(250, 250, 250))),
-                    border: Border {
-                        color: Color::from_rgb8(228, 228, 231),
-                        width: 1.0,
-                        radius: iced::border::Radius {
-                            top_left: 6.0,
-                            bottom_left: 6.0,
-                            top_right: 0.0,
-                            bottom_right: 0.0,
-                        },
-                    },
-                    ..Default::default()
-                }),
-            container(Space::with_width(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fixed(38.0))
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgb8(9, 9, 11))),
-                    border: Border {
-                        color: Color::from_rgb8(39, 39, 42),
-                        width: 1.0,
-                        radius: iced::border::Radius {
-                            top_left: 0.0,
-                            bottom_left: 0.0,
-                            top_right: 6.0,
-                            bottom_right: 6.0,
-                        },
-                    },
-                    ..Default::default()
-                }),
-        ]
-        .width(Length::Fill)
-        .into(),
+fn family_preview_tokens(
+    family: ThemeFamily,
+) -> (
+    ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)),
+    ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)),
+) {
+    // Returns ((light_bg, light_border, light_bar), (dark_bg, dark_border, dark_bar))
+    match family {
+        ThemeFamily::Neutral => (
+            ((250, 250, 250), (228, 228, 231), (24, 24, 27)),
+            ((9, 9, 11), (46, 46, 52), (250, 250, 250)),
+        ),
+        ThemeFamily::Paper => (
+            ((249, 245, 235), (221, 211, 192), (41, 37, 36)),
+            ((20, 18, 16), (61, 54, 48), (245, 240, 230)),
+        ),
+        ThemeFamily::Nord => (
+            ((236, 239, 244), (216, 222, 233), (46, 52, 64)),
+            ((46, 52, 64), (76, 86, 106), (236, 239, 244)),
+        ),
+        ThemeFamily::Midnight => (
+            ((241, 245, 249), (203, 213, 225), (15, 23, 42)),
+            ((11, 17, 32), (51, 65, 85), (248, 250, 252)),
+        ),
+    }
+}
+
+fn theme_family_swatch<'a>(
+    label: &'static str,
+    family: ThemeFamily,
+    active_family: ThemeFamily,
+    active_mode: ThemeMode,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = family == active_family;
+    let ((l_bg, l_border, l_bar), (d_bg, d_border, d_bar)) = family_preview_tokens(family);
+
+    let preview: Element<'a, Message> = match active_mode {
+        ThemeMode::Light => swatch_single_preview(l_bg, l_border, l_bar),
+        ThemeMode::Dark => swatch_single_preview(d_bg, d_border, d_bar),
+        ThemeMode::System => swatch_split_preview(l_bg, l_border, d_bg, d_border),
     };
 
     button(
@@ -5107,7 +5303,7 @@ fn theme_swatch<'a>(
                         } else {
                             Color::TRANSPARENT
                         },
-                        width: if selected { 1.5 } else { 0.0 },
+                        width: 1.5,
                         radius: 8.0.into(),
                     },
                     ..Default::default()
@@ -5134,7 +5330,57 @@ fn theme_swatch<'a>(
     .width(Length::Fill)
     .padding(0)
     .style(ghost_button_style(palette))
-    .on_press(Message::ConfigThemeChanged(pref))
+    .on_press(Message::ConfigThemeFamilyChanged(family))
+    .into()
+}
+
+fn swatch_split_preview<'a>(
+    light_bg: (u8, u8, u8),
+    light_border: (u8, u8, u8),
+    dark_bg: (u8, u8, u8),
+    dark_border: (u8, u8, u8),
+) -> Element<'a, Message> {
+    row![
+        container(Space::with_width(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fixed(38.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgb8(
+                    light_bg.0, light_bg.1, light_bg.2
+                ))),
+                border: Border {
+                    color: Color::from_rgb8(light_border.0, light_border.1, light_border.2),
+                    width: 1.0,
+                    radius: iced::border::Radius {
+                        top_left: 6.0,
+                        bottom_left: 6.0,
+                        top_right: 0.0,
+                        bottom_right: 0.0,
+                    },
+                },
+                ..Default::default()
+            }),
+        container(Space::with_width(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fixed(38.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgb8(
+                    dark_bg.0, dark_bg.1, dark_bg.2
+                ))),
+                border: Border {
+                    color: Color::from_rgb8(dark_border.0, dark_border.1, dark_border.2),
+                    width: 1.0,
+                    radius: iced::border::Radius {
+                        top_left: 0.0,
+                        bottom_left: 0.0,
+                        top_right: 6.0,
+                        bottom_right: 6.0,
+                    },
+                },
+                ..Default::default()
+            }),
+    ]
+    .width(Length::Fill)
     .into()
 }
 

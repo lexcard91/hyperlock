@@ -229,7 +229,7 @@ pub fn bottom_glow_gradient_stops(color: Color, alpha: f32) -> [(f32, Color); 6]
 
 #[cfg(test)]
 mod tests {
-    use hyperlock_config::{CustomStateColors, StatePalette, ThemePreference};
+    use hyperlock_config::{CustomStateColors, StatePalette, ThemeMode, ThemePreference};
     use hyperlock_core::BreakKind;
 
     use super::*;
@@ -237,6 +237,7 @@ mod tests {
     fn test_palette() -> ThemePalette {
         ThemePalette::resolve(
             ThemePreference::Dark,
+            ThemeMode::Dark,
             StatePalette::Standard,
             &CustomStateColors::default(),
         )
