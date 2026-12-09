@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use iced::alignment::{Horizontal, Vertical};
-use iced::widget::{button, canvas, column, container, mouse_area, row, stack, text, Space};
+use iced::widget::{
+    button, canvas, column, container, image, mouse_area, row, stack, svg, text, Space,
+};
 use iced::{window, Alignment, Background, Border, Color, Element, Length, Shadow};
 
 use hyperlock_config::{find_preset, AppConfig, DEFAULT_FOCUS_RULE_ID};
@@ -12,9 +14,7 @@ use hyperlock_core::LockLevel;
 use hyperlock_platform::ServiceStatus;
 
 use crate::app::{HyperlockApp, Message};
-use crate::i18n::{
-    fmt_onb_s2_c4_desc, fmt_onb_s3_btn_protect, fmt_onb_step_progress, strings, Lang,
-};
+use crate::i18n::{fmt_onb_s3_btn_protect, fmt_onb_step_progress, strings, Lang};
 use crate::theme::{
     bubble_border_overlay_style, bubble_solid_bg_style, capsule_style, contrast_fg,
     ghost_button_style, hairline_divider_style, neutral_primary_button_style, outline_button_style,
@@ -215,66 +215,64 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     };
 
     let step_num = state.step.number();
-    let mut progress_bars = row![].spacing(4).align_y(Alignment::Center);
-    for idx in 1..=4 {
-        let filled = idx <= step_num;
-        let bar_color = if filled {
-            palette.focus_accent
-        } else {
-            palette.muted_bg
-        };
-        progress_bars = progress_bars.push(
-            container(Space::new(Length::Fixed(18.0), Length::Fixed(4.0))).style(move |_| {
-                container::Style {
-                    background: Some(Background::Color(bar_color)),
-                    border: Border {
-                        color: Color::TRANSPARENT,
-                        width: 0.0,
-                        radius: 2.0.into(),
-                    },
-                    ..Default::default()
-                }
-            }),
-        );
-    }
-
-    let step_badge = container(
-        text(fmt_onb_step_progress(step_num, 4))
-            .size(11)
-            .font(FONT_MONO_SEMIBOLD)
-            .color(palette.text_muted),
-    )
-    .padding([2, 7])
-    .style(capsule_style(palette, 6.0));
 
     let header = container(
         row![
             mouse_area(
                 row![
-                    icons::lucide(IconKind::ShieldCheck, palette.focus_accent, 15.0),
-                    text(s.onb_header_title)
-                        .size(14)
+                    brand_logo_widget(18.0),
+                    text("Hyperlock")
+                        .size(13)
                         .font(FONT_UI_SEMIBOLD)
                         .color(palette.text_primary),
+                    text("·").size(12).font(FONT_UI).color(palette.text_muted),
+                    text(s.onb_header_title)
+                        .size(12)
+                        .font(FONT_UI)
+                        .color(palette.text_muted),
                 ]
-                .spacing(8)
+                .spacing(7)
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             )
             .on_press(Message::DragWindow(window_id)),
-            progress_bars,
-            step_badge,
+            text(fmt_onb_step_progress(step_num, 4))
+                .size(11.5)
+                .font(FONT_MONO_SEMIBOLD)
+                .color(palette.text_muted),
             button(text(s.onb_skip).size(12).font(FONT_UI_MEDIUM))
                 .padding([5, 9])
                 .style(ghost_button_style(palette))
                 .on_press(Message::OnboardingSkip),
         ]
-        .spacing(10)
+        .spacing(12)
         .align_y(Alignment::Center),
     )
-    .height(Length::Fixed(48.0))
-    .padding([0, 18])
+    .height(Length::Fixed(46.0))
+    .padding([0, 28])
     .align_y(Alignment::Center);
+
+    let mut progress_track = row![].spacing(3).width(Length::Fill);
+    for idx in 1..=4 {
+        let seg_color = if idx <= step_num {
+            palette.focus_accent
+        } else {
+            palette.border
+        };
+        progress_track = progress_track.push(
+            container(Space::new(Length::Fill, Length::Fixed(2.0)))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(seg_color)),
+                    border: Border {
+                        color: Color::TRANSPARENT,
+                        width: 0.0,
+                        radius: 0.0.into(),
+                    },
+                    ..Default::default()
+                }),
+        );
+    }
 
     let body_content: Element<'a, Message> = match state.step {
         OnboardingStep::FocusCycle => step_focus_cycle(state, lang, palette),
@@ -286,11 +284,11 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let body = container(body_content)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding([18, 22]);
+        .padding([22, 28]);
 
     let back_btn: Element<'a, Message> = if state.step.prev().is_some() {
-        button(text(s.onb_back).size(12).font(FONT_UI_MEDIUM))
-            .padding([7, 14])
+        button(text(s.onb_back).size(12.5).font(FONT_UI_MEDIUM))
+            .padding([8, 15])
             .style(outline_button_style(palette, false))
             .on_press(Message::OnboardingBack)
             .into()
@@ -300,29 +298,41 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
 
     let primary_btn: Element<'a, Message> = match state.step {
         OnboardingStep::FocusCycle | OnboardingStep::PillAnatomy => {
-            button(text(s.onb_next).size(12).font(FONT_UI_SEMIBOLD))
-                .padding([7, 16])
+            button(text(s.onb_next).size(12.5).font(FONT_UI_SEMIBOLD))
+                .padding([8, 18])
                 .style(neutral_primary_button_style(palette, 8.0))
                 .on_press(Message::OnboardingNext)
                 .into()
         }
         OnboardingStep::OptionalBlock => {
             let count = state.selected_presets.len();
-            let label = if count == 0 {
-                s.onb_s3_btn_timer_only.to_string()
-            } else {
-                fmt_onb_s3_btn_protect(lang, count)
-            };
-            let btn_style = if count == 0 {
-                neutral_primary_button_style(palette, 8.0)
-            } else {
-                neutral_primary_button_style(palette, 8.0)
-            };
-            button(text(label).size(12).font(FONT_UI_SEMIBOLD))
-                .padding([7, 16])
-                .style(btn_style)
+            if count == 0 {
+                button(
+                    text(s.onb_s3_btn_timer_only)
+                        .size(12.5)
+                        .font(FONT_UI_SEMIBOLD),
+                )
+                .padding([8, 18])
+                .style(neutral_primary_button_style(palette, 8.0))
                 .on_press(Message::OnboardingNext)
                 .into()
+            } else {
+                let fg = contrast_fg(palette.focus_accent);
+                button(
+                    text(fmt_onb_s3_btn_protect(lang, count))
+                        .size(12.5)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(fg),
+                )
+                .padding([8, 18])
+                .style(primary_button_style(
+                    palette,
+                    8.0,
+                    Some(palette.focus_accent),
+                ))
+                .on_press(Message::OnboardingNext)
+                .into()
+            }
         }
         OnboardingStep::ConfigMap => {
             let label = match state.mode {
@@ -330,8 +340,8 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 OnboardingMode::Replay => s.onb_finish_replay,
             };
             let fg = contrast_fg(palette.focus_accent);
-            button(text(label).size(12).font(FONT_UI_SEMIBOLD).color(fg))
-                .padding([7, 18])
+            button(text(label).size(12.5).font(FONT_UI_SEMIBOLD).color(fg))
+                .padding([8, 20])
                 .style(primary_button_style(
                     palette,
                     8.0,
@@ -347,13 +357,13 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             .spacing(10)
             .align_y(Alignment::Center),
     )
-    .height(Length::Fixed(52.0))
-    .padding([0, 18])
+    .height(Length::Fixed(56.0))
+    .padding([0, 28])
     .align_y(Alignment::Center);
 
     container(column![
         header,
-        hairline(palette),
+        progress_track,
         body,
         hairline(palette),
         footer,
@@ -364,6 +374,29 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     .into()
 }
 
+fn brand_logo_widget<'a>(size: f32) -> Element<'a, Message> {
+    const LOGO_RAW: &[u8] = include_bytes!("../../assets/icon.svg");
+    const ABOUT_ICON_80_RGBA: &[u8] =
+        include_bytes!(concat!(env!("OUT_DIR"), "/about_icon_80.rgba"));
+
+    if LOGO_RAW.starts_with(b"\x89PNG\r\n\x1a\n") {
+        image(image::Handle::from_rgba(
+            80,
+            80,
+            ABOUT_ICON_80_RGBA.to_vec(),
+        ))
+        .filter_method(image::FilterMethod::Linear)
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .into()
+    } else {
+        svg(svg::Handle::from_memory(LOGO_RAW))
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .into()
+    }
+}
+
 fn step_focus_cycle<'a>(
     state: &OnboardingState,
     lang: Lang,
@@ -372,150 +405,197 @@ fn step_focus_cycle<'a>(
     let s = strings(lang);
     let sim = state.sim_state;
 
-    let states_row = row![
-        sim_state_pill(
-            s.onb_s1_pomodoro,
-            TourCycleSimState::Pomodoro,
-            sim,
-            palette.focus_accent,
-            palette,
-        ),
-        sim_state_pill(
-            s.onb_s1_flow,
-            TourCycleSimState::Flow,
-            sim,
-            palette.flow_accent,
-            palette,
-        ),
-        sim_state_pill(
-            s.onb_s1_short_break,
-            TourCycleSimState::ShortBreak,
-            sim,
-            palette.break_accent,
-            palette,
-        ),
-        sim_state_pill(
-            s.onb_s1_long_break,
-            TourCycleSimState::LongBreak,
-            sim,
-            palette.long_break_accent,
-            palette,
-        ),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let segmented_states = container(
+        row![
+            sim_state_segment(
+                s.onb_s1_pomodoro,
+                TourCycleSimState::Pomodoro,
+                sim,
+                palette.focus_accent,
+                palette,
+            ),
+            sim_state_segment(
+                s.onb_s1_flow,
+                TourCycleSimState::Flow,
+                sim,
+                palette.flow_accent,
+                palette,
+            ),
+            sim_state_segment(
+                s.onb_s1_short_break,
+                TourCycleSimState::ShortBreak,
+                sim,
+                palette.break_accent,
+                palette,
+            ),
+            sim_state_segment(
+                s.onb_s1_long_break,
+                TourCycleSimState::LongBreak,
+                sim,
+                palette.long_break_accent,
+                palette,
+            ),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding(4)
+    .style(capsule_style(palette, 10.0));
 
-    let (active_title, active_color, active_desc, active_badge) = match sim {
-        TourCycleSimState::Pomodoro => (
-            s.onb_s1_pomodoro,
-            palette.focus_accent,
-            s.onb_s1_desc_pomodoro,
-            "45:00",
-        ),
-        TourCycleSimState::Flow => (
-            s.onb_s1_flow,
-            palette.flow_accent,
-            s.onb_s1_desc_flow,
-            "+12:00",
-        ),
-        TourCycleSimState::ShortBreak => (
-            s.onb_s1_short_break,
-            palette.break_accent,
-            s.onb_s1_desc_short_break,
-            "10:00",
-        ),
-        TourCycleSimState::LongBreak => (
-            s.onb_s1_long_break,
-            palette.long_break_accent,
-            s.onb_s1_desc_long_break,
-            "20:00",
-        ),
-    };
-
-    let dot = container(Space::new(Length::Fixed(10.0), Length::Fixed(10.0))).style(move |_| {
-        container::Style {
-            background: Some(Background::Color(active_color)),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 5.0.into(),
-            },
-            ..Default::default()
-        }
-    });
+    let (active_title, active_tag, active_color, active_desc, active_clock, progress, phase) =
+        match sim {
+            TourCycleSimState::Pomodoro => (
+                s.onb_s1_pomodoro,
+                s.onb_s1_tag_pomodoro,
+                palette.focus_accent,
+                s.onb_s1_desc_pomodoro,
+                "45:00",
+                0.68,
+                HorizonPhase::Focus,
+            ),
+            TourCycleSimState::Flow => (
+                s.onb_s1_flow,
+                s.onb_s1_tag_flow,
+                palette.flow_accent,
+                s.onb_s1_desc_flow,
+                "+12:00",
+                1.0,
+                HorizonPhase::FlowExtension,
+            ),
+            TourCycleSimState::ShortBreak => (
+                s.onb_s1_short_break,
+                s.onb_s1_tag_short_break,
+                palette.break_accent,
+                s.onb_s1_desc_short_break,
+                "10:00",
+                0.55,
+                HorizonPhase::ShortBreak,
+            ),
+            TourCycleSimState::LongBreak => (
+                s.onb_s1_long_break,
+                s.onb_s1_tag_long_break,
+                palette.long_break_accent,
+                s.onb_s1_desc_long_break,
+                "20:00",
+                0.38,
+                HorizonPhase::LongBreak,
+            ),
+        };
 
     let preview_card = container(
         column![
             row![
-                dot,
+                color_dot(active_color, 9.0),
                 text(active_title)
-                    .size(14)
+                    .size(15)
                     .font(FONT_UI_SEMIBOLD)
-                    .color(palette.text_primary)
-                    .width(Length::Fill),
+                    .color(palette.text_primary),
                 container(
-                    text(active_badge)
-                        .size(12)
-                        .font(FONT_MONO_SEMIBOLD)
-                        .color(active_color),
+                    text(active_tag)
+                        .size(11)
+                        .font(FONT_UI_MEDIUM)
+                        .color(palette.text_muted),
                 )
-                .padding([3, 8])
-                .style(capsule_style(palette, 6.0)),
+                .padding([2, 8])
+                .style(capsule_style(palette, 999.0)),
+                Space::with_width(Length::Fill),
+                text(active_clock)
+                    .size(15)
+                    .font(FONT_MONO_SEMIBOLD)
+                    .color(active_color),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
             text(active_desc)
                 .size(13)
                 .font(FONT_UI)
-                .color(palette.text_muted),
-            HorizonBar::view(
-                0.68,
-                match sim {
-                    TourCycleSimState::Pomodoro => HorizonPhase::Focus,
-                    TourCycleSimState::Flow => HorizonPhase::FlowExtension,
-                    TourCycleSimState::ShortBreak => HorizonPhase::ShortBreak,
-                    TourCycleSimState::LongBreak => HorizonPhase::LongBreak,
-                },
-                palette
-            ),
+                .color(palette.text_primary),
+            HorizonBar::view(progress, phase, palette),
         ]
-        .spacing(12),
+        .spacing(14),
     )
     .width(Length::Fill)
-    .padding([16, 16])
+    .padding([18, 20])
     .style(move |_| container::Style {
         text_color: Some(palette.text_primary),
         background: Some(Background::Color(palette.card_bg)),
         border: Border {
             color: active_color,
-            width: 1.5,
-            radius: 10.0.into(),
+            width: 1.25,
+            radius: 12.0.into(),
         },
         shadow: Shadow::default(),
     });
 
-    column![
-        text(s.onb_s1_title)
-            .size(18)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        text(s.onb_s1_subtitle)
-            .size(13)
-            .font(FONT_UI)
-            .color(palette.text_muted),
-        Space::with_height(Length::Fixed(4.0)),
-        text(s.onb_s1_no_pause_note)
-            .size(12)
-            .font(FONT_UI_MEDIUM)
-            .color(palette.text_muted),
-        states_row,
-        preview_card,
+    let flow_strip = row![
+        cycle_step_label(
+            s.onb_s1_pomodoro,
+            palette.focus_accent,
+            sim == TourCycleSimState::Pomodoro,
+            palette,
+        ),
+        text("→").size(11.5).color(palette.text_muted),
+        cycle_step_label(
+            s.onb_s1_flow,
+            palette.flow_accent,
+            sim == TourCycleSimState::Flow,
+            palette,
+        ),
+        text("→").size(11.5).color(palette.text_muted),
+        cycle_step_label(
+            s.onb_s1_short_break,
+            palette.break_accent,
+            sim == TourCycleSimState::ShortBreak,
+            palette,
+        ),
+        text("→").size(11.5).color(palette.text_muted),
+        cycle_step_label(
+            s.onb_s1_long_break,
+            palette.long_break_accent,
+            sim == TourCycleSimState::LongBreak,
+            palette,
+        ),
     ]
-    .spacing(10)
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    column![
+        column![
+            text(s.onb_s1_title)
+                .size(20)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.onb_s1_subtitle)
+                .size(13)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(5),
+        Space::with_height(Length::Fixed(6.0)),
+        segmented_states,
+        preview_card,
+        Space::with_height(Length::Fixed(4.0)),
+        column![
+            container(flow_strip)
+                .width(Length::Fill)
+                .align_x(Horizontal::Center),
+            container(
+                text(s.onb_s1_no_pause_note)
+                    .size(11.5)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+            )
+            .width(Length::Fill)
+            .align_x(Horizontal::Center),
+        ]
+        .spacing(6),
+    ]
+    .spacing(12)
     .into()
 }
 
-fn sim_state_pill<'a>(
+fn sim_state_segment<'a>(
     label: &'static str,
     target: TourCycleSimState,
     active: TourCycleSimState,
@@ -523,61 +603,98 @@ fn sim_state_pill<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let selected = target == active;
-    let dot = container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0))).style(move |_| {
-        container::Style {
-            background: Some(Background::Color(accent)),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 4.0.into(),
-            },
-            ..Default::default()
-        }
-    });
 
     button(
-        row![
-            dot,
-            text(label)
-                .size(12)
-                .font(if selected {
-                    FONT_UI_SEMIBOLD
-                } else {
-                    FONT_UI_MEDIUM
-                })
-                .color(if selected {
-                    palette.text_primary
-                } else {
-                    palette.text_muted
-                }),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .width(Length::Fill),
+        container(
+            row![
+                color_dot(accent, 7.0),
+                text(label)
+                    .size(12)
+                    .font(if selected {
+                        FONT_UI_SEMIBOLD
+                    } else {
+                        FONT_UI_MEDIUM
+                    })
+                    .color(if selected {
+                        palette.text_primary
+                    } else {
+                        palette.text_muted
+                    }),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .align_x(Horizontal::Center),
     )
     .width(Length::Fill)
-    .padding([8, 10])
+    .padding([7, 6])
     .style(move |_theme, status| {
         let hovered = matches!(status, button::Status::Hovered);
+        let bg = if selected {
+            Some(Background::Color(palette.card_bg))
+        } else if hovered {
+            Some(Background::Color(palette.tonal_hover))
+        } else {
+            None
+        };
         button::Style {
-            background: Some(Background::Color(if selected {
-                palette.card_bg
-            } else if hovered {
-                palette.tonal_hover
+            background: bg,
+            text_color: if selected {
+                palette.text_primary
             } else {
-                palette.muted_bg
-            })),
-            text_color: palette.text_primary,
+                palette.text_muted
+            },
             border: Border {
-                color: if selected { accent } else { palette.border },
-                width: if selected { 1.5 } else { 1.0 },
-                radius: 8.0.into(),
+                color: if selected {
+                    palette.border
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: if selected { 1.0 } else { 0.0 },
+                radius: 7.0.into(),
             },
             shadow: Shadow::default(),
         }
     })
     .on_press(Message::OnboardingSelectSimState(target))
     .into()
+}
+
+fn cycle_step_label<'a>(
+    label: &'static str,
+    dot_color: Color,
+    active: bool,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    row![
+        color_dot(dot_color, 6.0),
+        text(label)
+            .size(11.5)
+            .font(if active { FONT_UI_SEMIBOLD } else { FONT_UI })
+            .color(if active {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            }),
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn color_dot<'a>(color: Color, size: f32) -> Element<'a, Message> {
+    container(Space::new(Length::Fixed(size), Length::Fixed(size)))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: (size / 2.0).into(),
+            },
+            ..Default::default()
+        })
+        .into()
 }
 
 fn step_pill_anatomy<'a>(
@@ -588,56 +705,109 @@ fn step_pill_anatomy<'a>(
     let s = strings(lang);
     let replica = pill_visual_replica(app, palette);
 
-    let showcase = container(replica)
-        .width(Length::Fill)
-        .padding([14, 12])
-        .align_x(Horizontal::Center)
-        .align_y(Vertical::Center)
-        .style(capsule_style(palette, 10.0));
+    // Pixel-aligned zone markers centered directly beneath each visual control of the 320px pill.
+    let lock_capsule_width = 80.0;
+    let lock_tail_gap = SLOT_STATUS_WIDTH - lock_capsule_width;
+    let zone_markers = container(
+        row![
+            pill_zone_marker("1", lock_capsule_width, palette),
+            Space::with_width(Length::Fixed(lock_tail_gap)),
+            pill_zone_marker("2", SLOT_TIME_WIDTH, palette),
+            Space::with_width(Length::Fixed(RIGHT_AIR_GAP)),
+            pill_zone_marker("3", SUBSLOT_ADVANCE_WIDTH, palette),
+            Space::with_width(Length::Fixed(
+                SUBSLOT_GAP + SUBSLOT_STOP_WIDTH + SUBSLOT_UTILITY_GAP
+            )),
+            pill_zone_marker("4", SUBSLOT_UTILITY_WIDTH, palette),
+        ]
+        .spacing(0)
+        .align_y(Alignment::Center),
+    )
+    .width(Length::Fixed(320.0))
+    .padding([0, PILL_SIDE_PADDING as u16]);
 
-    let c1 = callout_card(
-        "1",
-        s.onb_s2_c1_title,
-        s.onb_s2_c1_desc,
-        palette.focus_accent,
-        palette,
-    );
-    let c2 = callout_card(
-        "2",
-        s.onb_s2_c2_title,
-        s.onb_s2_c2_desc,
-        palette.break_accent,
-        palette,
-    );
-    let c3 = callout_card(
-        "3",
-        s.onb_s2_c3_title,
-        s.onb_s2_c3_desc,
-        palette.flow_accent,
-        palette,
-    );
-    let c4 = callout_card_owned(
+    let showcase = container(
+        column![replica, zone_markers]
+            .spacing(5)
+            .align_x(Alignment::Center),
+    )
+    .width(Length::Fill)
+    .padding([15, 16])
+    .align_x(Horizontal::Center)
+    .align_y(Vertical::Center)
+    .style(shadcn_card_style(palette, 12.0));
+
+    let c1 = callout_card("1", s.onb_s2_c1_title, s.onb_s2_c1_desc, palette);
+    let c2 = callout_card("2", s.onb_s2_c2_title, s.onb_s2_c2_desc, palette);
+    let c3 = callout_card("3", s.onb_s2_c3_title, s.onb_s2_c3_desc, palette);
+    let c4 = callout_card_hotkey(
         "4",
         s.onb_s2_c4_title,
-        fmt_onb_s2_c4_desc(lang, &app.config.brain_dump_hotkey),
-        palette.paused_accent,
+        s.onb_s2_c4_prefix,
+        &app.config.brain_dump_hotkey,
         palette,
     );
 
     column![
-        text(s.onb_s2_title)
-            .size(18)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        text(s.onb_s2_subtitle)
-            .size(12.5)
-            .font(FONT_UI)
-            .color(palette.text_muted),
+        column![
+            text(s.onb_s2_title)
+                .size(20)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.onb_s2_subtitle)
+                .size(12.5)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(4),
         showcase,
-        row![c1, c2].spacing(8),
-        row![c3, c4].spacing(8),
+        column![
+            row![c1, c2].spacing(10).height(Length::Fixed(88.0)),
+            row![c3, c4].spacing(10).height(Length::Fixed(88.0)),
+        ]
+        .spacing(10),
     ]
-    .spacing(9)
+    .spacing(11)
+    .into()
+}
+
+fn pill_zone_marker<'a>(
+    num: &'static str,
+    width: f32,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let stem = container(Space::new(Length::Fixed(1.0), Length::Fixed(6.0)))
+        .style(hairline_divider_style(palette));
+    container(
+        column![stem, neutral_number_badge(num, palette)]
+            .spacing(2)
+            .align_x(Alignment::Center),
+    )
+    .width(Length::Fixed(width))
+    .align_x(Horizontal::Center)
+    .into()
+}
+
+fn neutral_number_badge<'a>(num: &'static str, palette: ThemePalette) -> Element<'a, Message> {
+    container(
+        text(num)
+            .size(10)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(palette.text_primary),
+    )
+    .width(Length::Fixed(18.0))
+    .height(Length::Fixed(18.0))
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(palette.muted_bg)),
+        border: Border {
+            color: palette.border,
+            width: 1.0,
+            radius: 9.0.into(),
+        },
+        ..Default::default()
+    })
     .into()
 }
 
@@ -828,57 +998,75 @@ fn callout_card<'a>(
     num: &'static str,
     title: &'static str,
     desc: &'static str,
-    accent: Color,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    callout_card_owned(num, title, desc.to_string(), accent, palette)
-}
-
-fn callout_card_owned<'a>(
-    num: &'static str,
-    title: &'static str,
-    desc: String,
-    accent: Color,
-    palette: ThemePalette,
-) -> Element<'a, Message> {
-    let badge_fg = contrast_fg(accent);
-    let badge = container(text(num).size(10).font(FONT_MONO_SEMIBOLD).color(badge_fg))
-        .width(Length::Fixed(18.0))
-        .height(Length::Fixed(18.0))
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(accent)),
-            border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
-                radius: 9.0.into(),
-            },
-            ..Default::default()
-        });
-
     container(
         column![
             row![
-                badge,
+                neutral_number_badge(num, palette),
                 text(title)
-                    .size(12)
+                    .size(12.5)
                     .font(FONT_UI_SEMIBOLD)
                     .color(palette.text_primary),
             ]
-            .spacing(6)
+            .spacing(7)
             .align_y(Alignment::Center),
             text(desc)
                 .size(11.5)
                 .font(FONT_UI)
                 .color(palette.text_muted),
         ]
-        .spacing(5),
+        .spacing(6),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(86.0))
-    .padding([10, 12])
-    .style(shadcn_card_style(palette, 9.0))
+    .height(Length::Fill)
+    .padding([11, 13])
+    .style(shadcn_card_style(palette, 10.0))
+    .into()
+}
+
+fn callout_card_hotkey<'a>(
+    num: &'static str,
+    title: &'static str,
+    prefix: &'static str,
+    hotkey: &str,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let kbd_cap = container(
+        text(hotkey.to_string())
+            .size(10.5)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(palette.text_primary),
+    )
+    .padding([2, 6])
+    .style(capsule_style(palette, 5.0));
+
+    container(
+        column![
+            row![
+                neutral_number_badge(num, palette),
+                text(title)
+                    .size(12.5)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+            column![
+                text(prefix)
+                    .size(11.5)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
+                kbd_cap,
+            ]
+            .spacing(4),
+        ]
+        .spacing(6),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .padding([11, 13])
+    .style(shadcn_card_style(palette, 10.0))
     .into()
 }
 
@@ -890,59 +1078,84 @@ fn step_optional_block<'a>(
 ) -> Element<'a, Message> {
     let s = strings(lang);
 
-    let levels_ref = container(
-        text(s.onb_s3_levels_line)
-            .size(11.5)
-            .font(FONT_UI_MEDIUM)
-            .color(palette.text_muted),
+    let levels_strip = container(
+        row![
+            level_pill(
+                IconKind::ShieldAlert,
+                s.onb_s3_lvl_soft,
+                s.onb_s3_lvl_soft_hint,
+                palette,
+            ),
+            Space::with_width(Length::Fill),
+            level_pill(
+                IconKind::Lock,
+                s.onb_s3_lvl_firm,
+                s.onb_s3_lvl_firm_hint,
+                palette,
+            ),
+            Space::with_width(Length::Fill),
+            level_pill(
+                IconKind::ShieldCheck,
+                s.onb_s3_lvl_vault,
+                s.onb_s3_lvl_vault_hint,
+                palette,
+            ),
+        ]
+        .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .padding([8, 11])
-    .style(capsule_style(palette, 8.0));
+    .padding([8, 12])
+    .style(capsule_style(palette, 9.0));
 
     let social_chip = category_chip(
         "social",
         s.onb_s3_cat_social,
+        s.onb_s3_cat_social_sub,
         state.selected_presets.contains("social"),
-        lang,
         palette,
     );
     let streaming_chip = category_chip(
         "streaming",
         s.onb_s3_cat_streaming,
+        s.onb_s3_cat_streaming_sub,
         state.selected_presets.contains("streaming"),
-        lang,
         palette,
     );
     let gaming_chip = category_chip(
         "gaming",
         s.onb_s3_cat_gaming,
+        s.onb_s3_cat_gaming_sub,
         state.selected_presets.contains("gaming"),
-        lang,
         palette,
     );
     let news_chip = category_chip(
         "news",
         s.onb_s3_cat_news,
+        s.onb_s3_cat_news_sub,
         state.selected_presets.contains("news"),
-        lang,
         palette,
     );
 
     let mut content = column![
-        text(s.onb_s3_title)
-            .size(18)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        text(s.onb_s3_subtitle)
-            .size(13)
-            .font(FONT_UI)
-            .color(palette.text_muted),
-        levels_ref,
-        row![social_chip, streaming_chip].spacing(8),
-        row![gaming_chip, news_chip].spacing(8),
+        column![
+            text(s.onb_s3_title)
+                .size(20)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.onb_s3_subtitle)
+                .size(12.5)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(4),
+        levels_strip,
+        column![
+            row![social_chip, streaming_chip].spacing(10),
+            row![gaming_chip, news_chip].spacing(10),
+        ]
+        .spacing(10),
     ]
-    .spacing(10);
+    .spacing(12);
 
     let has_selection = !state.selected_presets.is_empty();
     let needs_helper = hosts_helper_needs_setup(cfg!(target_os = "windows"), app.service_status);
@@ -955,7 +1168,7 @@ fn step_optional_block<'a>(
                 .into()
         } else {
             button(text(s.svc_enable).size(11.5).font(FONT_UI_SEMIBOLD))
-                .padding([5, 10])
+                .padding([5, 11])
                 .style(outline_button_style(palette, false))
                 .on_press(Message::InstallWebBlockerService)
                 .into()
@@ -971,7 +1184,7 @@ fn step_optional_block<'a>(
                     .width(Length::Fill),
                 action_btn,
             ]
-            .spacing(8)
+            .spacing(10)
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
@@ -982,7 +1195,7 @@ fn step_optional_block<'a>(
             border: Border {
                 color: palette.paused_accent,
                 width: 1.0,
-                radius: 8.0.into(),
+                radius: 9.0.into(),
             },
             shadow: Shadow::default(),
         });
@@ -993,21 +1206,33 @@ fn step_optional_block<'a>(
     content.into()
 }
 
+fn level_pill<'a>(
+    icon: IconKind,
+    name: &'static str,
+    hint: &'static str,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    row![
+        icons::lucide(icon, palette.text_muted, 12.0),
+        text(name)
+            .size(11.5)
+            .font(FONT_UI_SEMIBOLD)
+            .color(palette.text_primary),
+        text(hint).size(11).font(FONT_UI).color(palette.text_muted),
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center)
+    .into()
+}
+
 fn category_chip<'a>(
     preset_id: &'static str,
     short_label: &'static str,
+    examples: &'static str,
     selected: bool,
-    lang: Lang,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let preset_opt = find_preset(preset_id);
-    let desc = preset_opt
-        .map(|p| match lang {
-            Lang::Es => p.description_es,
-            Lang::En => p.description_en,
-        })
-        .unwrap_or("");
-    let domain_count = preset_opt.map(|p| p.domains.len()).unwrap_or(0);
+    let domain_count = find_preset(preset_id).map(|p| p.domains.len()).unwrap_or(0);
     let check_fg = contrast_fg(palette.focus_accent);
 
     let checkbox = container(if selected {
@@ -1023,7 +1248,7 @@ fn category_chip<'a>(
         background: Some(Background::Color(if selected {
             palette.focus_accent
         } else {
-            palette.muted_bg
+            palette.canvas_bg
         })),
         border: Border {
             color: if selected {
@@ -1043,7 +1268,7 @@ fn category_chip<'a>(
             column![
                 row![
                     text(short_label)
-                        .size(13)
+                        .size(13.5)
                         .font(FONT_UI_SEMIBOLD)
                         .color(palette.text_primary),
                     Space::with_width(Length::Fill),
@@ -1053,24 +1278,30 @@ fn category_chip<'a>(
                         .color(palette.text_muted),
                 ]
                 .align_y(Alignment::Center),
-                text(desc).size(11).font(FONT_UI).color(palette.text_muted),
+                text(examples)
+                    .size(11.5)
+                    .font(FONT_UI)
+                    .color(palette.text_muted),
             ]
             .spacing(3)
             .width(Length::Fill),
         ]
-        .spacing(10)
+        .spacing(11)
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .padding([11, 12])
+    .padding([13, 14])
     .style(move |_theme, status| {
         let hovered = matches!(status, button::Status::Hovered);
+        let bg = if selected {
+            palette.card_bg
+        } else if hovered {
+            palette.muted_bg
+        } else {
+            palette.card_bg
+        };
         button::Style {
-            background: Some(Background::Color(if selected || hovered {
-                palette.card_bg
-            } else {
-                palette.muted_bg
-            })),
+            background: Some(Background::Color(bg)),
             text_color: palette.text_primary,
             border: Border {
                 color: if selected {
@@ -1078,7 +1309,7 @@ fn category_chip<'a>(
                 } else {
                     palette.border
                 },
-                width: if selected { 1.5 } else { 1.0 },
+                width: if selected { 1.25 } else { 1.0 },
                 radius: 10.0.into(),
             },
             shadow: Shadow::default(),
@@ -1094,7 +1325,6 @@ fn step_config_map<'a>(lang: Lang, palette: ThemePalette) -> Element<'a, Message
     let map_card = container(column![
         map_item_row(
             IconKind::Clock,
-            palette.focus_accent,
             s.onb_s4_b1_title,
             s.onb_s4_b1_desc,
             palette,
@@ -1102,7 +1332,6 @@ fn step_config_map<'a>(lang: Lang, palette: ThemePalette) -> Element<'a, Message
         hairline(palette),
         map_item_row(
             IconKind::Shield,
-            palette.break_accent,
             s.onb_s4_b2_title,
             s.onb_s4_b2_desc,
             palette,
@@ -1110,26 +1339,40 @@ fn step_config_map<'a>(lang: Lang, palette: ThemePalette) -> Element<'a, Message
         hairline(palette),
         map_item_row(
             IconKind::Palette,
-            palette.flow_accent,
             s.onb_s4_b3_title,
             s.onb_s4_b3_desc,
             palette,
         ),
     ])
     .width(Length::Fill)
-    .style(shadcn_card_style(palette, 10.0));
+    .style(shadcn_card_style(palette, 12.0));
 
-    column![
-        text(s.onb_s4_title)
-            .size(18)
-            .font(FONT_UI_SEMIBOLD)
-            .color(palette.text_primary),
-        text(s.onb_s4_subtitle)
-            .size(13)
+    let replay_hint = row![
+        icons::lucide(IconKind::Info, palette.text_muted, 13.0),
+        text(s.onb_s4_replay_hint)
+            .size(11.5)
             .font(FONT_UI)
             .color(palette.text_muted),
-        Space::with_height(Length::Fixed(6.0)),
+    ]
+    .spacing(7)
+    .align_y(Alignment::Center);
+
+    column![
+        column![
+            text(s.onb_s4_title)
+                .size(20)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.onb_s4_subtitle)
+                .size(12.5)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+        ]
+        .spacing(4),
+        Space::with_height(Length::Fixed(4.0)),
         map_card,
+        Space::with_height(Length::Fixed(2.0)),
+        replay_hint,
     ]
     .spacing(10)
     .into()
@@ -1137,12 +1380,11 @@ fn step_config_map<'a>(lang: Lang, palette: ThemePalette) -> Element<'a, Message
 
 fn map_item_row<'a>(
     icon: IconKind,
-    accent: Color,
     title: &'static str,
     desc: &'static str,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let icon_badge = container(icons::lucide(icon, accent, 16.0))
+    let icon_badge = container(icons::lucide(icon, palette.text_primary, 15.0))
         .width(Length::Fixed(34.0))
         .height(Length::Fixed(34.0))
         .align_x(Alignment::Center)
@@ -1162,10 +1404,10 @@ fn map_item_row<'a>(
             .spacing(3)
             .width(Length::Fill),
         ]
-        .spacing(12)
+        .spacing(13)
         .align_y(Alignment::Center),
     )
-    .padding([14, 14])
+    .padding([15, 16])
     .into()
 }
 

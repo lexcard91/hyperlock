@@ -176,7 +176,7 @@ fn settings_button<'a>(
                 border: Border {
                     color: palette.canvas_bg,
                     width: 1.0,
-                    radius: 3.0.into(),
+                    radius: 3.5.into(),
                 },
                 ..Default::default()
             }

@@ -162,28 +162,29 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     };
 
     let right_inner: Element<'a, Message> = if app.has_unseen_update {
-        let btn_fg = contrast_fg(palette.focus_accent);
+        let dot = container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0))).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(palette.focus_accent)),
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: 3.5.into(),
+                },
+                ..Default::default()
+            }
+        });
         let whats_new_banner = container(
             row![
-                icons::lucide(IconKind::Info, palette.focus_accent, 14.0),
+                dot,
                 text(fmt_whats_new_banner(lang, env!("CARGO_PKG_VERSION")))
                     .size(12.5)
-                    .font(FONT_UI_SEMIBOLD)
+                    .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary)
                     .width(Length::Fill),
-                button(
-                    text(s.wn_view_btn)
-                        .size(11.5)
-                        .font(FONT_UI_SEMIBOLD)
-                        .color(btn_fg),
-                )
-                .padding([5, 10])
-                .style(primary_button_style(
-                    palette,
-                    6.0,
-                    Some(palette.focus_accent),
-                ))
-                .on_press(Message::OpenWhatsNew),
+                button(text(s.wn_view_btn).size(11.5).font(FONT_UI_SEMIBOLD))
+                    .padding([5, 11])
+                    .style(neutral_primary_button_style(palette, 6.0))
+                    .on_press(Message::OpenWhatsNew),
                 tooltip(
                     button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
                         .width(Length::Fixed(24.0))
@@ -203,12 +204,12 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 )
                 .gap(6),
             ]
-            .spacing(8)
+            .spacing(10)
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding([9, 12])
-        .style(notice_banner_style(palette, palette.focus_accent));
+        .padding([10, 14])
+        .style(shadcn_card_style(palette, 10.0));
 
         column![whats_new_banner, panel_content].spacing(12).into()
     } else {
