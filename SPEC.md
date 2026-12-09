@@ -297,7 +297,7 @@ Hyperlock models blocking as a set of **simultaneous, independent `BlockRule` en
 
 ## 7. Cross-Platform Distribution & CI/CD (`.github/workflows/release.yml`)
 
-Triggered automatically on `v*` tags (e.g., `v0.4.1`) or manually via `workflow_dispatch`, built with `RUSTFLAGS="-D warnings"`, `[profile.release]` (`opt-level = 3`, `lto = "thin"`, `strip = "none"`), and `Swatinem/rust-cache@v2`:
+Triggered automatically on `v*` tags (e.g., `v0.4.2`) or manually via `workflow_dispatch`, built with `RUSTFLAGS="-D warnings"`, `[profile.release]` (`opt-level = 3`, `lto = "thin"`, `strip = "none"`), and `Swatinem/rust-cache@v2`:
 
 1. **Deterministic Asset & PE Metadata Export (`apps/hyperlock/build.rs`, `apps/hyperlock-helper/build.rs`):**
    - `winresource` remains isolated under `[target.'cfg(windows)'.build-dependencies]` and guarded with `#[cfg(target_os = "windows")]` so Linux and macOS builds compile cleanly. Both Windows binaries embed coherent `VS_VERSION_INFO` resources.
