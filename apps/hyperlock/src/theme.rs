@@ -5,17 +5,23 @@ use iced::{Background, Border, Color, Shadow, Theme};
 use hyperlock_config::{CustomStateColors, StatePalette, ThemeFamily, ThemeMode, ThemePreference};
 use hyperlock_core::LockLevel;
 
+pub const INTER_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
+pub const INTER_MEDIUM_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
+pub const INTER_SEMIBOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
 pub const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+pub const JETBRAINS_MONO_SEMIBOLD_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf");
 
-// Jerarquía tipográfica dual: Sans-Serif del sistema para UI, JetBrains Mono solo para dígitos de tiempo y reto Nivel 2.
-pub const FONT_UI: Font = Font::DEFAULT;
+// Jerarquía tipográfica dual embebida: Inter 4.0 (Regular/Medium/SemiBold con métricas verticales idénticas)
+// para máxima nitidez en wgpu/grayscale, y JetBrains Mono (Regular/SemiBold) para dígitos y atajos.
+pub const FONT_UI: Font = Font::with_name("Inter");
 pub const FONT_UI_MEDIUM: Font = Font {
     weight: font::Weight::Medium,
-    ..Font::DEFAULT
+    ..FONT_UI
 };
 pub const FONT_UI_SEMIBOLD: Font = Font {
     weight: font::Weight::Semibold,
-    ..Font::DEFAULT
+    ..FONT_UI
 };
 pub const FONT_MONO: Font = Font::with_name("JetBrains Mono");
 pub const FONT_MONO_SEMIBOLD: Font = Font {
@@ -698,7 +704,7 @@ pub fn segmented_pill_style(
                 } else {
                     Color::TRANSPARENT
                 },
-                width: if selected { 1.0 } else { 0.0 },
+                width: 1.0,
                 radius: 6.0.into(),
             },
             shadow: Shadow::default(),
@@ -963,7 +969,7 @@ pub fn sidebar_nav_button_style(
                 } else {
                     Color::TRANSPARENT
                 },
-                width: if selected { 1.0 } else { 0.0 },
+                width: 1.0,
                 radius: 8.0.into(),
             },
             shadow: Shadow::default(),
@@ -1001,12 +1007,8 @@ pub fn minimal_switch_button_style(
             background: Some(Background::Color(bg)),
             text_color: Color::TRANSPARENT,
             border: Border {
-                color: if enabled {
-                    Color::TRANSPARENT
-                } else {
-                    palette.border
-                },
-                width: if enabled { 0.0 } else { 1.0 },
+                color: if enabled { bg } else { palette.border },
+                width: 1.0,
                 radius: 10.0.into(),
             },
             shadow: Shadow::default(),

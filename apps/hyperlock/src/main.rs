@@ -27,7 +27,10 @@ use crate::subscriptions::{
     TRAY_ID_BRAIN_DUMP, TRAY_ID_OPEN_CONFIGURATOR, TRAY_ID_QUIT, TRAY_ID_TOGGLE_BUBBLE,
     TRAY_ID_WHATS_NEW, TRAY_PREFIX_END_PASS, TRAY_PREFIX_START_PASS,
 };
-use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
+use crate::theme::{
+    FONT_UI, INTER_MEDIUM_BYTES, INTER_REGULAR_BYTES, INTER_SEMIBOLD_BYTES, JETBRAINS_MONO_BYTES,
+    JETBRAINS_MONO_SEMIBOLD_BYTES,
+};
 
 fn format_tray_quota_item_parts(lang: Lang, item: &TrayQuotaPassItem) -> (String, String, bool) {
     if let Some(rem_secs) = item.active_pass_remaining_secs {
@@ -153,7 +156,11 @@ fn main() -> iced::Result {
         HyperlockApp::update,
         HyperlockApp::view,
     )
+    .font(INTER_REGULAR_BYTES)
+    .font(INTER_MEDIUM_BYTES)
+    .font(INTER_SEMIBOLD_BYTES)
     .font(JETBRAINS_MONO_BYTES)
+    .font(JETBRAINS_MONO_SEMIBOLD_BYTES)
     .default_font(FONT_UI)
     .subscription(HyperlockApp::subscription)
     .style(HyperlockApp::style)

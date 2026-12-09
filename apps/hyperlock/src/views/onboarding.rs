@@ -651,7 +651,7 @@ fn sim_state_segment<'a>(
                 } else {
                     Color::TRANSPARENT
                 },
-                width: if selected { 1.0 } else { 0.0 },
+                width: 1.0,
                 radius: 7.0.into(),
             },
             shadow: Shadow::default(),
@@ -991,7 +991,7 @@ fn replica_lock_segment<'a>(
                 } else {
                     Color::TRANSPARENT
                 },
-                width: if selected { 1.0 } else { 0.0 },
+                width: 1.0,
                 radius: 6.0.into(),
             },
             ..Default::default()
@@ -1314,7 +1314,7 @@ fn category_chip<'a>(
                 } else {
                     palette.border
                 },
-                width: if selected { 1.25 } else { 1.0 },
+                width: 1.25,
                 radius: 10.0.into(),
             },
             shadow: Shadow::default(),

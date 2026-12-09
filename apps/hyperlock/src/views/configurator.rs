@@ -62,14 +62,15 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 row![
                     container(icons::lucide(IconKind::Settings, palette.text_muted, 15.0))
                         .width(Length::Fixed(16.0))
-                        .height(Length::Fixed(16.0))
+                        .height(Length::Fixed(18.0))
                         .align_x(Alignment::Center)
                         .align_y(Alignment::Center),
                     text(s.cfg_header_title)
                         .size(15)
-                        .line_height(text::LineHeight::Relative(1.15))
+                        .line_height(text::LineHeight::Absolute(18.0.into()))
                         .font(FONT_UI_SEMIBOLD)
                         .color(palette.text_primary)
+                        .height(Length::Fixed(18.0))
                         .align_y(Vertical::Center),
                 ]
                 .spacing(8)
@@ -241,13 +242,14 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 row![
                     container(icons::lucide(IconKind::RotateCcw, palette.text_muted, 13.0))
                         .width(Length::Fixed(14.0))
-                        .height(Length::Fixed(14.0))
+                        .height(Length::Fixed(16.0))
                         .align_x(Alignment::Center)
                         .align_y(Alignment::Center),
                     text(s.footer_reset)
                         .size(12)
-                        .line_height(text::LineHeight::Relative(1.15))
+                        .line_height(text::LineHeight::Absolute(16.0.into()))
                         .font(FONT_UI_MEDIUM)
+                        .height(Length::Fixed(16.0))
                         .align_y(Vertical::Center),
                 ]
                 .spacing(6)
@@ -259,7 +261,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             Space::with_width(Length::Fill),
             text(app.status_banner.as_deref().unwrap_or(s.footer_autosaved))
                 .size(12)
-                .line_height(text::LineHeight::Relative(1.15))
+                .line_height(text::LineHeight::Absolute(16.0.into()))
                 .font(if app.status_banner.is_some() {
                     FONT_UI_MEDIUM
                 } else {
@@ -270,6 +272,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                 } else {
                     palette.text_muted
                 })
+                .height(Length::Fixed(16.0))
                 .align_y(Vertical::Center),
         ]
         .spacing(8)
@@ -316,13 +319,13 @@ fn sidebar_item<'a>(
 
     let icon_box = container(icons::lucide(icon, icon_color, 14.0))
         .width(Length::Fixed(16.0))
-        .height(Length::Fixed(18.0))
+        .height(Length::Fixed(16.0))
         .align_x(Alignment::Center)
         .align_y(Alignment::Center);
 
     let label_el = text(label)
         .size(13)
-        .line_height(text::LineHeight::Relative(1.15))
+        .line_height(text::LineHeight::Absolute(16.0.into()))
         .font(if selected {
             FONT_UI_SEMIBOLD
         } else {
@@ -330,11 +333,12 @@ fn sidebar_item<'a>(
         })
         .color(icon_color)
         .width(Length::Fill)
-        .height(Length::Fixed(18.0))
+        .height(Length::Fixed(16.0))
         .align_y(Vertical::Center);
 
     let mut content = row![icon_box, label_el]
         .spacing(8)
+        .height(Length::Fill)
         .align_y(Alignment::Center);
 
     if show_badge_dot {
@@ -343,7 +347,7 @@ fn sidebar_item<'a>(
             container(
                 text(badge_label)
                     .size(10)
-                    .line_height(text::LineHeight::Relative(1.1))
+                    .line_height(text::LineHeight::Absolute(12.0.into()))
                     .font(FONT_UI_SEMIBOLD)
                     .color(badge_fg)
                     .align_y(Vertical::Center),
@@ -364,7 +368,8 @@ fn sidebar_item<'a>(
 
     button(content)
         .width(Length::Fill)
-        .padding([7, 10])
+        .height(Length::Fixed(34.0))
+        .padding([0, 10])
         .style(sidebar_nav_button_style(palette, selected))
         .on_press(Message::SelectConfigTab(tab))
         .into()
@@ -3748,7 +3753,7 @@ fn custom_color_row<'a>(
                         } else {
                             palette.border
                         },
-                        width: if active { 1.5 } else { 1.0 },
+                        width: 1.5,
                         radius: 10.0.into(),
                     },
                     shadow: Shadow::default(),
@@ -4972,7 +4977,7 @@ fn anchor_screen_card<'a>(
                 } else {
                     palette.border
                 },
-                width: if selected { 1.5 } else { 1.0 },
+                width: 1.5,
                 radius: 9.0.into(),
             },
             shadow: Shadow::default(),
@@ -5287,7 +5292,7 @@ fn theme_family_swatch<'a>(
                         } else {
                             Color::TRANSPARENT
                         },
-                        width: if selected { 1.5 } else { 0.0 },
+                        width: 1.5,
                         radius: 8.0.into(),
                     },
                     ..Default::default()
