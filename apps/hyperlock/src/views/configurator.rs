@@ -729,7 +729,10 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     )
     .padding([9, 12]);
 
+    // IA: tres grupos con encabezado propio (fin de enfoque y Flow / descansos / avisos y reloj).
     let mut switch_rows: Vec<Element<'_, Message>> = vec![end_of_focus_row.into()];
+    let mut break_rows: Vec<Element<'_, Message>> = vec![proportional_break_row.into()];
+    let mut alert_rows: Vec<Element<'_, Message>> = vec![sound_row.into()];
 
     if app.config.end_of_focus == EndOfFocusAction::AutoFlow {
         let passive_reading_row = container(
@@ -760,8 +763,6 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         switch_rows.push(passive_reading_row.into());
     }
 
-    switch_rows.push(hairline(palette));
-    switch_rows.push(proportional_break_row.into());
     if app.config.proportional_break_enabled {
         let ratio_row = container(
             row![
@@ -804,7 +805,7 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
             .align_y(Alignment::Center),
         )
         .padding([8, 12]);
-        switch_rows.push(ratio_row.into());
+        break_rows.push(ratio_row.into());
     }
 
     switch_rows.push(hairline(palette));
@@ -845,8 +846,8 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
         switch_rows.push(nudge_row.into());
     }
 
-    switch_rows.push(hairline(palette));
-    switch_rows.push(strict_break_row.into());
+    break_rows.push(hairline(palette));
+    break_rows.push(strict_break_row.into());
     if app.config.strict_break_mode {
         let behavior_row = container(
             row![
@@ -883,20 +884,18 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
             .align_y(Alignment::Center),
         )
         .padding([8, 12]);
-        switch_rows.push(behavior_row.into());
+        break_rows.push(behavior_row.into());
     }
 
-    switch_rows.push(hairline(palette));
-    switch_rows.push(sound_row.into());
-    switch_rows.push(hairline(palette));
-    switch_rows.push(switch_row(
+    alert_rows.push(hairline(palette));
+    alert_rows.push(switch_row(
         s.lbl_completion_notif,
         app.config.completion_notification_enabled,
         Message::ConfigToggleCompletionNotification,
         palette,
     ));
-    switch_rows.push(hairline(palette));
-    switch_rows.push(switch_row(
+    alert_rows.push(hairline(palette));
+    alert_rows.push(switch_row(
         s.lbl_show_seconds,
         app.config.show_seconds,
         Message::ToggleShowSeconds,
@@ -904,6 +903,8 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     ));
 
     let switches_card = container(column(switch_rows)).style(shadcn_card_style(palette, 10.0));
+    let breaks_card = container(column(break_rows)).style(shadcn_card_style(palette, 10.0));
+    let alerts_card = container(column(alert_rows)).style(shadcn_card_style(palette, 10.0));
 
     let is_pomodoro = app.config.is_pomodoro_preset();
     let pomodoro_reset_btn = button(
@@ -931,11 +932,9 @@ fn focus_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
 
     column![
         column![timeline_header, timeline_card].spacing(8),
-        column![
-            section_heading(s.sec_clock_behavior, palette),
-            switches_card
-        ]
-        .spacing(8),
+        column![section_heading(s.sec_end_of_focus, palette), switches_card].spacing(8),
+        column![section_heading(s.sec_breaks, palette), breaks_card].spacing(8),
+        column![section_heading(s.sec_alerts_clock, palette), alerts_card].spacing(8),
     ]
     .spacing(16)
     .into()
@@ -3479,10 +3478,12 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
         .style(shadcn_card_style(palette, 10.0));
 
     column![
-        section_heading(s.sec_visual_pos, palette),
+        section_heading(s.sec_lang_theme, palette),
         swatches_card,
         state_colors_card,
+        container(section_heading(s.sec_window, palette)).padding([6, 0]),
         anchor_card,
+        container(section_heading(s.sec_shortcuts, palette)).padding([6, 0]),
         hotkey_card,
     ]
     .spacing(10)
