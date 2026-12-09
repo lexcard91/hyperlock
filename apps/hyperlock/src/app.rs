@@ -16,7 +16,7 @@ use hyperlock_config::{
     default_config_path, default_db_path, find_preset, validate_webhook_url, AppConfig,
     BlockRuleRecord, BubbleAnchor, BubblePlacement, Database, EndOfFocusAction, LanguagePreference,
     ListMode, NewBlockRule, NewFrictionLog, RuleMode as BlockingRuleMode, RuleType, SessionRecord,
-    StartupState, StatePalette, StrictBreakBehavior, ThemePreference,
+    StartupState, StatePalette, StrictBreakBehavior, ThemeFamily, ThemeMode, ThemePreference,
 };
 use hyperlock_core::blocker::{
     can_unlock_level1, can_unlock_level2, can_unlock_level3, generate_challenge,
@@ -205,7 +205,8 @@ pub enum Message {
     ConfigToggleCompletionNotification,
     PreviewCompletionChime,
     CompletionAlertDispatched,
-    ConfigThemeChanged(ThemePreference),
+    ConfigThemeFamilyChanged(ThemeFamily),
+    ConfigThemeModeChanged(ThemeMode),
     ConfigLanguageChanged(LanguagePreference),
     ConfigStatePaletteChanged(StatePalette),
     ConfigCustomColorChanged(StateColorSlot, String),
@@ -542,6 +543,7 @@ impl HyperlockApp {
         }
         let palette = ThemePalette::resolve(
             config.theme,
+            config.effective_theme_mode(),
             config.state_palette,
             &config.custom_state_colors,
         );
@@ -1063,8 +1065,18 @@ impl HyperlockApp {
                 None,
             ),
             Message::CompletionAlertDispatched => Task::none(),
-            Message::ConfigThemeChanged(pref) => {
-                self.config.theme = pref;
+            Message::ConfigThemeFamilyChanged(family) => {
+                let mode = self.config.effective_theme_mode();
+                self.config.theme = ThemePreference::from_family_and_mode(family, mode);
+                self.config.theme_mode = Some(mode);
+                let _ = self.config.save();
+                self.refresh_palette();
+                Task::none()
+            }
+            Message::ConfigThemeModeChanged(mode) => {
+                let family = self.config.theme.family();
+                self.config.theme_mode = Some(mode);
+                self.config.theme = ThemePreference::from_family_and_mode(family, mode);
                 let _ = self.config.save();
                 self.refresh_palette();
                 Task::none()
@@ -2630,6 +2642,7 @@ impl HyperlockApp {
     fn refresh_palette(&mut self) {
         self.palette = ThemePalette::resolve(
             self.config.theme,
+            self.config.effective_theme_mode(),
             self.config.state_palette,
             &self.config.custom_state_colors,
         );
@@ -2784,7 +2797,7 @@ impl HyperlockApp {
     }
 
     fn on_timer_tick(&mut self) -> Task<Message> {
-        if self.config.theme == ThemePreference::System {
+        if self.config.effective_theme_mode() == ThemeMode::System {
             self.refresh_palette();
         }
 

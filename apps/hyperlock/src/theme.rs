@@ -2,7 +2,7 @@ use iced::font::{self, Font};
 use iced::widget::{button, container, scrollable, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
 
-use hyperlock_config::{CustomStateColors, StatePalette, ThemePreference};
+use hyperlock_config::{CustomStateColors, StatePalette, ThemeFamily, ThemeMode, ThemePreference};
 use hyperlock_core::LockLevel;
 
 pub const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
@@ -69,10 +69,10 @@ pub fn resolve_palette_preview_colors(
     // Orden alineado con la Línea de Tiempo: (Focus, Descanso corto, Descanso largo, Flow/Hiperfoco)
     match state_palette {
         StatePalette::Standard => (
-            rgb8(13, 148, 136), // Teal Focus #0D9488
+            rgb8(59, 130, 246), // Blue Focus #3B82F6 (estándar moderno calma/enfoque, 57° separado de Emerald)
             rgb8(16, 185, 129), // Emerald Descanso corto #10B981
-            rgb8(52, 211, 153), // Emerald claro Descanso largo #34D399
-            rgb8(124, 58, 237), // Violeta Flow/Hiperfoco #7C3AED
+            rgb8(20, 184, 166), // Teal Descanso largo #14B8A6
+            rgb8(139, 92, 246), // Violet Flow/Hiperfoco #8B5CF6
         ),
         StatePalette::Heatmap => (
             rgb8(239, 68, 68),  // Rojo Focus #EF4444
@@ -156,24 +156,25 @@ pub struct ThemePalette {
 impl ThemePalette {
     pub fn resolve(
         pref: ThemePreference,
+        mode: ThemeMode,
         state_palette: StatePalette,
         custom: &CustomStateColors,
     ) -> Self {
-        let effective_pref = match pref {
-            ThemePreference::System => {
-                if matches!(dark_light::detect(), dark_light::Mode::Light) {
-                    ThemePreference::Light
-                } else {
-                    ThemePreference::Dark
-                }
-            }
-            other => other,
+        let is_dark = match mode {
+            ThemeMode::System => !matches!(dark_light::detect(), dark_light::Mode::Light),
+            ThemeMode::Light => false,
+            ThemeMode::Dark => true,
         };
-        let is_dark = matches!(
-            effective_pref,
-            ThemePreference::Dark | ThemePreference::Midnight | ThemePreference::Nord
-        );
+        Self::resolve_for_family(pref.family(), is_dark, state_palette, custom)
+    }
 
+    /// Resolves a 100% opaque palette for any `(ThemeFamily, is_dark)` combination.
+    pub fn resolve_for_family(
+        family: ThemeFamily,
+        is_dark: bool,
+        state_palette: StatePalette,
+        custom: &CustomStateColors,
+    ) -> Self {
         let (focus_accent, break_accent, long_break_accent, flow_accent) =
             resolve_palette_preview_colors(state_palette, is_dark, custom);
         let paused_accent = match state_palette {
@@ -187,8 +188,9 @@ impl ThemePalette {
         };
         let friction_accent = rgb8(220, 38, 38); // #DC2626 Red
 
-        match effective_pref {
-            ThemePreference::Midnight => Self {
+        match (family, is_dark) {
+            // --- Midnight (Cool Slate Dark & Daylight Slate Light) ---
+            (ThemeFamily::Midnight, true) => Self {
                 is_dark: true,
                 accent: rgb8(248, 250, 252),
                 accent_fg: rgb8(11, 17, 32),
@@ -208,18 +210,40 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Nord => Self {
+            (ThemeFamily::Midnight, false) => Self {
+                is_dark: false,
+                accent: rgb8(15, 23, 42),       // Slate-900
+                accent_fg: rgb8(248, 250, 252), // Slate-50
+                canvas_bg: rgb8(241, 245, 249), // Slate-100 #F1F5F9
+                card_bg: rgb8(255, 255, 255),   // #FFFFFF
+                muted_bg: rgb8(226, 232, 240),  // Slate-200 #E2E8F0
+                border: rgb8(203, 213, 225),    // Slate-300 #CBD5E1
+                tonal_hover: rgb8(203, 213, 225),
+                tonal_pressed: rgb8(182, 195, 212),
+                tooltip_bg: rgb8(255, 255, 255),
+                text_primary: rgb8(15, 23, 42), // Slate-900 #0F172A
+                text_muted: rgb8(71, 85, 105),  // Slate-600 #475569
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+            },
+
+            // --- Nord (Polar Night Dark & Snow Storm Light) ---
+            (ThemeFamily::Nord, true) => Self {
                 is_dark: true,
                 accent: rgb8(236, 239, 244),
                 accent_fg: rgb8(46, 52, 64),
-                canvas_bg: rgb8(46, 52, 64),
-                card_bg: rgb8(59, 66, 82),
-                muted_bg: rgb8(67, 76, 94),
-                border: rgb8(76, 86, 106),
+                canvas_bg: rgb8(46, 52, 64), // Nord0 #2E3440
+                card_bg: rgb8(59, 66, 82),   // Nord1 #3B4252
+                muted_bg: rgb8(67, 76, 94),  // Nord2 #434C5E
+                border: rgb8(76, 86, 106),   // Nord3 #4C566A
                 tonal_hover: rgb8(76, 86, 106),
                 tonal_pressed: rgb8(94, 105, 128),
                 tooltip_bg: rgb8(46, 52, 64),
-                text_primary: rgb8(236, 239, 244),
+                text_primary: rgb8(236, 239, 244), // Nord6 #ECEFF4
                 text_muted: rgb8(178, 187, 204),
                 focus_accent,
                 flow_accent,
@@ -228,14 +252,36 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Paper => Self {
+            (ThemeFamily::Nord, false) => Self {
+                is_dark: false,
+                accent: rgb8(46, 52, 64),       // Nord0 #2E3440
+                accent_fg: rgb8(236, 239, 244), // Nord6 #ECEFF4
+                canvas_bg: rgb8(236, 239, 244), // Nord6 #ECEFF4
+                card_bg: rgb8(247, 249, 252),   // Snow Storm card #F7F9FC
+                muted_bg: rgb8(229, 233, 240),  // Nord5 #E5E9F0
+                border: rgb8(216, 222, 233),    // Nord4 #D8DEE9
+                tonal_hover: rgb8(216, 222, 233),
+                tonal_pressed: rgb8(199, 208, 224),
+                tooltip_bg: rgb8(247, 249, 252),
+                text_primary: rgb8(46, 52, 64), // Nord0 #2E3440
+                text_muted: rgb8(76, 86, 106),  // Nord3 #4C566A
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+            },
+
+            // --- Paper (Warm Ivory Light & Warm Espresso Dark) ---
+            (ThemeFamily::Paper, false) => Self {
                 is_dark: false,
                 accent: rgb8(41, 37, 36),
                 accent_fg: rgb8(249, 245, 235),
-                canvas_bg: rgb8(249, 245, 235),
-                card_bg: rgb8(255, 252, 245),
-                muted_bg: rgb8(240, 233, 218),
-                border: rgb8(221, 211, 192),
+                canvas_bg: rgb8(249, 245, 235), // #F9F5EB
+                card_bg: rgb8(255, 252, 245),   // #FFFCF5
+                muted_bg: rgb8(240, 233, 218),  // #F0E9DA
+                border: rgb8(221, 211, 192),    // #DDD3C0
                 tonal_hover: rgb8(228, 219, 202),
                 tonal_pressed: rgb8(214, 203, 184),
                 tooltip_bg: rgb8(255, 252, 245),
@@ -248,7 +294,29 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Dark | ThemePreference::System => Self {
+            (ThemeFamily::Paper, true) => Self {
+                is_dark: true,
+                accent: rgb8(245, 240, 230),     // Warm Ivory Ink #F5F0E6
+                accent_fg: rgb8(20, 18, 16),     // Espresso #141210
+                canvas_bg: rgb8(20, 18, 16),     // Warm Espresso #141210
+                card_bg: rgb8(30, 27, 24),       // Warm Stone-900 #1E1B18
+                muted_bg: rgb8(43, 38, 34),      // Warm Stone-800 #2B2622
+                border: rgb8(61, 54, 48),        // Warm Stone border #3D3630
+                tonal_hover: rgb8(56, 49, 43),   // #38312B
+                tonal_pressed: rgb8(72, 63, 56), // #483F38
+                tooltip_bg: rgb8(30, 27, 24),
+                text_primary: rgb8(245, 240, 230),
+                text_muted: rgb8(168, 160, 149),
+                focus_accent,
+                flow_accent,
+                break_accent,
+                long_break_accent,
+                paused_accent,
+                friction_accent,
+            },
+
+            // --- Neutral (Zinc Dark & Light) ---
+            (ThemeFamily::Neutral, true) => Self {
                 is_dark: true,
                 accent: rgb8(250, 250, 250), // Zinc-50 #FAFAFA
                 accent_fg: rgb8(9, 9, 11),   // Zinc-950 #09090B
@@ -268,7 +336,7 @@ impl ThemePalette {
                 paused_accent,
                 friction_accent,
             },
-            ThemePreference::Light => Self {
+            (ThemeFamily::Neutral, false) => Self {
                 is_dark: false,
                 accent: rgb8(24, 24, 27),       // Zinc-900 #18181B
                 accent_fg: rgb8(250, 250, 250), // #FAFAFA
@@ -1020,32 +1088,38 @@ mod tests {
     #[test]
     fn all_theme_structural_surfaces_are_fully_opaque() {
         let custom = CustomStateColors::default();
-        let prefs = [
-            ThemePreference::Dark,
-            ThemePreference::Light,
-            ThemePreference::Paper,
-            ThemePreference::Nord,
-            ThemePreference::Midnight,
-            ThemePreference::System,
+        let families = [
+            ThemeFamily::Neutral,
+            ThemeFamily::Paper,
+            ThemeFamily::Nord,
+            ThemeFamily::Midnight,
         ];
 
-        for pref in prefs {
-            let p = ThemePalette::resolve(pref, StatePalette::Standard, &custom);
-            let surfaces = [
-                ("canvas_bg", p.canvas_bg),
-                ("card_bg", p.card_bg),
-                ("muted_bg", p.muted_bg),
-                ("border", p.border),
-                ("tonal_hover", p.tonal_hover),
-                ("tonal_pressed", p.tonal_pressed),
-                ("tooltip_bg", p.tooltip_bg),
-            ];
-            for (name, color) in surfaces {
-                assert!(
-                    (color.a - 1.0).abs() < f32::EPSILON,
-                    "{pref:?}.{name} expected alpha == 1.0, got {}",
-                    color.a
+        for family in families {
+            for is_dark in [false, true] {
+                let p = ThemePalette::resolve_for_family(
+                    family,
+                    is_dark,
+                    StatePalette::Standard,
+                    &custom,
                 );
+                assert_eq!(p.is_dark, is_dark, "{family:?} is_dark mismatch");
+                let surfaces = [
+                    ("canvas_bg", p.canvas_bg),
+                    ("card_bg", p.card_bg),
+                    ("muted_bg", p.muted_bg),
+                    ("border", p.border),
+                    ("tonal_hover", p.tonal_hover),
+                    ("tonal_pressed", p.tonal_pressed),
+                    ("tooltip_bg", p.tooltip_bg),
+                ];
+                for (name, color) in surfaces {
+                    assert!(
+                        (color.a - 1.0).abs() < f32::EPSILON,
+                        "{family:?} dark={is_dark} .{name} expected alpha == 1.0, got {}",
+                        color.a
+                    );
+                }
             }
         }
     }
@@ -1053,12 +1127,11 @@ mod tests {
     #[test]
     fn interactive_button_tokens_are_fully_opaque() {
         let custom = CustomStateColors::default();
-        let prefs = [
-            ThemePreference::Dark,
-            ThemePreference::Light,
-            ThemePreference::Paper,
-            ThemePreference::Nord,
-            ThemePreference::Midnight,
+        let families = [
+            ThemeFamily::Neutral,
+            ThemeFamily::Paper,
+            ThemeFamily::Nord,
+            ThemeFamily::Midnight,
         ];
         let statuses = [
             button::Status::Active,
@@ -1067,53 +1140,60 @@ mod tests {
             button::Status::Disabled,
         ];
 
-        for pref in prefs {
-            let p = ThemePalette::resolve(pref, StatePalette::Standard, &custom);
-            for status in statuses {
-                let styles = [
-                    (
-                        "primary",
-                        primary_button_style(p, 8.0, None)(&Theme::Dark, status),
-                    ),
-                    (
-                        "neutral_primary",
-                        neutral_primary_button_style(p, 8.0)(&Theme::Dark, status),
-                    ),
-                    (
-                        "pin_active",
-                        pin_button_style(p, true)(&Theme::Dark, status),
-                    ),
-                    (
-                        "pill_cta",
-                        pill_cta_button_style(p, 6.0)(&Theme::Dark, status),
-                    ),
-                    (
-                        "flow_break",
-                        flow_break_circle_style(p)(&Theme::Dark, status),
-                    ),
-                    (
-                        "badge",
-                        badge_button_style(p, p.focus_accent)(&Theme::Dark, status),
-                    ),
-                    (
-                        "switch_on",
-                        minimal_switch_button_style(p, true)(&Theme::Dark, status),
-                    ),
-                ];
-                for (name, style) in styles {
-                    if let Some(Background::Color(bg)) = style.background {
-                        assert!(
-                            (bg.a - 1.0).abs() < f32::EPSILON,
-                            "{pref:?} {name} {status:?} bg alpha={} != 1.0",
-                            bg.a
-                        );
-                    }
-                    if style.border.width > 0.0 {
-                        assert!(
-                            (style.border.color.a - 1.0).abs() < f32::EPSILON,
-                            "{pref:?} {name} {status:?} border alpha={} != 1.0",
-                            style.border.color.a
-                        );
+        for family in families {
+            for is_dark in [false, true] {
+                let p = ThemePalette::resolve_for_family(
+                    family,
+                    is_dark,
+                    StatePalette::Standard,
+                    &custom,
+                );
+                for status in statuses {
+                    let styles = [
+                        (
+                            "primary",
+                            primary_button_style(p, 8.0, None)(&Theme::Dark, status),
+                        ),
+                        (
+                            "neutral_primary",
+                            neutral_primary_button_style(p, 8.0)(&Theme::Dark, status),
+                        ),
+                        (
+                            "pin_active",
+                            pin_button_style(p, true)(&Theme::Dark, status),
+                        ),
+                        (
+                            "pill_cta",
+                            pill_cta_button_style(p, 6.0)(&Theme::Dark, status),
+                        ),
+                        (
+                            "flow_break",
+                            flow_break_circle_style(p)(&Theme::Dark, status),
+                        ),
+                        (
+                            "badge",
+                            badge_button_style(p, p.focus_accent)(&Theme::Dark, status),
+                        ),
+                        (
+                            "switch_on",
+                            minimal_switch_button_style(p, true)(&Theme::Dark, status),
+                        ),
+                    ];
+                    for (name, style) in styles {
+                        if let Some(Background::Color(bg)) = style.background {
+                            assert!(
+                                (bg.a - 1.0).abs() < f32::EPSILON,
+                                "{family:?} dark={is_dark} {name} {status:?} bg alpha={} != 1.0",
+                                bg.a
+                            );
+                        }
+                        if style.border.width > 0.0 {
+                            assert!(
+                                (style.border.color.a - 1.0).abs() < f32::EPSILON,
+                                "{family:?} dark={is_dark} {name} {status:?} border alpha={} != 1.0",
+                                style.border.color.a
+                            );
+                        }
                     }
                 }
             }

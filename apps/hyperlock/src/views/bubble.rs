@@ -1042,7 +1042,7 @@ impl canvas::Program<Message> for GlowCanvas {
 mod tests {
     use super::*;
     use crate::theme::ThemePalette;
-    use hyperlock_config::{CustomStateColors, StatePalette, ThemePreference};
+    use hyperlock_config::{CustomStateColors, StatePalette, ThemeMode, ThemePreference};
     use iced::widget::button::Status;
     use iced::Background;
 
@@ -1084,8 +1084,11 @@ mod tests {
     #[test]
     fn pin_button_active_style_stays_monochrome() {
         let custom = CustomStateColors::default();
-        for pref in [ThemePreference::Dark, ThemePreference::Light] {
-            let palette = ThemePalette::resolve(pref, StatePalette::Standard, &custom);
+        for (pref, mode) in [
+            (ThemePreference::Dark, ThemeMode::Dark),
+            (ThemePreference::Light, ThemeMode::Light),
+        ] {
+            let palette = ThemePalette::resolve(pref, mode, StatePalette::Standard, &custom);
             let style_fn = pin_button_style(palette, true);
             let active = style_fn(&Theme::Dark, Status::Active);
             let Some(Background::Color(bg)) = active.background else {

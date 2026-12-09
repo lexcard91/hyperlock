@@ -11,7 +11,7 @@ use iced::{
 use hyperlock_config::{
     all_presets, find_preset, parse_hex_rgb, validate_webhook_url, BlockRule, BlockingPreset,
     BubbleAnchor, BubblePlacement, EndOfFocusAction, LanguagePreference, QuotaSource,
-    RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemePreference,
+    RuleMode as BlockingRuleMode, StatePalette, StrictBreakBehavior, ThemeFamily, ThemeMode,
 };
 use hyperlock_core::{
     find_allowlist_conflicts, resolve_rule_targets, HyperlockEvent, LockLevel, RuleKind, RuleMode,
@@ -60,11 +60,17 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         row![
             mouse_area(
                 row![
-                    icons::lucide(IconKind::Settings, palette.text_muted, 15.0),
+                    container(icons::lucide(IconKind::Settings, palette.text_muted, 15.0))
+                        .width(Length::Fixed(16.0))
+                        .height(Length::Fixed(16.0))
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center),
                     text(s.cfg_header_title)
                         .size(15)
+                        .line_height(text::LineHeight::Relative(1.15))
                         .font(FONT_UI_SEMIBOLD)
-                        .color(palette.text_primary),
+                        .color(palette.text_primary)
+                        .align_y(Vertical::Center),
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center)
@@ -233,8 +239,16 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         row![
             button(
                 row![
-                    icons::lucide(IconKind::RotateCcw, palette.text_muted, 13.0),
-                    text(s.footer_reset).size(12).font(FONT_UI_MEDIUM),
+                    container(icons::lucide(IconKind::RotateCcw, palette.text_muted, 13.0))
+                        .width(Length::Fixed(14.0))
+                        .height(Length::Fixed(14.0))
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center),
+                    text(s.footer_reset)
+                        .size(12)
+                        .line_height(text::LineHeight::Relative(1.15))
+                        .font(FONT_UI_MEDIUM)
+                        .align_y(Vertical::Center),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -245,6 +259,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
             Space::with_width(Length::Fill),
             text(app.status_banner.as_deref().unwrap_or(s.footer_autosaved))
                 .size(12)
+                .line_height(text::LineHeight::Relative(1.15))
                 .font(if app.status_banner.is_some() {
                     FONT_UI_MEDIUM
                 } else {
@@ -254,7 +269,8 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                     palette.focus_accent
                 } else {
                     palette.text_muted
-                }),
+                })
+                .align_y(Vertical::Center),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -298,20 +314,28 @@ fn sidebar_item<'a>(
         palette.text_muted
     };
 
-    let mut content = row![
-        icons::lucide(icon, icon_color, 14.0),
-        text(label)
-            .size(13)
-            .font(if selected {
-                FONT_UI_SEMIBOLD
-            } else {
-                FONT_UI_MEDIUM
-            })
-            .color(icon_color)
-            .width(Length::Fill),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let icon_box = container(icons::lucide(icon, icon_color, 14.0))
+        .width(Length::Fixed(16.0))
+        .height(Length::Fixed(18.0))
+        .align_x(Alignment::Center)
+        .align_y(Alignment::Center);
+
+    let label_el = text(label)
+        .size(13)
+        .line_height(text::LineHeight::Relative(1.15))
+        .font(if selected {
+            FONT_UI_SEMIBOLD
+        } else {
+            FONT_UI_MEDIUM
+        })
+        .color(icon_color)
+        .width(Length::Fill)
+        .height(Length::Fixed(18.0))
+        .align_y(Vertical::Center);
+
+    let mut content = row![icon_box, label_el]
+        .spacing(8)
+        .align_y(Alignment::Center);
 
     if show_badge_dot {
         let badge_fg = contrast_fg(palette.focus_accent);
@@ -319,10 +343,13 @@ fn sidebar_item<'a>(
             container(
                 text(badge_label)
                     .size(10)
+                    .line_height(text::LineHeight::Relative(1.1))
                     .font(FONT_UI_SEMIBOLD)
-                    .color(badge_fg),
+                    .color(badge_fg)
+                    .align_y(Vertical::Center),
             )
-            .padding([1, 5])
+            .padding([2, 6])
+            .align_y(Alignment::Center)
             .style(move |_| container::Style {
                 background: Some(Background::Color(palette.focus_accent)),
                 border: Border {
@@ -337,7 +364,7 @@ fn sidebar_item<'a>(
 
     button(content)
         .width(Length::Fill)
-        .padding([8, 10])
+        .padding([7, 10])
         .style(sidebar_nav_button_style(palette, selected))
         .on_press(Message::SelectConfigTab(tab))
         .into()
@@ -3184,9 +3211,34 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
     .spacing(10)
     .align_y(Alignment::Center);
 
+    let active_family = app.config.theme.family();
+    let active_mode = app.config.effective_theme_mode();
+
+    let mode_row = row![
+        text(s.lbl_theme_mode)
+            .size(13)
+            .font(FONT_UI_MEDIUM)
+            .color(palette.text_primary)
+            .width(Length::Fill),
+        container(
+            row![
+                theme_mode_option(s.theme_system, ThemeMode::System, active_mode, palette),
+                theme_mode_option(s.theme_light, ThemeMode::Light, active_mode, palette),
+                theme_mode_option(s.theme_dark, ThemeMode::Dark, active_mode, palette),
+            ]
+            .spacing(2),
+        )
+        .padding(2)
+        .style(capsule_style(palette, 8.0)),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+
     let swatches_card = container(
         column![
             container(language_row).padding([10, 12]),
+            hairline(palette),
+            container(mode_row).padding([10, 12]),
             hairline(palette),
             container(
                 column![
@@ -3195,43 +3247,32 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                         .font(FONT_UI_MEDIUM)
                         .color(palette.text_primary),
                     row![
-                        theme_swatch(
-                            s.theme_system,
-                            ThemePreference::System,
-                            app.config.theme,
+                        theme_family_swatch(
+                            s.theme_neutral,
+                            ThemeFamily::Neutral,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
-                        theme_swatch(
-                            s.theme_light,
-                            ThemePreference::Light,
-                            app.config.theme,
-                            palette,
-                        ),
-                        theme_swatch(
+                        theme_family_swatch(
                             s.theme_paper,
-                            ThemePreference::Paper,
-                            app.config.theme,
+                            ThemeFamily::Paper,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
-                    ]
-                    .spacing(8),
-                    row![
-                        theme_swatch(
+                        theme_family_swatch(
                             s.theme_nord,
-                            ThemePreference::Nord,
-                            app.config.theme,
+                            ThemeFamily::Nord,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
-                        theme_swatch(
+                        theme_family_swatch(
                             s.theme_midnight,
-                            ThemePreference::Midnight,
-                            app.config.theme,
-                            palette,
-                        ),
-                        theme_swatch(
-                            s.theme_dark,
-                            ThemePreference::Dark,
-                            app.config.theme,
+                            ThemeFamily::Midnight,
+                            active_family,
+                            active_mode,
                             palette,
                         ),
                     ]
@@ -3471,7 +3512,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                 s.slot_focus,
                 StateColorSlot::Focus,
                 &app.config.custom_state_colors.focus,
-                rgb8(13, 148, 136),
+                rgb8(59, 130, 246),
                 palette,
             ),
             custom_color_row(
@@ -3485,7 +3526,7 @@ fn appearance_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'
                 s.slot_long_break,
                 StateColorSlot::Flow,
                 &app.config.custom_state_colors.flow,
-                rgb8(124, 58, 237),
+                rgb8(139, 92, 246),
                 palette,
             ),
             custom_color_row(
@@ -5165,66 +5206,74 @@ const fn rgba_opaque_bg(r: u8, g: u8, b: u8, a: f32) -> Color {
     }
 }
 
-fn theme_swatch<'a>(
+fn theme_mode_option<'a>(
     label: &'static str,
-    pref: ThemePreference,
-    active: ThemePreference,
+    mode: ThemeMode,
+    active: ThemeMode,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let selected = pref == active;
+    let selected = mode == active;
+    button(
+        text(label)
+            .size(12)
+            .font(if selected {
+                FONT_UI_SEMIBOLD
+            } else {
+                FONT_UI_MEDIUM
+            })
+            .color(if selected {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            }),
+    )
+    .padding([4, 9])
+    .style(segmented_pill_style(palette, selected))
+    .on_press(Message::ConfigThemeModeChanged(mode))
+    .into()
+}
 
-    let preview: Element<'a, Message> = match pref {
-        ThemePreference::Light => {
-            swatch_single_preview((250, 250, 250), (228, 228, 231), (24, 24, 27))
-        }
-        ThemePreference::Paper => {
-            swatch_single_preview((249, 245, 235), (221, 211, 192), (41, 37, 36))
-        }
-        ThemePreference::Dark => swatch_single_preview((9, 9, 11), (39, 39, 42), (250, 250, 250)),
-        ThemePreference::Midnight => {
-            swatch_single_preview((11, 17, 32), (51, 65, 85), (248, 250, 252))
-        }
-        ThemePreference::Nord => {
-            swatch_single_preview((46, 52, 64), (76, 86, 106), (236, 239, 244))
-        }
-        ThemePreference::System => row![
-            container(Space::with_width(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fixed(38.0))
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgb8(250, 250, 250))),
-                    border: Border {
-                        color: Color::from_rgb8(228, 228, 231),
-                        width: 1.0,
-                        radius: iced::border::Radius {
-                            top_left: 6.0,
-                            bottom_left: 6.0,
-                            top_right: 0.0,
-                            bottom_right: 0.0,
-                        },
-                    },
-                    ..Default::default()
-                }),
-            container(Space::with_width(Length::Fill))
-                .width(Length::Fill)
-                .height(Length::Fixed(38.0))
-                .style(|_| container::Style {
-                    background: Some(Background::Color(Color::from_rgb8(9, 9, 11))),
-                    border: Border {
-                        color: Color::from_rgb8(39, 39, 42),
-                        width: 1.0,
-                        radius: iced::border::Radius {
-                            top_left: 0.0,
-                            bottom_left: 0.0,
-                            top_right: 6.0,
-                            bottom_right: 6.0,
-                        },
-                    },
-                    ..Default::default()
-                }),
-        ]
-        .width(Length::Fill)
-        .into(),
+fn family_preview_tokens(
+    family: ThemeFamily,
+) -> (
+    ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)),
+    ((u8, u8, u8), (u8, u8, u8), (u8, u8, u8)),
+) {
+    // Returns ((light_bg, light_border, light_bar), (dark_bg, dark_border, dark_bar))
+    match family {
+        ThemeFamily::Neutral => (
+            ((250, 250, 250), (228, 228, 231), (24, 24, 27)),
+            ((9, 9, 11), (46, 46, 52), (250, 250, 250)),
+        ),
+        ThemeFamily::Paper => (
+            ((249, 245, 235), (221, 211, 192), (41, 37, 36)),
+            ((20, 18, 16), (61, 54, 48), (245, 240, 230)),
+        ),
+        ThemeFamily::Nord => (
+            ((236, 239, 244), (216, 222, 233), (46, 52, 64)),
+            ((46, 52, 64), (76, 86, 106), (236, 239, 244)),
+        ),
+        ThemeFamily::Midnight => (
+            ((241, 245, 249), (203, 213, 225), (15, 23, 42)),
+            ((11, 17, 32), (51, 65, 85), (248, 250, 252)),
+        ),
+    }
+}
+
+fn theme_family_swatch<'a>(
+    label: &'static str,
+    family: ThemeFamily,
+    active_family: ThemeFamily,
+    active_mode: ThemeMode,
+    palette: ThemePalette,
+) -> Element<'a, Message> {
+    let selected = family == active_family;
+    let ((l_bg, l_border, l_bar), (d_bg, d_border, d_bar)) = family_preview_tokens(family);
+
+    let preview: Element<'a, Message> = match active_mode {
+        ThemeMode::Light => swatch_single_preview(l_bg, l_border, l_bar),
+        ThemeMode::Dark => swatch_single_preview(d_bg, d_border, d_bar),
+        ThemeMode::System => swatch_split_preview(l_bg, l_border, d_bg, d_border),
     };
 
     button(
@@ -5265,7 +5314,57 @@ fn theme_swatch<'a>(
     .width(Length::Fill)
     .padding(0)
     .style(ghost_button_style(palette))
-    .on_press(Message::ConfigThemeChanged(pref))
+    .on_press(Message::ConfigThemeFamilyChanged(family))
+    .into()
+}
+
+fn swatch_split_preview<'a>(
+    light_bg: (u8, u8, u8),
+    light_border: (u8, u8, u8),
+    dark_bg: (u8, u8, u8),
+    dark_border: (u8, u8, u8),
+) -> Element<'a, Message> {
+    row![
+        container(Space::with_width(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fixed(38.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgb8(
+                    light_bg.0, light_bg.1, light_bg.2
+                ))),
+                border: Border {
+                    color: Color::from_rgb8(light_border.0, light_border.1, light_border.2),
+                    width: 1.0,
+                    radius: iced::border::Radius {
+                        top_left: 6.0,
+                        bottom_left: 6.0,
+                        top_right: 0.0,
+                        bottom_right: 0.0,
+                    },
+                },
+                ..Default::default()
+            }),
+        container(Space::with_width(Length::Fill))
+            .width(Length::Fill)
+            .height(Length::Fixed(38.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color::from_rgb8(
+                    dark_bg.0, dark_bg.1, dark_bg.2
+                ))),
+                border: Border {
+                    color: Color::from_rgb8(dark_border.0, dark_border.1, dark_border.2),
+                    width: 1.0,
+                    radius: iced::border::Radius {
+                        top_left: 0.0,
+                        bottom_left: 0.0,
+                        top_right: 6.0,
+                        bottom_right: 6.0,
+                    },
+                },
+                ..Default::default()
+            }),
+    ]
+    .width(Length::Fill)
     .into()
 }
 

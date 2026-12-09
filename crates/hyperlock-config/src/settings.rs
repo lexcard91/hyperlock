@@ -22,6 +22,49 @@ pub enum ThemePreference {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeFamily {
+    #[default]
+    Neutral,
+    Paper,
+    Nord,
+    Midnight,
+}
+
+impl ThemePreference {
+    pub fn family(self) -> ThemeFamily {
+        match self {
+            Self::System | Self::Light | Self::Dark => ThemeFamily::Neutral,
+            Self::Paper => ThemeFamily::Paper,
+            Self::Nord => ThemeFamily::Nord,
+            Self::Midnight => ThemeFamily::Midnight,
+        }
+    }
+
+    /// Maps a family + mode back into a backward-compatible `ThemePreference` value.
+    pub fn from_family_and_mode(family: ThemeFamily, mode: ThemeMode) -> Self {
+        match family {
+            ThemeFamily::Neutral => match mode {
+                ThemeMode::System => Self::System,
+                ThemeMode::Light => Self::Light,
+                ThemeMode::Dark => Self::Dark,
+            },
+            ThemeFamily::Paper => Self::Paper,
+            ThemeFamily::Nord => Self::Nord,
+            ThemeFamily::Midnight => Self::Midnight,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EndOfFocusAction {
     #[default]
     AskInPill,
@@ -53,8 +96,8 @@ pub struct CustomStateColors {
 impl Default for CustomStateColors {
     fn default() -> Self {
         Self {
-            focus: "#0D9488".to_string(),
-            flow: "#7C3AED".to_string(),
+            focus: "#3B82F6".to_string(),
+            flow: "#8B5CF6".to_string(),
             break_color: "#10B981".to_string(),
             paused: "#D97706".to_string(),
         }
@@ -473,6 +516,8 @@ pub struct AppConfig {
     pub edge_margin_px: f32,
     pub always_on_top_by_default: bool,
     pub theme: ThemePreference,
+    #[serde(default)]
+    pub theme_mode: Option<ThemeMode>,
     pub language: LanguagePreference,
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
@@ -520,6 +565,7 @@ impl Default for AppConfig {
             edge_margin_px: default_edge_margin_px(),
             always_on_top_by_default: false,
             theme: ThemePreference::System,
+            theme_mode: Some(ThemeMode::System),
             language: LanguagePreference::System,
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
@@ -534,6 +580,21 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Returns the effective Light/Dark/System mode while preserving legacy `config.toml` behavior
+    /// when `theme_mode` was not yet persisted (`paper` -> Light, `nord`/`midnight` -> Dark).
+    pub fn effective_theme_mode(&self) -> ThemeMode {
+        if let Some(mode) = self.theme_mode {
+            return mode;
+        }
+        match self.theme {
+            ThemePreference::System => ThemeMode::System,
+            ThemePreference::Light | ThemePreference::Paper => ThemeMode::Light,
+            ThemePreference::Dark | ThemePreference::Nord | ThemePreference::Midnight => {
+                ThemeMode::Dark
+            }
+        }
+    }
+
     /// Resets session timing durations to the classic Pomodoro preset (25m / 5m / 15m, 60m max flow).
     pub fn apply_pomodoro_preset(&mut self) {
         self.focus_duration_mins = 25;
@@ -894,6 +955,7 @@ mod tests {
             edge_margin_px: 16.0,
             always_on_top_by_default: true,
             theme: ThemePreference::Dark,
+            theme_mode: Some(ThemeMode::Dark),
             language: LanguagePreference::En,
             state_palette: StatePalette::Custom,
             custom_state_colors: CustomStateColors {
@@ -1003,6 +1065,37 @@ auto_flow_extension = false
                 toml::from_str(&format!("theme = \"{raw}\"\n")).expect("parse theme");
             assert_eq!(parsed.theme, expected);
         }
+
+        // Legacy TOML without `theme_mode` preserves historical Light/Dark defaults.
+        let legacy_paper: AppConfig = toml::from_str("theme = \"paper\"\n").expect("legacy paper");
+        assert_eq!(legacy_paper.theme.family(), ThemeFamily::Paper);
+        assert_eq!(legacy_paper.effective_theme_mode(), ThemeMode::Light);
+
+        let legacy_nord: AppConfig = toml::from_str("theme = \"nord\"\n").expect("legacy nord");
+        assert_eq!(legacy_nord.theme.family(), ThemeFamily::Nord);
+        assert_eq!(legacy_nord.effective_theme_mode(), ThemeMode::Dark);
+
+        let legacy_midnight: AppConfig =
+            toml::from_str("theme = \"midnight\"\n").expect("legacy midnight");
+        assert_eq!(legacy_midnight.theme.family(), ThemeFamily::Midnight);
+        assert_eq!(legacy_midnight.effective_theme_mode(), ThemeMode::Dark);
+
+        // Explicit `theme_mode` lets Paper, Nord, and Midnight follow System or flip Light/Dark.
+        let adaptive_nord: AppConfig =
+            toml::from_str("theme = \"nord\"\ntheme_mode = \"system\"\n").expect("adaptive nord");
+        assert_eq!(adaptive_nord.theme.family(), ThemeFamily::Nord);
+        assert_eq!(adaptive_nord.effective_theme_mode(), ThemeMode::System);
+
+        let dark_paper: AppConfig =
+            toml::from_str("theme = \"paper\"\ntheme_mode = \"dark\"\n").expect("dark paper");
+        assert_eq!(dark_paper.theme.family(), ThemeFamily::Paper);
+        assert_eq!(dark_paper.effective_theme_mode(), ThemeMode::Dark);
+
+        let light_midnight: AppConfig =
+            toml::from_str("theme = \"midnight\"\ntheme_mode = \"light\"\n")
+                .expect("light midnight");
+        assert_eq!(light_midnight.theme.family(), ThemeFamily::Midnight);
+        assert_eq!(light_midnight.effective_theme_mode(), ThemeMode::Light);
     }
 
     #[test]
