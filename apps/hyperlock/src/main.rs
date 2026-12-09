@@ -28,8 +28,8 @@ use crate::subscriptions::{
     TRAY_ID_WHATS_NEW, TRAY_PREFIX_END_PASS, TRAY_PREFIX_START_PASS,
 };
 use crate::theme::{
-    FONT_UI, INTER_MEDIUM_BYTES, INTER_REGULAR_BYTES, INTER_SEMIBOLD_BYTES, JETBRAINS_MONO_BYTES,
-    JETBRAINS_MONO_SEMIBOLD_BYTES,
+    FONT_UI, JETBRAINS_MONO_BYTES, JETBRAINS_MONO_SEMIBOLD_BYTES, MANROPE_MEDIUM_BYTES,
+    MANROPE_REGULAR_BYTES, MANROPE_SEMIBOLD_BYTES,
 };
 
 fn format_tray_quota_item_parts(lang: Lang, item: &TrayQuotaPassItem) -> (String, String, bool) {
@@ -156,9 +156,9 @@ fn main() -> iced::Result {
         HyperlockApp::update,
         HyperlockApp::view,
     )
-    .font(INTER_REGULAR_BYTES)
-    .font(INTER_MEDIUM_BYTES)
-    .font(INTER_SEMIBOLD_BYTES)
+    .font(MANROPE_REGULAR_BYTES)
+    .font(MANROPE_MEDIUM_BYTES)
+    .font(MANROPE_SEMIBOLD_BYTES)
     .font(JETBRAINS_MONO_BYTES)
     .font(JETBRAINS_MONO_SEMIBOLD_BYTES)
     .default_font(FONT_UI)

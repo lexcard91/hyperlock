@@ -5,16 +5,16 @@ use iced::{Background, Border, Color, Shadow, Theme};
 use hyperlock_config::{CustomStateColors, StatePalette, ThemeFamily, ThemeMode, ThemePreference};
 use hyperlock_core::LockLevel;
 
-pub const INTER_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.otf");
-pub const INTER_MEDIUM_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
-pub const INTER_SEMIBOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
+pub const MANROPE_REGULAR_BYTES: &[u8] = include_bytes!("../assets/fonts/Manrope-Regular.ttf");
+pub const MANROPE_MEDIUM_BYTES: &[u8] = include_bytes!("../assets/fonts/Manrope-Medium.ttf");
+pub const MANROPE_SEMIBOLD_BYTES: &[u8] = include_bytes!("../assets/fonts/Manrope-SemiBold.ttf");
 pub const JETBRAINS_MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
 pub const JETBRAINS_MONO_SEMIBOLD_BYTES: &[u8] =
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf");
 
-// Jerarquía tipográfica dual embebida: Inter 4.0 (Regular/Medium/SemiBold con métricas verticales idénticas)
-// para máxima nitidez en wgpu/grayscale, y JetBrains Mono (Regular/SemiBold) para dígitos y atajos.
-pub const FONT_UI: Font = Font::with_name("Inter");
+// Jerarquía tipográfica dual embebida: Manrope (Regular/Medium/SemiBold TTF con métricas idénticas)
+// para UI nítida y moderna, y JetBrains Mono (Regular/SemiBold) para dígitos y atajos.
+pub const FONT_UI: Font = Font::with_name("Manrope");
 pub const FONT_UI_MEDIUM: Font = Font {
     weight: font::Weight::Medium,
     ..FONT_UI
