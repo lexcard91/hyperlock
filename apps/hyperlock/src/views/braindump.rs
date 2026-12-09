@@ -3,8 +3,8 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{HyperlockApp, Message};
 use crate::theme::{
-    primary_button_style, shadcn_input_style, solid_shell_style, FONT_UI, FONT_UI_MEDIUM,
-    FONT_UI_SEMIBOLD,
+    capsule_style, primary_button_style, shadcn_input_style, solid_shell_style, FONT_MONO_SEMIBOLD,
+    FONT_UI, FONT_UI_SEMIBOLD,
 };
 use crate::ui::icons::{self, IconKind};
 
@@ -37,10 +37,15 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     .style(primary_button_style(palette, 8.0, None))
     .on_press(Message::SubmitBrainDump);
 
-    let esc_hint = text("ESC")
-        .size(10)
-        .font(FONT_UI_MEDIUM)
-        .color(palette.text_muted);
+    // Tecla ESC como "keycap" neutro y opaco (mismo lenguaje visual que el tour).
+    let esc_hint = container(
+        text("ESC")
+            .size(10)
+            .font(FONT_MONO_SEMIBOLD)
+            .color(palette.text_muted),
+    )
+    .padding([3, 6])
+    .style(capsule_style(palette, 5.0));
 
     container(
         row![input, save_btn, esc_hint]
