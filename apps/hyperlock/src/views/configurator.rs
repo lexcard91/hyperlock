@@ -317,7 +317,7 @@ fn sidebar_item<'a>(
         palette.text_muted
     };
 
-    let icon_box = container(icons::lucide(icon, icon_color, 14.0))
+    let icon_box = container(icons::icon(icon, selected, icon_color, 15.0))
         .width(Length::Fixed(16.0))
         .height(Length::Fixed(16.0))
         .align_x(Alignment::Center)

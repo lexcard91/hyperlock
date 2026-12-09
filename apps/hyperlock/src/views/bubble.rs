@@ -111,14 +111,15 @@ fn pin_button<'a>(
 
     icon_tooltip(
         button(
-            container(icons::lucide(
+            container(icons::icon(
                 if app.is_pinned {
                     IconKind::Pin
                 } else {
                     IconKind::PinOff
                 },
+                app.is_pinned,
                 icon_color,
-                13.5,
+                14.0,
             ))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -151,14 +152,15 @@ fn settings_button<'a>(
     );
     let show_whats_new_dot = matches!(app.timer.state(), TimerState::Idle) && app.has_unseen_update;
 
-    let gear_icon = container(icons::lucide(
+    let gear_icon = container(icons::icon(
         IconKind::Settings,
+        has_pending_update,
         if has_pending_update {
             palette.focus_accent
         } else {
             palette.text_muted
         },
-        13.5,
+        14.0,
     ))
     .width(Length::Fill)
     .height(Length::Fill)
@@ -266,7 +268,7 @@ fn high_contrast_coffee_button<'a>(
 ) -> Element<'a, Message> {
     icon_tooltip(
         button(
-            container(icons::lucide(IconKind::Coffee, palette.accent_fg, 14.0))
+            container(icons::icon(IconKind::Coffee, true, palette.accent_fg, 14.5))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
@@ -367,7 +369,7 @@ fn pill_grid_layout<'a>(
             container(
                 row![
                     semantic_dot(palette.focus_accent),
-                    icons::lucide(level_icon, palette.text_muted, 14.0),
+                    icons::icon(level_icon, true, palette.text_muted, 14.5),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -398,7 +400,7 @@ fn pill_grid_layout<'a>(
                     container(
                         row![
                             semantic_dot(palette.flow_accent),
-                            icons::lucide(level_icon, palette.text_muted, 14.0),
+                            icons::icon(level_icon, true, palette.text_muted, 14.5),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
@@ -415,7 +417,7 @@ fn pill_grid_layout<'a>(
             container(
                 row![
                     semantic_dot(STRICT_WARNING_AMBER),
-                    icons::lucide(level_icon, palette.text_muted, 14.0),
+                    icons::icon(level_icon, true, palette.text_muted, 14.5),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -472,7 +474,7 @@ fn pill_grid_layout<'a>(
                 container(
                     row![
                         semantic_dot(STRICT_WARNING_AMBER),
-                        icons::lucide(IconKind::Coffee, STRICT_WARNING_AMBER, 13.0),
+                        icons::icon(IconKind::Coffee, true, STRICT_WARNING_AMBER, 13.5),
                         text(s.bubble_strict_reminder)
                             .size(10.5)
                             .font(FONT_UI_SEMIBOLD)
@@ -488,7 +490,7 @@ fn pill_grid_layout<'a>(
                     container(
                         row![
                             semantic_dot(break_color),
-                            icons::lucide(IconKind::Coffee, break_color, 14.0),
+                            icons::icon(IconKind::Coffee, true, break_color, 14.5),
                         ]
                         .spacing(6)
                         .align_y(Alignment::Center),
@@ -917,7 +919,7 @@ fn lock_icon_segment<'a>(
     };
 
     let btn = button(
-        container(icons::lucide(icon, icon_color, 13.0))
+        container(icons::icon(icon, selected, icon_color, 13.5))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::Center)

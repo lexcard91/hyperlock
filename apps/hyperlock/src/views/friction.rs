@@ -34,7 +34,7 @@ pub fn view<'a>(app: &'a HyperlockApp) -> Element<'a, Message> {
     // Encabezado con intención de la sesión actual + tiempo restante destacados
     let session_banner = container(
         row![
-            icons::lucide(level_icon, palette.friction_accent, 15.0),
+            icons::icon(level_icon, true, palette.friction_accent, 15.0),
             text(intent_reminder)
                 .size(13)
                 .font(FONT_UI_SEMIBOLD)

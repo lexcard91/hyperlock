@@ -974,7 +974,7 @@ fn replica_lock_segment<'a>(
     } else {
         palette.text_muted
     };
-    container(icons::lucide(icon, icon_color, 13.0))
+    container(icons::icon(icon, selected, icon_color, 13.5))
         .width(Length::Fixed(24.0))
         .height(Length::Fixed(24.0))
         .align_x(Alignment::Center)
