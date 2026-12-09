@@ -29,14 +29,14 @@ pub const PILL_SIDE_PADDING: f32 = 10.0;
 pub const SLOT_STATUS_WIDTH: f32 = 110.0;
 pub const SLOT_TIME_WIDTH: f32 = 80.0;
 pub const SLOT_RIGHT_WIDTH: f32 = 110.0;
-pub const RIGHT_AIR_GAP: f32 = 6.0;
-pub const SUBSLOT_ADVANCE_WIDTH: f32 = 32.0;
+pub const RIGHT_AIR_GAP: f32 = 2.0;
+pub const SUBSLOT_ADVANCE_WIDTH: f32 = 34.0;
 pub const SUBSLOT_GAP: f32 = 4.0;
-pub const SUBSLOT_STOP_WIDTH: f32 = 16.0;
+pub const SUBSLOT_STOP_WIDTH: f32 = 20.0;
 pub const SUBSLOT_UTILITY_GAP: f32 = 4.0;
-pub const SUBSLOT_UTILITY_WIDTH: f32 = 48.0;
+pub const SUBSLOT_UTILITY_WIDTH: f32 = 46.0;
 pub const UTILITY_ICON_WIDTH: f32 = 22.0;
-pub const UTILITY_ICON_GAP: f32 = 4.0;
+pub const UTILITY_ICON_GAP: f32 = 2.0;
 pub const CLOCK_FONT_SIZE: f32 = 16.0;
 
 pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Message> {
@@ -46,7 +46,7 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
     let (_, border_width) = bubble_border_spec(palette, level);
     let wash = transient_wash(app.active_transition.as_ref(), now);
 
-    let body = pill_grid_layout(app, palette);
+    let body = pill_grid_layout(app, palette, border_width);
 
     let bg_layer = container(Space::new(Length::Fill, Length::Fill))
         .width(Length::Fill)
@@ -84,13 +84,13 @@ fn format_mm_ss(total_secs: u64) -> String {
 }
 
 fn semantic_dot<'a>(color: Color) -> Element<'a, Message> {
-    container(Space::new(Length::Fixed(8.0), Length::Fixed(8.0)))
+    container(Space::new(Length::Fixed(7.0), Length::Fixed(7.0)))
         .style(move |_theme| container::Style {
             background: Some(Background::Color(color)),
             border: Border {
                 color: Color::TRANSPARENT,
                 width: 0.0,
-                radius: 4.0.into(),
+                radius: 3.5.into(),
             },
             text_color: None,
             shadow: Shadow::default(),
@@ -104,11 +104,7 @@ fn pin_button<'a>(
     palette: ThemePalette,
 ) -> Element<'a, Message> {
     let icon_color = if app.is_pinned {
-        if palette.is_dark {
-            Color::from_rgb8(250, 250, 250)
-        } else {
-            Color::from_rgb8(24, 24, 27)
-        }
+        palette.text_primary
     } else {
         palette.text_muted
     };
@@ -219,14 +215,18 @@ fn settings_button<'a>(
 fn stop_square_button<'a>(s: &crate::i18n::Strings, palette: ThemePalette) -> Element<'a, Message> {
     icon_tooltip(
         button(
-            container(icons::lucide(IconKind::StopSquare, palette.text_muted, 9.0))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center),
+            container(icons::lucide(
+                IconKind::StopSquare,
+                palette.text_muted,
+                11.5,
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center),
         )
         .width(Length::Fixed(SUBSLOT_STOP_WIDTH))
-        .height(Length::Fixed(24.0))
+        .height(Length::Fixed(22.0))
         .padding(0)
         .style(header_icon_button_style(palette, false))
         .on_press(Message::StopSession),
@@ -242,7 +242,7 @@ fn skip_break_button<'a>(s: &crate::i18n::Strings, palette: ThemePalette) -> Ele
             container(icons::lucide(
                 IconKind::SkipForward,
                 palette.text_muted,
-                13.5,
+                13.0,
             ))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -250,7 +250,7 @@ fn skip_break_button<'a>(s: &crate::i18n::Strings, palette: ThemePalette) -> Ele
             .align_y(Alignment::Center),
         )
         .width(Length::Fixed(SUBSLOT_STOP_WIDTH))
-        .height(Length::Fixed(24.0))
+        .height(Length::Fixed(22.0))
         .padding(0)
         .style(header_icon_button_style(palette, false))
         .on_press(Message::SkipBreak),
@@ -264,14 +264,9 @@ fn high_contrast_coffee_button<'a>(
     s: &crate::i18n::Strings,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let fg = if palette.is_dark {
-        Color::from_rgb8(24, 24, 27)
-    } else {
-        Color::from_rgb8(250, 250, 250)
-    };
     icon_tooltip(
         button(
-            container(icons::lucide(IconKind::Coffee, fg, 14.0))
+            container(icons::lucide(IconKind::Coffee, palette.accent_fg, 14.0))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
@@ -292,14 +287,9 @@ fn subtle_coffee_button<'a>(
     s: &crate::i18n::Strings,
     palette: ThemePalette,
 ) -> Element<'a, Message> {
-    let fg = if palette.is_dark {
-        Color::from_rgb8(250, 250, 250)
-    } else {
-        Color::from_rgb8(24, 24, 27)
-    };
     icon_tooltip(
         button(
-            container(icons::lucide(IconKind::Coffee, fg, 14.0))
+            container(icons::lucide(IconKind::Coffee, palette.text_primary, 14.0))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Alignment::Center)
@@ -316,7 +306,11 @@ fn subtle_coffee_button<'a>(
     )
 }
 
-fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Message> {
+fn pill_grid_layout<'a>(
+    app: &'a HyperlockApp,
+    palette: ThemePalette,
+    border_width: f32,
+) -> Element<'a, Message> {
     let state = app.timer.state();
     let lang = app.lang();
     let s = crate::i18n::strings(lang);
@@ -369,59 +363,86 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
         .style(capsule_style(palette, 8.0))
         .into(),
 
-        TimerState::Focus { .. } => row![
-            semantic_dot(palette.focus_accent),
-            icons::lucide(level_icon, palette.text_muted, 14.0),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .into(),
-
-        TimerState::FlowExtension { .. } => {
-            if flow_nudge_active {
+        TimerState::Focus { .. } => icon_tooltip(
+            container(
                 row![
-                    semantic_dot(palette.flow_accent),
-                    text(s.bubble_flow_nudge_short)
-                        .size(11)
-                        .font(FONT_UI_SEMIBOLD)
-                        .color(palette.flow_accent),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .into()
-            } else {
-                row![
-                    semantic_dot(palette.flow_accent),
+                    semantic_dot(palette.focus_accent),
                     icons::lucide(level_icon, palette.text_muted, 14.0),
                 ]
                 .spacing(6)
-                .align_y(Alignment::Center)
+                .align_y(Alignment::Center),
+            )
+            .padding([0, 3]),
+            crate::i18n::lock_level_label(lang, current_level),
+            tooltip::Position::Right,
+            palette,
+        ),
+
+        TimerState::FlowExtension { .. } => {
+            if flow_nudge_active {
+                container(
+                    row![
+                        semantic_dot(palette.flow_accent),
+                        text(s.bubble_flow_nudge_short)
+                            .size(11)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(palette.flow_accent),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([0, 3])
                 .into()
+            } else {
+                icon_tooltip(
+                    container(
+                        row![
+                            semantic_dot(palette.flow_accent),
+                            icons::lucide(level_icon, palette.text_muted, 14.0),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([0, 3]),
+                    crate::i18n::lock_level_label(lang, current_level),
+                    tooltip::Position::Right,
+                    palette,
+                )
             }
         }
 
-        TimerState::CircuitBreaker { .. } => row![
-            semantic_dot(STRICT_WARNING_AMBER),
-            icons::lucide(level_icon, palette.text_muted, 14.0),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .into(),
+        TimerState::CircuitBreaker { .. } => icon_tooltip(
+            container(
+                row![
+                    semantic_dot(STRICT_WARNING_AMBER),
+                    icons::lucide(level_icon, palette.text_muted, 14.0),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([0, 3]),
+            crate::i18n::lock_level_label(lang, current_level),
+            tooltip::Position::Right,
+            palette,
+        ),
 
         TimerState::AwaitingDecision { next_break } => {
             let break_color = match next_break {
                 BreakKind::Short => palette.break_accent,
                 BreakKind::Long => palette.long_break_accent,
             };
-            row![
-                semantic_dot(break_color),
-                text(s.bubble_break_btn)
-                    .size(11)
-                    .font(FONT_UI_SEMIBOLD)
-                    .color(break_color),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center)
+            container(
+                row![
+                    semantic_dot(break_color),
+                    text(s.bubble_break_btn)
+                        .size(11)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(break_color),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .padding([0, 3])
             .into()
         }
 
@@ -434,36 +455,49 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                 palette.break_accent
             };
             if strict_reset_active {
-                row![
-                    semantic_dot(STRICT_WARNING_AMBER),
-                    text(s.bubble_strict_reset)
-                        .size(10)
-                        .font(FONT_UI_SEMIBOLD)
-                        .color(STRICT_WARNING_AMBER),
-                ]
-                .spacing(5)
-                .align_y(Alignment::Center)
+                container(
+                    row![
+                        semantic_dot(STRICT_WARNING_AMBER),
+                        text(s.bubble_strict_reset)
+                            .size(10)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(STRICT_WARNING_AMBER),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([0, 3])
                 .into()
             } else if strict_reminder_active {
-                row![
-                    semantic_dot(STRICT_WARNING_AMBER),
-                    icons::lucide(IconKind::Coffee, STRICT_WARNING_AMBER, 13.0),
-                    text(s.bubble_strict_reminder)
-                        .size(10.5)
-                        .font(FONT_UI_SEMIBOLD)
-                        .color(STRICT_WARNING_AMBER),
-                ]
-                .spacing(4)
-                .align_y(Alignment::Center)
+                container(
+                    row![
+                        semantic_dot(STRICT_WARNING_AMBER),
+                        icons::lucide(IconKind::Coffee, STRICT_WARNING_AMBER, 13.0),
+                        text(s.bubble_strict_reminder)
+                            .size(10.5)
+                            .font(FONT_UI_SEMIBOLD)
+                            .color(STRICT_WARNING_AMBER),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .padding([0, 3])
                 .into()
             } else {
-                row![
-                    semantic_dot(break_color),
-                    icons::lucide(IconKind::Coffee, break_color, 14.0),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center)
-                .into()
+                icon_tooltip(
+                    container(
+                        row![
+                            semantic_dot(break_color),
+                            icons::lucide(IconKind::Coffee, break_color, 14.0),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([0, 3]),
+                    s.bubble_break_btn,
+                    tooltip::Position::Right,
+                    palette,
+                )
             }
         }
     };
@@ -527,49 +561,57 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
         .align_x(Alignment::Center)
         .align_y(Alignment::Center);
 
-    // --- 3. Zona Derecha (110 px exactos: 6 | 32 | 4 | 16 | 4 | 48) ---
+    // --- 3. Zona Derecha (110 px exactos: 2 | 34 | 4 | 20 | 4 | 46) ---
     let advance_widget: Element<'a, Message> = match state {
         TimerState::Idle => {
             let play_bg = palette.focus_accent;
             let play_fg = contrast_fg(play_bg);
-            button(
-                container(
-                    canvas(PlayTriangleCanvas { color: play_fg })
-                        .width(Length::Fixed(14.0))
-                        .height(Length::Fixed(14.0)),
-                )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Alignment::Center)
-                .align_y(Alignment::Center),
-            )
-            .width(Length::Fixed(30.0))
-            .height(Length::Fixed(30.0))
-            .padding(0)
-            .style(primary_button_style(palette, 15.0, Some(play_bg)))
-            .on_press(Message::StartSession)
-            .into()
-        }
-        TimerState::Focus { .. } => {
-            if hovered {
+            icon_tooltip(
                 button(
                     container(
-                        text("+5m")
-                            .size(10.5)
-                            .font(FONT_MONO_SEMIBOLD)
-                            .wrapping(text::Wrapping::None),
+                        canvas(PlayTriangleCanvas { color: play_fg })
+                            .width(Length::Fixed(14.0))
+                            .height(Length::Fixed(14.0)),
                     )
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .align_x(Alignment::Center)
                     .align_y(Alignment::Center),
                 )
-                .width(Length::Fixed(SUBSLOT_ADVANCE_WIDTH))
-                .height(Length::Fixed(24.0))
+                .width(Length::Fixed(30.0))
+                .height(Length::Fixed(30.0))
                 .padding(0)
-                .style(pill_cta_button_style(palette, 6.0))
-                .on_press(Message::ExtendFiveMinutes)
-                .into()
+                .style(primary_button_style(palette, 15.0, Some(play_bg)))
+                .on_press(Message::StartSession),
+                s.bubble_start_tip,
+                tooltip::Position::Left,
+                palette,
+            )
+        }
+        TimerState::Focus { .. } => {
+            if hovered {
+                icon_tooltip(
+                    button(
+                        container(
+                            text("+5m")
+                                .size(10.5)
+                                .font(FONT_MONO_SEMIBOLD)
+                                .wrapping(text::Wrapping::None),
+                        )
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .align_x(Alignment::Center)
+                        .align_y(Alignment::Center),
+                    )
+                    .width(Length::Fixed(SUBSLOT_ADVANCE_WIDTH))
+                    .height(Length::Fixed(22.0))
+                    .padding(0)
+                    .style(pill_cta_button_style(palette, 6.0))
+                    .on_press(Message::ExtendFiveMinutes),
+                    s.bubble_extend_tip,
+                    tooltip::Position::Left,
+                    palette,
+                )
             } else {
                 Space::new(Length::Fixed(SUBSLOT_ADVANCE_WIDTH), Length::Fixed(30.0)).into()
             }
@@ -604,20 +646,20 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
 
     let stop_widget: Element<'a, Message> = match state {
         TimerState::Idle => {
-            Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(24.0)).into()
+            Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(22.0)).into()
         }
         TimerState::Focus { .. } | TimerState::CircuitBreaker { .. } => {
             if hovered {
                 stop_square_button(s, palette)
             } else {
-                Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(24.0)).into()
+                Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(22.0)).into()
             }
         }
         TimerState::FlowExtension { .. } => {
             if flow_nudge_active || hovered {
                 stop_square_button(s, palette)
             } else {
-                Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(24.0)).into()
+                Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(22.0)).into()
             }
         }
         TimerState::AwaitingDecision { .. } => stop_square_button(s, palette),
@@ -625,7 +667,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
             if hovered {
                 skip_break_button(s, palette)
             } else {
-                Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(24.0)).into()
+                Space::new(Length::Fixed(SUBSLOT_STOP_WIDTH), Length::Fixed(22.0)).into()
             }
         }
     };
@@ -650,7 +692,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
             .align_y(Alignment::Center),
         )
         .width(Length::Fixed(SUBSLOT_UTILITY_WIDTH))
-        .height(Length::Fixed(24.0))
+        .height(Length::Fixed(22.0))
         .padding(0)
         .style(pill_cta_button_style(palette, 6.0))
         .on_press(Message::ContinueFlow)
@@ -676,7 +718,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                 .align_y(Alignment::Center)
                 .into()
             } else {
-                Space::new(Length::Fixed(SUBSLOT_UTILITY_WIDTH), Length::Fixed(24.0)).into()
+                Space::new(Length::Fixed(SUBSLOT_UTILITY_WIDTH), Length::Fixed(22.0)).into()
             }
         }
     };
@@ -712,7 +754,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
     .padding([0, PILL_SIDE_PADDING as u16])
     .align_y(Alignment::Center);
 
-    // --- Barra inferior HorizonBar (superpuesta abajo en Stack para centrar Row en 52 px) ---
+    // --- Barra inferior HorizonBar (insertada dentro del borde exterior para no pisarlo) ---
     let bottom_bar: Element<'a, Message> = match state {
         TimerState::Idle => Space::new(Length::Fill, Length::Shrink).into(),
         TimerState::AwaitingDecision { next_break } => {
@@ -720,7 +762,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                 BreakKind::Short => HorizonPhase::ShortBreak,
                 BreakKind::Long => HorizonPhase::LongBreak,
             };
-            HorizonBar::view(1.0, phase, palette)
+            HorizonBar::view_with_inset(1.0, phase, palette, border_width)
         }
         _ => {
             let phase = if strict_amber_active {
@@ -739,7 +781,7 @@ fn pill_grid_layout<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element
                     TimerState::LongBreak { .. } => HorizonPhase::LongBreak,
                 }
             };
-            HorizonBar::view(app.timer.progress_ratio(), phase, palette)
+            HorizonBar::view_with_inset(app.timer.progress_ratio(), phase, palette, border_width)
         }
     };
 

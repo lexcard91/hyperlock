@@ -39,13 +39,13 @@ use crate::i18n::{
 };
 use crate::mqtt::MqttConnectionState;
 use crate::theme::{
-    badge_button_style, capsule_style, contrast_fg, ghost_button_style, hairline_divider_style,
-    header_icon_button_style, minimal_switch_button_style, minimal_switch_knob_style,
-    neutral_primary_button_style, outline_button_style, primary_button_style,
-    resolve_palette_preview_colors, rgb8, segmented_pill_style, shadcn_card_style,
-    shadcn_input_style, sidebar_nav_button_style, solid_shell_style, thin_scrollable_style,
-    tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI, FONT_UI_MEDIUM, FONT_UI_SEMIBOLD,
-    STRICT_WARNING_AMBER,
+    badge_button_style, blend_opaque, capsule_style, contrast_fg, ghost_button_style,
+    hairline_divider_style, header_icon_button_style, minimal_switch_button_style,
+    minimal_switch_knob_style, neutral_primary_button_style, outline_button_style,
+    primary_button_style, resolve_palette_preview_colors, rgb8, segmented_pill_style,
+    shadcn_card_style, shadcn_input_style, sidebar_nav_button_style, solid_shell_style,
+    thin_scrollable_style, tooltip_box_style, ThemePalette, FONT_MONO_SEMIBOLD, FONT_UI,
+    FONT_UI_MEDIUM, FONT_UI_SEMIBOLD, STRICT_WARNING_AMBER,
 };
 use crate::ui::icons::{self, IconKind};
 use crate::updater::{UpdateStatus, REPO_SLUG};
@@ -407,10 +407,7 @@ fn sidebar_update_callout<'a>(
                     text_color: Some(palette.text_primary),
                     background: Some(Background::Color(palette.card_bg)),
                     border: Border {
-                        color: Color {
-                            a: 0.55,
-                            ..palette.focus_accent
-                        },
+                        color: blend_opaque(palette.focus_accent, palette.border, 0.55),
                         width: 1.0,
                         radius: 8.0.into(),
                     },
@@ -3040,7 +3037,7 @@ fn notice_banner_style(
         text_color: Some(palette.text_primary),
         background: Some(Background::Color(palette.card_bg)),
         border: Border {
-            color: Color { a: 0.55, ..accent },
+            color: blend_opaque(accent, palette.border, 0.55),
             width: 1.0,
             radius: 10.0.into(),
         },

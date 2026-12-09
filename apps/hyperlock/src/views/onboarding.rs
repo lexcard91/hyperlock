@@ -511,7 +511,7 @@ fn step_focus_cycle<'a>(
                 .size(13)
                 .font(FONT_UI)
                 .color(palette.text_primary),
-            HorizonBar::view(progress, phase, palette),
+            HorizonBar::view_with_inset(progress, phase, palette, 1.0),
         ]
         .spacing(14),
     )
@@ -930,10 +930,15 @@ fn pill_visual_replica<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Elem
     .padding([0, PILL_SIDE_PADDING as u16])
     .align_y(Alignment::Center);
 
-    let horizon_layer = container(HorizonBar::view(0.62, HorizonPhase::Focus, palette))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_y(Alignment::End);
+    let horizon_layer = container(HorizonBar::view_with_inset(
+        0.62,
+        HorizonPhase::Focus,
+        palette,
+        1.0,
+    ))
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_y(Alignment::End);
 
     let bg_layer = container(Space::new(Length::Fill, Length::Fill))
         .width(Length::Fill)
