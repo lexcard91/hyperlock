@@ -347,7 +347,14 @@ fn init_global_hotkey(initial_cfg: &AppConfig) -> (Option<GlobalHotKeyManager>, 
     let hotkey = initial_cfg
         .brain_dump_hotkey
         .parse::<HotKey>()
-        .unwrap_or_else(|_| HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space));
+        .unwrap_or_else(|_| {
+            let mods = if cfg!(target_os = "macos") {
+                Modifiers::SUPER | Modifiers::SHIFT
+            } else {
+                Modifiers::CONTROL | Modifiers::SHIFT
+            };
+            HotKey::new(Some(mods), Code::Space)
+        });
 
     if let Err(err) = manager.register(hotkey) {
         eprintln!("hyperlock: unable to register brain dump hotkey: {err}");

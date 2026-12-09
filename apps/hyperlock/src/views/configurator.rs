@@ -188,10 +188,21 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
                     .font(FONT_UI_MEDIUM)
                     .color(palette.text_primary)
                     .width(Length::Fill),
-                button(text(s.wn_view_btn).size(11.5).font(FONT_UI_SEMIBOLD))
-                    .padding([5, 11])
-                    .style(neutral_primary_button_style(palette, 6.0))
-                    .on_press(Message::OpenWhatsNew),
+                button(
+                    row![
+                        text(s.wn_view_btn)
+                            .size(11.5)
+                            .line_height(text::LineHeight::Absolute(15.0.into()))
+                            .font(FONT_UI_SEMIBOLD)
+                            .align_y(Vertical::Center),
+                        icons::lucide(IconKind::ExternalLink, palette.accent_fg, 12.0),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .padding([5, 11])
+                .style(neutral_primary_button_style(palette, 6.0))
+                .on_press(Message::OpenWhatsNew),
                 tooltip(
                     button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
                         .width(Length::Fixed(24.0))

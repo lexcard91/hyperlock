@@ -121,10 +121,12 @@ pub fn resolve_palette_preview_colors(
             let (pr, pg, pb) = custom.resolve_paused_rgb();
             let (flr, flg, flb) = custom.resolve_flow_rgb();
             let short_break = rgb8(br, bg, bb);
-            let long_break = Color {
-                a: 0.65,
-                ..short_break
+            let surface_ref = if is_dark {
+                rgb8(24, 24, 27)
+            } else {
+                rgb8(255, 255, 255)
             };
+            let long_break = blend_opaque(short_break, surface_ref, 0.72);
             let _ = (pr, pg, pb);
             (
                 rgb8(fr, fg, fb),
@@ -933,10 +935,7 @@ pub fn shadcn_input_style(
             icon: palette.text_muted,
             placeholder: palette.text_muted,
             value: palette.text_primary,
-            selection: Color {
-                a: 0.24,
-                ..palette.focus_accent
-            },
+            selection: blend_opaque(palette.focus_accent, bg, 0.28),
         }
     }
 }
@@ -1198,6 +1197,59 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn all_state_palettes_and_input_selection_are_fully_opaque() {
+        let custom = CustomStateColors::default();
+        let palettes = [
+            StatePalette::Standard,
+            StatePalette::Heatmap,
+            StatePalette::TrafficLight,
+            StatePalette::Monochrome,
+            StatePalette::Rainbow,
+            StatePalette::Custom,
+        ];
+        for state_palette in palettes {
+            for is_dark in [true, false] {
+                let (focus, short_brk, long_brk, flow) =
+                    resolve_palette_preview_colors(state_palette, is_dark, &custom);
+                for (name, c) in [
+                    ("focus", focus),
+                    ("short_break", short_brk),
+                    ("long_break", long_brk),
+                    ("flow", flow),
+                ] {
+                    assert!(
+                        (c.a - 1.0).abs() < f32::EPSILON,
+                        "{state_palette:?} dark={is_dark} {name} alpha={} != 1.0",
+                        c.a
+                    );
+                }
+            }
+        }
+
+        for family in [
+            ThemeFamily::Neutral,
+            ThemeFamily::Paper,
+            ThemeFamily::Nord,
+            ThemeFamily::Midnight,
+        ] {
+            for is_dark in [true, false] {
+                let p = ThemePalette::resolve_for_family(
+                    family,
+                    is_dark,
+                    StatePalette::Standard,
+                    &custom,
+                );
+                let style = shadcn_input_style(p)(&Theme::Dark, text_input::Status::Focused);
+                assert!(
+                    (style.selection.a - 1.0).abs() < f32::EPSILON,
+                    "{family:?} dark={is_dark} input selection alpha={} != 1.0",
+                    style.selection.a
+                );
             }
         }
     }
