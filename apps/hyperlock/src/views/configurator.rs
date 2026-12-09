@@ -35,7 +35,7 @@ use crate::i18n::{
     fmt_quota_status_daily, fmt_quota_status_earned, fmt_ratchet_l2_prompt, fmt_ratchet_l2_wait,
     fmt_ratchet_l3_pending_body, fmt_rule_active_pass_btn, fmt_rule_count_summary,
     fmt_rule_open_pass_btn, fmt_sidebar_downloading, fmt_sidebar_ready, fmt_sidebar_version,
-    strings, Lang,
+    fmt_whats_new_banner, strings, Lang,
 };
 use crate::mqtt::MqttConnectionState;
 use crate::theme::{
@@ -161,17 +161,67 @@ pub fn view<'a>(app: &'a HyperlockApp, window_id: window::Id) -> Element<'a, Mes
         ConfigTab::About => about_tab(app, palette),
     };
 
-    let right_panel = scrollable(
-        container(panel_content)
-            .width(Length::Fill)
-            .padding([14, 18]),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .direction(scrollable::Direction::Vertical(
-        scrollable::Scrollbar::new().width(4).scroller_width(4),
-    ))
-    .style(thin_scrollable_style(palette));
+    let right_inner: Element<'a, Message> = if app.has_unseen_update {
+        let btn_fg = contrast_fg(palette.focus_accent);
+        let whats_new_banner = container(
+            row![
+                icons::lucide(IconKind::Info, palette.focus_accent, 14.0),
+                text(fmt_whats_new_banner(lang, env!("CARGO_PKG_VERSION")))
+                    .size(12.5)
+                    .font(FONT_UI_SEMIBOLD)
+                    .color(palette.text_primary)
+                    .width(Length::Fill),
+                button(
+                    text(s.wn_view_btn)
+                        .size(11.5)
+                        .font(FONT_UI_SEMIBOLD)
+                        .color(btn_fg),
+                )
+                .padding([5, 10])
+                .style(primary_button_style(
+                    palette,
+                    6.0,
+                    Some(palette.focus_accent),
+                ))
+                .on_press(Message::OpenWhatsNew),
+                tooltip(
+                    button(icons::lucide(IconKind::X, palette.text_muted, 13.0))
+                        .width(Length::Fixed(24.0))
+                        .height(Length::Fixed(24.0))
+                        .padding(5)
+                        .style(header_icon_button_style(palette, false))
+                        .on_press(Message::DismissWhatsNewBanner),
+                    container(
+                        text(s.wn_dismiss_tip)
+                            .size(11)
+                            .font(FONT_UI)
+                            .color(palette.text_primary),
+                    )
+                    .padding([5, 8])
+                    .style(tooltip_box_style(palette)),
+                    tooltip::Position::Left,
+                )
+                .gap(6),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([9, 12])
+        .style(notice_banner_style(palette, palette.focus_accent));
+
+        column![whats_new_banner, panel_content].spacing(12).into()
+    } else {
+        panel_content
+    };
+
+    let right_panel = scrollable(container(right_inner).width(Length::Fill).padding([14, 18]))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new().width(4).scroller_width(4),
+        ))
+        .style(thin_scrollable_style(palette));
 
     let main_split = row![sidebar, vertical_sep, right_panel]
         .width(Length::Fill)
@@ -4492,9 +4542,53 @@ fn about_tab<'a>(app: &'a HyperlockApp, palette: ThemePalette) -> Element<'a, Me
     .padding([12, 12])
     .style(shadcn_card_style(palette, 10.0));
 
+    let guide_card = container(
+        column![
+            text(s.about_help_title)
+                .size(13)
+                .font(FONT_UI_SEMIBOLD)
+                .color(palette.text_primary),
+            text(s.about_help_desc)
+                .size(11)
+                .font(FONT_UI)
+                .color(palette.text_muted),
+            row![
+                button(
+                    row![
+                        icons::lucide(IconKind::ExternalLink, palette.text_primary, 12.0),
+                        text(s.about_whats_new_btn).size(12).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenWhatsNew),
+                button(
+                    row![
+                        icons::lucide(IconKind::RefreshCw, palette.text_muted, 12.0),
+                        text(s.about_replay_guide_btn).size(12).font(FONT_UI_MEDIUM),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(outline_button_style(palette, false))
+                .on_press(Message::OpenOnboardingReplay),
+            ]
+            .spacing(8)
+            .wrap(),
+        ]
+        .spacing(7),
+    )
+    .width(Length::Fill)
+    .padding([12, 12])
+    .style(shadcn_card_style(palette, 10.0));
+
     column![
         section_heading(s.sec_about, palette),
         identity_card,
+        guide_card,
         updates_card,
         feedback_card,
         paths_card,

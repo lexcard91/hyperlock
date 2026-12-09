@@ -25,7 +25,7 @@ use crate::blocking_ui::{format_pass_countdown_mm_ss, TrayQuotaPassItem};
 use crate::i18n::{fmt_tray_end_pass, fmt_tray_start_pass, strings, Lang};
 use crate::subscriptions::{
     TRAY_ID_BRAIN_DUMP, TRAY_ID_OPEN_CONFIGURATOR, TRAY_ID_QUIT, TRAY_ID_TOGGLE_BUBBLE,
-    TRAY_PREFIX_END_PASS, TRAY_PREFIX_START_PASS,
+    TRAY_ID_WHATS_NEW, TRAY_PREFIX_END_PASS, TRAY_PREFIX_START_PASS,
 };
 use crate::theme::{FONT_UI, JETBRAINS_MONO_BYTES};
 
@@ -56,6 +56,7 @@ pub struct TrayMenuHandles {
     pub menu: Menu,
     pub bubble: MenuItem,
     pub configurator: MenuItem,
+    pub whats_new: MenuItem,
     pub braindump: MenuItem,
     pub quit: MenuItem,
     dynamic_sep: std::sync::Arc<std::sync::Mutex<Option<PredefinedMenuItem>>>,
@@ -68,6 +69,7 @@ impl TrayMenuHandles {
         let s = strings(lang);
         self.bubble.set_text(s.tray_toggle_bubble);
         self.configurator.set_text(s.tray_configurator);
+        self.whats_new.set_text(s.tray_whats_new);
         self.braindump.set_text(s.tray_braindump);
         self.quit.set_text(s.tray_quit);
     }
@@ -83,12 +85,12 @@ impl TrayMenuHandles {
                 }
                 if !items.is_empty() {
                     let sep = PredefinedMenuItem::separator();
-                    let _ = self.menu.insert(&sep, 3);
+                    let _ = self.menu.insert(&sep, 4);
                     *sep_guard = Some(sep);
                     for (idx, item) in items.iter().enumerate() {
                         let (id, label, enabled) = format_tray_quota_item_parts(lang, item);
                         let menu_item = MenuItem::with_id(id, label, enabled, None);
-                        let _ = self.menu.insert(&menu_item, 4 + idx);
+                        let _ = self.menu.insert(&menu_item, 5 + idx);
                         guard.push(menu_item);
                     }
                 }
@@ -141,11 +143,10 @@ fn main() -> iced::Result {
 
     // Configure resident accessory policy before starting tray/daemon (hides Dock icon on macOS).
     let _ = default_platform_provider().configure_resident_app();
-    let initial_lang = AppConfig::load_or_init()
-        .map(|cfg| Lang::resolve(cfg.language))
-        .unwrap_or_else(|_| Lang::resolve(Default::default()));
+    let initial_cfg = AppConfig::load_existing_or_default_readonly();
+    let initial_lang = Lang::resolve(initial_cfg.language);
     let (_tray_icon, tray_handles) = init_tray_icon(initial_lang);
-    let (hotkey_manager, registered_hotkey) = init_global_hotkey();
+    let (hotkey_manager, registered_hotkey) = init_global_hotkey(&initial_cfg);
 
     iced::daemon(
         HyperlockApp::title,
@@ -192,12 +193,14 @@ fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
     let item_bubble = MenuItem::with_id(TRAY_ID_TOGGLE_BUBBLE, s.tray_toggle_bubble, true, None);
     let item_configurator =
         MenuItem::with_id(TRAY_ID_OPEN_CONFIGURATOR, s.tray_configurator, true, None);
+    let item_whats_new = MenuItem::with_id(TRAY_ID_WHATS_NEW, s.tray_whats_new, true, None);
     let item_braindump = MenuItem::with_id(TRAY_ID_BRAIN_DUMP, s.tray_braindump, true, None);
     let item_quit = MenuItem::with_id(TRAY_ID_QUIT, s.tray_quit, true, None);
 
     let _ = menu.append_items(&[
         &item_bubble,
         &item_configurator,
+        &item_whats_new,
         &item_braindump,
         &item_quit,
     ]);
@@ -206,6 +209,7 @@ fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
         menu: menu.clone(),
         bubble: item_bubble,
         configurator: item_configurator,
+        whats_new: item_whats_new,
         braindump: item_braindump,
         quit: item_quit,
         dynamic_sep: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -223,11 +227,13 @@ fn build_linux_tray_menu(lang: Lang, quota_items: &[TrayQuotaPassItem]) -> Menu 
     let item_bubble = MenuItem::with_id(TRAY_ID_TOGGLE_BUBBLE, s.tray_toggle_bubble, true, None);
     let item_configurator =
         MenuItem::with_id(TRAY_ID_OPEN_CONFIGURATOR, s.tray_configurator, true, None);
+    let item_whats_new = MenuItem::with_id(TRAY_ID_WHATS_NEW, s.tray_whats_new, true, None);
     let item_braindump = MenuItem::with_id(TRAY_ID_BRAIN_DUMP, s.tray_braindump, true, None);
     let item_quit = MenuItem::with_id(TRAY_ID_QUIT, s.tray_quit, true, None);
 
     let _ = menu.append(&item_bubble);
     let _ = menu.append(&item_configurator);
+    let _ = menu.append(&item_whats_new);
     let _ = menu.append(&item_braindump);
     if !quota_items.is_empty() {
         let _ = menu.append(&PredefinedMenuItem::separator());
@@ -312,7 +318,7 @@ fn init_tray_icon(lang: Lang) -> (Option<TrayIcon>, Option<TrayMenuHandles>) {
     (None, handles)
 }
 
-fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
+fn init_global_hotkey(initial_cfg: &AppConfig) -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
     if !default_platform_provider().supports_global_hotkeys() {
         eprintln!("hyperlock: global hotkeys unavailable in current display session");
         diagnostics::log_diagnostic(
@@ -331,10 +337,10 @@ fn init_global_hotkey() -> (Option<GlobalHotKeyManager>, Option<HotKey>) {
         }
     };
 
-    let hotkey = AppConfig::load_or_init()
-        .ok()
-        .and_then(|cfg| cfg.brain_dump_hotkey.parse::<HotKey>().ok())
-        .unwrap_or_else(|| HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space));
+    let hotkey = initial_cfg
+        .brain_dump_hotkey
+        .parse::<HotKey>()
+        .unwrap_or_else(|_| HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space));
 
     if let Err(err) = manager.register(hotkey) {
         eprintln!("hyperlock: unable to register brain dump hotkey: {err}");

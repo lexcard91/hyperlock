@@ -423,6 +423,12 @@ pub enum StrictBreakBehavior {
     GentleReminder,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartupState {
+    pub show_onboarding: bool,
+    pub has_unseen_update: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -471,6 +477,10 @@ pub struct AppConfig {
     pub state_palette: StatePalette,
     pub custom_state_colors: CustomStateColors,
     pub integrations: IntegrationsConfig,
+    #[serde(default = "default_true")]
+    pub onboarding_completed: bool,
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
     #[serde(default)]
     pub blocked_domains: Vec<String>,
     #[serde(default)]
@@ -514,6 +524,8 @@ impl Default for AppConfig {
             state_palette: StatePalette::Standard,
             custom_state_colors: CustomStateColors::default(),
             integrations: IntegrationsConfig::default(),
+            onboarding_completed: true,
+            last_seen_version: None,
             blocked_domains: Vec::new(),
             blocked_apps: Vec::new(),
             block_rules: Vec::new(),
@@ -601,6 +613,10 @@ impl AppConfig {
         self.integrations.mqtt.discovery_prefix =
             self.integrations.mqtt.effective_discovery_prefix();
         self.integrations.mqtt.device_id = self.integrations.mqtt.effective_device_id();
+        self.last_seen_version = self
+            .last_seen_version
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
         self.block_rules = self
             .block_rules
             .into_iter()
@@ -679,6 +695,30 @@ impl AppConfig {
         }
     }
 
+    pub fn evaluate_startup_state(&self, current_version: &str) -> StartupState {
+        if !self.onboarding_completed {
+            StartupState {
+                show_onboarding: true,
+                has_unseen_update: false,
+            }
+        } else {
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: self.last_seen_version.as_deref() != Some(current_version),
+            }
+        }
+    }
+
+    pub fn load_existing_or_default_readonly() -> Self {
+        let Ok(path) = default_config_path() else {
+            return Self::default();
+        };
+        if !path.exists() {
+            return Self::default();
+        }
+        Self::load_from_path(&path).unwrap_or_default()
+    }
+
     pub fn load_or_init() -> Result<Self, ConfigError> {
         let path = default_config_path()?;
         Self::load_from_path(&path)
@@ -687,6 +727,13 @@ impl AppConfig {
     pub fn load_or_init_with_prune_flag() -> Result<(Self, bool), ConfigError> {
         let path = default_config_path()?;
         Self::load_from_path_with_prune_flag(&path)
+    }
+
+    pub fn load_or_init_for_version(
+        current_version: &str,
+    ) -> Result<(Self, bool, StartupState), ConfigError> {
+        let path = default_config_path()?;
+        Self::load_from_path_for_version(&path, current_version)
     }
 
     pub fn save(&self) -> Result<(), ConfigError> {
@@ -699,12 +746,23 @@ impl AppConfig {
     }
 
     pub fn load_from_path_with_prune_flag(path: &Path) -> Result<(Self, bool), ConfigError> {
+        Self::load_from_path_for_version(path, env!("CARGO_PKG_VERSION"))
+            .map(|(cfg, pruned, _)| (cfg, pruned))
+    }
+
+    pub fn load_from_path_for_version(
+        path: &Path,
+        current_version: &str,
+    ) -> Result<(Self, bool, StartupState), ConfigError> {
         if !path.exists() {
             let mut defaults = Self::default();
+            defaults.onboarding_completed = false;
+            defaults.last_seen_version = Some(current_version.to_string());
             defaults.migrate_legacy_blocks();
             let pruned = defaults.prune_redundant_manual_targets();
             defaults.save_to_path(path)?;
-            return Ok((defaults, pruned));
+            let startup = defaults.evaluate_startup_state(current_version);
+            return Ok((defaults, pruned, startup));
         }
         let raw = fs::read_to_string(path)?;
         let mut parsed: Self = toml::from_str(&raw)?;
@@ -715,7 +773,9 @@ impl AppConfig {
         }
         parsed.migrate_legacy_blocks();
         let pruned = parsed.prune_redundant_manual_targets();
-        Ok((parsed.normalized(), pruned))
+        let normalized = parsed.normalized();
+        let startup = normalized.evaluate_startup_state(current_version);
+        Ok((normalized, pruned, startup))
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), ConfigError> {
@@ -796,7 +856,11 @@ mod tests {
         let cfg_path = dir.join("nested").join("config.toml");
 
         let loaded = AppConfig::load_from_path(&cfg_path).expect("init default config");
-        let mut expected_default = AppConfig::default();
+        let mut expected_default = AppConfig {
+            onboarding_completed: false,
+            last_seen_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            ..AppConfig::default()
+        };
         expected_default.migrate_legacy_blocks();
         assert_eq!(loaded, expected_default);
         assert!(cfg_path.exists());
@@ -839,6 +903,8 @@ mod tests {
                 paused: "#F59E0B".to_string(),
             },
             integrations: IntegrationsConfig::default(),
+            onboarding_completed: true,
+            last_seen_version: Some("0.5.0".to_string()),
             blocked_domains: Vec::new(),
             blocked_apps: Vec::new(),
             block_rules: vec![default_focus_rule_with_targets(LockLevel::Level3, &[], &[])],
@@ -1439,6 +1505,123 @@ type = "always"
             AppConfig::load_from_path_with_prune_flag(&path).expect("reload clean config");
         assert!(!pruned_again);
         assert_eq!(reloaded.block_rules[0].domains, rule.domains);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_install_without_config_file_triggers_onboarding_without_update_banner() {
+        let dir = temp_test_dir("clean_install");
+        let path = dir.join("config.toml");
+        assert!(!path.exists());
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("clean install");
+        assert!(path.exists());
+        assert!(!cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version.as_deref(), Some("0.5.0"));
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: true,
+                has_unseen_update: false,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_v041_config_without_new_fields_migrates_onboarding_true_and_flags_update() {
+        let dir = temp_test_dir("legacy_v041_upgrade");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+focus_duration_mins = 45
+default_lock_level = 2
+"#,
+        )
+        .expect("write legacy v0.4.1 config");
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("load legacy v0.4.1");
+        assert!(cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version, None);
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: true,
+            }
+        );
+
+        // Startup detection must not auto-overwrite last_seen_version on disk.
+        let (_, _, second_boot) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("reload without dismiss");
+        assert_eq!(
+            second_boot,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: true,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normal_startup_with_same_version_shows_neither_onboarding_nor_update() {
+        let dir = temp_test_dir("normal_boot");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+onboarding_completed = true
+last_seen_version = "0.5.0"
+"#,
+        )
+        .expect("write normal config");
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("load normal config");
+        assert!(cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version.as_deref(), Some("0.5.0"));
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: false,
+            }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_from_0_4_1_to_0_5_0_skips_onboarding_and_shows_unseen_update() {
+        let dir = temp_test_dir("upgrade_041_to_050");
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            r#"
+onboarding_completed = true
+last_seen_version = "0.4.1"
+"#,
+        )
+        .expect("write 0.4.1 config");
+
+        let (cfg, _pruned, startup) =
+            AppConfig::load_from_path_for_version(&path, "0.5.0").expect("load 0.4.1 -> 0.5.0");
+        assert!(cfg.onboarding_completed);
+        assert_eq!(cfg.last_seen_version.as_deref(), Some("0.4.1"));
+        assert_eq!(
+            startup,
+            StartupState {
+                show_onboarding: false,
+                has_unseen_update: true,
+            }
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

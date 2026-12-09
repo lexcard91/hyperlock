@@ -153,33 +153,64 @@ fn settings_button<'a>(
         app.update_status,
         UpdateStatus::Available(_) | UpdateStatus::Downloaded { .. }
     );
+    let show_whats_new_dot = matches!(app.timer.state(), TimerState::Idle) && app.has_unseen_update;
 
-    icon_tooltip(
-        button(
-            container(icons::lucide(
-                IconKind::Settings,
-                if has_pending_update {
-                    palette.focus_accent
-                } else {
-                    palette.text_muted
+    let gear_icon = container(icons::lucide(
+        IconKind::Settings,
+        if has_pending_update {
+            palette.focus_accent
+        } else {
+            palette.text_muted
+        },
+        13.5,
+    ))
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .align_y(Alignment::Center);
+
+    let button_content: Element<'a, Message> = if show_whats_new_dot {
+        let dot = container(Space::new(Length::Fixed(5.0), Length::Fixed(5.0))).style(move |_| {
+            container::Style {
+                background: Some(Background::Color(palette.focus_accent)),
+                border: Border {
+                    color: palette.canvas_bg,
+                    width: 1.0,
+                    radius: 3.0.into(),
                 },
-                13.5,
-            ))
+                ..Default::default()
+            }
+        });
+        let dot_overlay = container(dot)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .align_y(Alignment::Center),
-        )
-        .width(Length::Fixed(UTILITY_ICON_WIDTH))
-        .height(Length::Fixed(UTILITY_ICON_WIDTH))
-        .padding(0)
-        .style(header_icon_button_style(palette, has_pending_update))
-        .on_press(Message::OpenConfigurator),
-        if has_pending_update {
-            s.bubble_settings_update_tip
-        } else {
-            s.bubble_settings_tip
-        },
+            .padding(2)
+            .align_x(Alignment::End)
+            .align_y(Alignment::Start);
+        stack![gear_icon, dot_overlay]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    } else {
+        gear_icon.into()
+    };
+
+    let tip = if has_pending_update {
+        s.bubble_settings_update_tip
+    } else if show_whats_new_dot {
+        s.bubble_settings_whats_new_tip
+    } else {
+        s.bubble_settings_tip
+    };
+
+    icon_tooltip(
+        button(button_content)
+            .width(Length::Fixed(UTILITY_ICON_WIDTH))
+            .height(Length::Fixed(UTILITY_ICON_WIDTH))
+            .padding(0)
+            .style(header_icon_button_style(palette, has_pending_update))
+            .on_press(Message::OpenConfigurator),
+        tip,
         tooltip::Position::Left,
         palette,
     )
@@ -881,8 +912,8 @@ fn icon_tooltip<'a>(
     .into()
 }
 
-struct PlayTriangleCanvas {
-    color: Color,
+pub(crate) struct PlayTriangleCanvas {
+    pub color: Color,
 }
 
 impl canvas::Program<Message> for PlayTriangleCanvas {

@@ -36,9 +36,11 @@ pub struct Strings {
     pub title_config: &'static str,
     pub title_friction: &'static str,
     pub title_braindump: &'static str,
+    pub title_onboarding: &'static str,
     // Tray menu
     pub tray_toggle_bubble: &'static str,
     pub tray_configurator: &'static str,
+    pub tray_whats_new: &'static str,
     pub tray_braindump: &'static str,
     pub tray_quit: &'static str,
     // Lock levels
@@ -58,6 +60,7 @@ pub struct Strings {
     pub bubble_unpin_tip: &'static str,
     pub bubble_settings_tip: &'static str,
     pub bubble_settings_update_tip: &'static str,
+    pub bubble_settings_whats_new_tip: &'static str,
     pub bubble_strict_reset: &'static str,
     pub bubble_strict_reminder: &'static str,
     pub bubble_flow_nudge_short: &'static str,
@@ -363,6 +366,57 @@ pub struct Strings {
     pub notif_cb_title: &'static str,
     pub notif_cb_body: &'static str,
     pub friction_stop_target: &'static str,
+    // What's New & Help / Guide
+    pub wn_view_btn: &'static str,
+    pub wn_dismiss_tip: &'static str,
+    pub about_help_title: &'static str,
+    pub about_help_desc: &'static str,
+    pub about_whats_new_btn: &'static str,
+    pub about_replay_guide_btn: &'static str,
+    // Onboarding 4-step tour
+    pub onb_header_title: &'static str,
+    pub onb_skip: &'static str,
+    pub onb_back: &'static str,
+    pub onb_next: &'static str,
+    pub onb_finish_first_run: &'static str,
+    pub onb_finish_replay: &'static str,
+    pub onb_s1_title: &'static str,
+    pub onb_s1_subtitle: &'static str,
+    pub onb_s1_pomodoro: &'static str,
+    pub onb_s1_flow: &'static str,
+    pub onb_s1_short_break: &'static str,
+    pub onb_s1_long_break: &'static str,
+    pub onb_s1_desc_pomodoro: &'static str,
+    pub onb_s1_desc_flow: &'static str,
+    pub onb_s1_desc_short_break: &'static str,
+    pub onb_s1_desc_long_break: &'static str,
+    pub onb_s1_no_pause_note: &'static str,
+    pub onb_s2_title: &'static str,
+    pub onb_s2_subtitle: &'static str,
+    pub onb_s2_c1_title: &'static str,
+    pub onb_s2_c1_desc: &'static str,
+    pub onb_s2_c2_title: &'static str,
+    pub onb_s2_c2_desc: &'static str,
+    pub onb_s2_c3_title: &'static str,
+    pub onb_s2_c3_desc: &'static str,
+    pub onb_s2_c4_title: &'static str,
+    pub onb_s3_title: &'static str,
+    pub onb_s3_subtitle: &'static str,
+    pub onb_s3_levels_line: &'static str,
+    pub onb_s3_cat_social: &'static str,
+    pub onb_s3_cat_streaming: &'static str,
+    pub onb_s3_cat_gaming: &'static str,
+    pub onb_s3_cat_news: &'static str,
+    pub onb_s3_btn_timer_only: &'static str,
+    pub onb_s3_hosts_notice: &'static str,
+    pub onb_s4_title: &'static str,
+    pub onb_s4_subtitle: &'static str,
+    pub onb_s4_b1_title: &'static str,
+    pub onb_s4_b1_desc: &'static str,
+    pub onb_s4_b2_title: &'static str,
+    pub onb_s4_b2_desc: &'static str,
+    pub onb_s4_b3_title: &'static str,
+    pub onb_s4_b3_desc: &'static str,
 }
 
 static STRINGS_ES: Strings = Strings {
@@ -370,8 +424,10 @@ static STRINGS_ES: Strings = Strings {
     title_config: "Hyperlock — Configuración",
     title_friction: "Hyperlock — Cortina de Fricción",
     title_braindump: "Hyperlock — Brain Dump",
+    title_onboarding: "Hyperlock — Guía de uso",
     tray_toggle_bubble: "Mostrar / Minimizar Focus Bubble",
     tray_configurator: "Configurar Hyperlock...",
+    tray_whats_new: "¿Qué hay de nuevo?",
     tray_braindump: "Captura Rápida (Brain Dump)",
     tray_quit: "Salir y Restaurar Bloqueos",
     lock_l1_tip: "Suave · 10s + motivo",
@@ -389,6 +445,7 @@ static STRINGS_ES: Strings = Strings {
     bubble_unpin_tip: "Desfijar",
     bubble_settings_tip: "Ajustes",
     bubble_settings_update_tip: "Ajustes · Actualización disponible",
+    bubble_settings_whats_new_tip: "Ajustes · Novedades de esta versión",
     bubble_strict_reset: "Descanso reiniciado",
     bubble_strict_reminder: "En descanso",
     bubble_flow_nudge_short: "¿Descanso?",
@@ -685,6 +742,55 @@ static STRINGS_ES: Strings = Strings {
     notif_cb_title: "Límite de Flow alcanzado",
     notif_cb_body: "Circuit Breaker activado. Es momento de descansar.",
     friction_stop_target: "Detener sesión",
+    wn_view_btn: "Ver novedades ↗",
+    wn_dismiss_tip: "Descartar",
+    about_help_title: "Guía y novedades",
+    about_help_desc: "Consulta qué cambió en esta versión o repasa el funcionamiento de Hyperlock.",
+    about_whats_new_btn: "¿Qué hay de nuevo?",
+    about_replay_guide_btn: "Repetir guía de uso",
+    onb_header_title: "Guía rápida de Hyperlock",
+    onb_skip: "Saltar",
+    onb_back: "Atrás",
+    onb_next: "Siguiente",
+    onb_finish_first_run: "Ir a la píldora",
+    onb_finish_replay: "Listo",
+    onb_s1_title: "El ciclo de enfoque sin interrupciones",
+    onb_s1_subtitle: "Hyperlock organiza tu trabajo en 4 estados para proteger tu concentración y evitar cortes bruscos si entras en hiperfoco.",
+    onb_s1_pomodoro: "Pomodoro",
+    onb_s1_flow: "Flow",
+    onb_s1_short_break: "Pausa corta",
+    onb_s1_long_break: "Pausa larga",
+    onb_s1_desc_pomodoro: "Bloque de enfoque con cuenta regresiva. No incluye botón de pausa para evitar salidas impulsivas; puedes extender o terminar si hace falta.",
+    onb_s1_desc_flow: "Cuando termina el Pomodoro, no te corta si estás en hiperfoco: puedes extender en Flow silenciosamente hasta que decidas descansar.",
+    onb_s1_desc_short_break: "Libera los bloqueos de enfoque por unos minutos para respirar y descansar la vista entre bloques.",
+    onb_s1_desc_long_break: "Pausa extendida automática tras completar 4 bloques de enfoque para recargar energía.",
+    onb_s1_no_pause_note: "Toca cualquier estado para ver cómo cambia el ciclo:",
+    onb_s2_title: "Anatomía de la píldora (320 × 52 px)",
+    onb_s2_subtitle: "La píldora flotante vive junto al área de notificaciones y mantiene siempre el mismo tamaño sin saltos.",
+    onb_s2_c1_title: "1. Izquierda — Estado y nivel",
+    onb_s2_c1_desc: "En reposo eliges Suave / Firme / Bóveda; en sesión muestra el color e ícono de la fase.",
+    onb_s2_c2_title: "2. Centro — Reloj y progreso",
+    onb_s2_c2_desc: "Clic alterna MM:SS; rueda ajusta duración. La barra inferior muestra el avance.",
+    onb_s2_c3_title: "3. Derecha — Controles",
+    onb_s2_c3_desc: "Iniciar bloque, extender a Flow (+5m / + Flow), o terminar / saltar descanso.",
+    onb_s2_c4_title: "4. Accesos y Captura rápida",
+    onb_s3_title: "¿Qué te distrae al trabajar?",
+    onb_s3_subtitle: "Opcional. Puedes usar Hyperlock solo como temporizador y activar bloqueos cuando quieras.",
+    onb_s3_levels_line: "Niveles: Suave (10s + motivo) · Firme (reto manual) · Bóveda (solo permitidos)",
+    onb_s3_cat_social: "Redes",
+    onb_s3_cat_streaming: "Video",
+    onb_s3_cat_gaming: "Juegos",
+    onb_s3_cat_news: "Noticias",
+    onb_s3_btn_timer_only: "Usar solo el temporizador",
+    onb_s3_hosts_notice: "Las apps de escritorio se bloquean de inmediato. Para bloquear sitios web, activa el helper local desde Bloqueos cuando estés listo.",
+    onb_s4_title: "Dónde encontrar todo",
+    onb_s4_subtitle: "Abre Configuración desde el icono de engrane en la píldora o desde el menú de la bandeja.",
+    onb_s4_b1_title: "Enfoque y Audio",
+    onb_s4_b1_desc: "Duraciones de Pomodoro/Flow/pausas, comportamiento al terminar y sonido de aviso.",
+    onb_s4_b2_title: "Bloqueos y Reglas",
+    onb_s4_b2_desc: "Listas propias, niveles Suave / Firme / Bóveda y modos como Siempre, Detox o Cupo.",
+    onb_s4_b3_title: "Personalización y Avanzado",
+    onb_s4_b3_desc: "Temas, atajos globales, Webhooks y MQTT (Home Assistant).",
 };
 
 static STRINGS_EN: Strings = Strings {
@@ -692,8 +798,10 @@ static STRINGS_EN: Strings = Strings {
     title_config: "Hyperlock — Settings",
     title_friction: "Hyperlock — Friction Curtain",
     title_braindump: "Hyperlock — Brain Dump",
+    title_onboarding: "Hyperlock — Quick Guide",
     tray_toggle_bubble: "Show / Hide Focus Bubble",
     tray_configurator: "Configure Hyperlock...",
+    tray_whats_new: "What's new?",
     tray_braindump: "Quick Capture (Brain Dump)",
     tray_quit: "Quit and Restore Blocks",
     lock_l1_tip: "Soft · 10s + reason",
@@ -711,6 +819,7 @@ static STRINGS_EN: Strings = Strings {
     bubble_unpin_tip: "Unpin",
     bubble_settings_tip: "Settings",
     bubble_settings_update_tip: "Settings · Update available",
+    bubble_settings_whats_new_tip: "Settings · What's new in this version",
     bubble_strict_reset: "Break reset",
     bubble_strict_reminder: "On break",
     bubble_flow_nudge_short: "Break?",
@@ -1007,6 +1116,55 @@ static STRINGS_EN: Strings = Strings {
     notif_cb_title: "Flow limit reached",
     notif_cb_body: "Circuit Breaker triggered. Time to take a break.",
     friction_stop_target: "End session",
+    wn_view_btn: "What's new ↗",
+    wn_dismiss_tip: "Dismiss",
+    about_help_title: "Guide & release notes",
+    about_help_desc: "Check what changed in this release or replay the interactive Hyperlock tour.",
+    about_whats_new_btn: "What's new?",
+    about_replay_guide_btn: "Replay user guide",
+    onb_header_title: "Hyperlock Quick Guide",
+    onb_skip: "Skip",
+    onb_back: "Back",
+    onb_next: "Next",
+    onb_finish_first_run: "Go to pill",
+    onb_finish_replay: "Done",
+    onb_s1_title: "The uninterrupted focus cycle",
+    onb_s1_subtitle: "Hyperlock structures work across 4 states to protect your focus and avoid jarring interruptions during hyperfocus.",
+    onb_s1_pomodoro: "Pomodoro",
+    onb_s1_flow: "Flow",
+    onb_s1_short_break: "Short break",
+    onb_s1_long_break: "Long break",
+    onb_s1_desc_pomodoro: "Timed focus block. Intentionally has no pause button to prevent impulsive exits; you can extend or end if truly needed.",
+    onb_s1_desc_flow: "When Pomodoro ends, it never cuts off hyperfocus: silently extend in Flow until you decide to rest.",
+    onb_s1_desc_short_break: "Releases focus blocks for a few minutes so you can breathe and rest your eyes between blocks.",
+    onb_s1_desc_long_break: "Extended break triggered automatically after 4 focus blocks to recharge properly.",
+    onb_s1_no_pause_note: "Click any state to preview how the cycle transitions:",
+    onb_s2_title: "Anatomy of the pill (320 × 52 px)",
+    onb_s2_subtitle: "The floating pill lives beside the notification area and keeps identical dimensions with zero layout jumps.",
+    onb_s2_c1_title: "1. Left — State & level",
+    onb_s2_c1_desc: "When idle, pick Soft / Firm / Vault; when active, shows the current phase color & icon.",
+    onb_s2_c2_title: "2. Center — Timer & progress",
+    onb_s2_c2_desc: "Click toggles MM:SS; scroll adjusts duration. The bottom bar tracks progress.",
+    onb_s2_c3_title: "3. Right — Session controls",
+    onb_s2_c3_desc: "Start a block, extend to Flow (+5m / + Flow), or stop / skip break.",
+    onb_s2_c4_title: "4. Shortcuts & Quick Capture",
+    onb_s3_title: "What distracts you while working?",
+    onb_s3_subtitle: "Optional. You can use Hyperlock just as a timer and enable blocking whenever you want.",
+    onb_s3_levels_line: "Levels: Soft (10s + reason) · Firm (manual challenge) · Vault (allowlist only)",
+    onb_s3_cat_social: "Social",
+    onb_s3_cat_streaming: "Video",
+    onb_s3_cat_gaming: "Gaming",
+    onb_s3_cat_news: "News",
+    onb_s3_btn_timer_only: "Use timer only",
+    onb_s3_hosts_notice: "Desktop apps block immediately. To block websites, enable the local helper from Blocking whenever you're ready.",
+    onb_s4_title: "Where to find everything",
+    onb_s4_subtitle: "Open Settings anytime from the gear icon on the pill or from the System Tray menu.",
+    onb_s4_b1_title: "Focus & Audio",
+    onb_s4_b1_desc: "Pomodoro/Flow/break durations, end-of-focus behavior, and completion chime.",
+    onb_s4_b2_title: "Blocking & Rules",
+    onb_s4_b2_desc: "Custom lists, Soft / Firm / Vault levels, and Always, Detox, or Quota modes.",
+    onb_s4_b3_title: "Customization & Advanced",
+    onb_s4_b3_desc: "Themes, global shortcuts, Webhooks, and MQTT (Home Assistant).",
 };
 
 pub fn lock_level_label(lang: Lang, level: hyperlock_core::LockLevel) -> &'static str {
@@ -1501,6 +1659,48 @@ pub fn fmt_target_batch_parts(
     parts.join(" · ")
 }
 
+pub fn fmt_whats_new_banner(lang: Lang, version: &str) -> String {
+    let clean = version.trim().trim_start_matches(['v', 'V']);
+    match lang {
+        Lang::Es => format!("Actualizaste a Hyperlock v{clean}"),
+        Lang::En => format!("You updated to Hyperlock v{clean}"),
+    }
+}
+
+pub fn fmt_onb_step_progress(step: usize, total: usize) -> String {
+    format!("{step} / {total}")
+}
+
+pub fn fmt_onb_s2_c4_desc(lang: Lang, hotkey: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Pin y Ajustes en reposo, System Tray, y atajo {hotkey} para capturar ideas sin salir del flujo."
+        ),
+        Lang::En => format!(
+            "Pin & Settings when idle, System Tray, plus {hotkey} to capture ideas without leaving flow."
+        ),
+    }
+}
+
+pub fn fmt_onb_s3_btn_protect(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Es => {
+            if count == 1 {
+                "Siguiente (proteger 1 categoría)".to_string()
+            } else {
+                format!("Siguiente (proteger {count} categorías)")
+            }
+        }
+        Lang::En => {
+            if count == 1 {
+                "Next (protect 1 category)".to_string()
+            } else {
+                format!("Next (protect {count} categories)")
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1513,5 +1713,21 @@ mod tests {
         assert_eq!(en.tab_appearance, "Appearance");
         assert_eq!(es.tray_quit, "Salir y Restaurar Bloqueos");
         assert_eq!(en.tray_quit, "Quit and Restore Blocks");
+        assert_eq!(
+            fmt_whats_new_banner(Lang::Es, "0.5.0"),
+            "Actualizaste a Hyperlock v0.5.0"
+        );
+        assert_eq!(
+            fmt_whats_new_banner(Lang::En, "0.5.0"),
+            "You updated to Hyperlock v0.5.0"
+        );
+        assert_eq!(
+            fmt_onb_s3_btn_protect(Lang::Es, 2),
+            "Siguiente (proteger 2 categorías)"
+        );
+        assert_eq!(
+            fmt_onb_s3_btn_protect(Lang::En, 1),
+            "Next (protect 1 category)"
+        );
     }
 }

@@ -66,7 +66,8 @@ hyperlock/
 │   │           ├── transitions.rs      # Universal incoming-state glow engine (30 fps on-demand 1600 ms StateChange, 3600 ms DoublePulse, EventPulse; exponential full-bleed bottom stops)
 │   │           ├── configurator.rs     # Side-nav Settings window (640x500, 164px sidebar)
 │   │           ├── friction.rs         # Friction Curtain (640x420, Levels 1, 2 & 3)
-│   │           └── braindump.rs        # Floating quick-capture pill (480x64)
+│   │           ├── braindump.rs        # Floating quick-capture pill (480x64)
+│   │           └── onboarding.rs       # 4-step Guided Tour & optional blocking window (580x520)
 │   └── hyperlock-helper/               # Windows Service + privileged CLI for hosts management
 │       ├── Cargo.toml
 │       └── src/
@@ -134,23 +135,27 @@ hyperlock/
      - **Blocking:** Top **Web Blocker Service (UAC-free)** status card (`Active` / `Stopped` / `Not installed`) with single-UAC install/uninstall (`ShellExecuteExW`); `Blocked (L1/L2)` | `Allowed (L3)` mode selector; **Open apps now** card (background `list_open_windows()` refresh + one-click `+ Block`/`+ Allow`); **Quick packs** (*Social media*, *Video & streaming*, *News*, *Games*); **Import / Export** `.txt`/`.csv` via native `rfd` dialog; manual add bar (`Web | App`) and removable rule badges.
      - **Appearance:** Live **Language** segmented switcher (`System` | `Español` | `English`) with immediate cross-window + tray menu refresh, 6 theme swatches (`System`, `Light`, `Paper` / `Nord`, `Midnight`, `Dark`), full-width vertical **State colors** card (`Standard`, `Heatmap`, `Monochrome`, `Custom` + 4 hex rows with 6 Tailwind swatches), 2×3 `AnchorPreviewCanvas` 6-point magnetic screen anchor grid (`TopLeft`, `TopCenter`, `TopRight`, `BottomLeft`, `BottomCenter`, `BottomRight`, plus a discrete `"Free position"` badge when dragged off-anchor, smoothly animating clicks onto the bubble's active monitor), **"Magnetic edge snap"** toggle (`magnetic_snap`), **"Keep always on top at startup"** toggle (`always_on_top_by_default`), **"Transition animations"** toggle (`transition_animations_enabled`), and global Brain Dump hotkey capture/editor.
      - **Integrations:** Independent opt-in cards for **Outgoing Webhooks (HTTP POST)** (URL validation, masked Bearer token, event checkboxes, 3s timeout, inline test button) and **MQTT (Home Assistant / IoT)** (live status pill, broker host sanitization, port, TLS switch, masked credentials, `base_topic`/`discovery_prefix`/`device_id`, HA Auto-Discovery sensors & action buttons, connection test button).
-     - **About:** Pre-scaled logo (`OUT_DIR/about_icon_80.rgba` via `FilterQuality::Bicubic`, rendered `40 × 40`), current version (`CARGO_PKG_VERSION`), license/target, **Feedback & diagnostics** card (*Report issue / Feedback* pre-filled GitHub Issue + *Copy diagnostics*), OS explorer shortcuts (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`, `hyperlock.log`), and automatic GitHub Releases updater (checking on startup + every 4 h via `/releases/latest`, `/releases?per_page=5`, and web `expanded_assets` fallback using `ureq`, desktop notifications, and **Download & install** launching the OS installer cleanly).
+     - **About:** Pre-scaled logo (`OUT_DIR/about_icon_80.rgba` via `FilterQuality::Bicubic`, rendered `40 × 40`), current version (`CARGO_PKG_VERSION`), license/target, **Guide & What's New** card (*What's New* offline-first release notes link `v<CARGO_PKG_VERSION>` + *Replay user guide*), **Feedback & diagnostics** card (*Report issue / Feedback* pre-filled GitHub Issue + *Copy diagnostics*), OS explorer shortcuts (`config.toml`, `hyperlock.db`, `~/Hyperlock/brain-dump.md`, `hyperlock.log`), and automatic GitHub Releases updater (checking on startup + every 4 h via `/releases/latest`, `/releases?per_page=5`, and web `expanded_assets` fallback using `ureq`, desktop notifications, and **Download & install** launching the OS installer cleanly). When `has_unseen_update` is true, a dismissible top banner (*"Updated to Hyperlock vX.Y.Z"*) and an `Idle`-only indicator dot on the bubble Settings icon clear `has_unseen_update` and persist `last_seen_version` once opened or dismissed.
 3. **Friction Curtain (`views/friction.rs` — `640 × 420 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centered):**
    - Shown on blocked app/site interception across active lock states, or when pressing `Stop` during the base `Focus` block (once in `AwaitingDecision`, `FlowExtension`, or `CircuitBreaker`, `Stop` releases blocks immediately without friction); enforces `L1` (10s + reason), `L2` (40 chars avoiding `0/O/1/I/l`, paste blocked, live mismatch feedback), or `L3` (180s).
 4. **Brain Dump Pill (`views/braindump.rs` — `480 × 64 px`, `Level::AlwaysOnTop`, `skip_taskbar: true`, centered):**
    - Appends to `~/Hyperlock/brain-dump.md` on `Enter` and closes immediately.
+5. **Onboarding & Guided Tour (`views/onboarding.rs` — `580 × 520 px`, `Level::Normal`, centered, 100% opaque):**
+   - Supports `FirstRun` (shown automatically on clean installs when `config.toml` does not exist on disk yet, deferring the Focus Bubble until completed/skipped) and non-destructive `Replay` (opened from **Settings → About** without overwriting custom rules or manual targets).
+   - 4 interactive steps: (1) 4-state cycle mini-simulator (`Pomodoro`, `Flow`, `Short Break`, `Long Break`), (2) `320 × 52 px` Focus Bubble anatomy replica with dynamic `brain_dump_hotkey` callout, (3) optional distraction blocking (`social`, `streaming`, `gaming`, `news` linked to `default-focus` via `preset_ids` + non-blocking `hosts` helper check/setup), and (4) 3-block Configurator map.
 
 ---
 
 ## 4. System Tray Integration & Event Loop (`iced::daemon`)
 
 1. **System Tray / Notification Area (`tray-icon`):**
-   - Launches into the System Tray / Notification Area using `OUT_DIR/tray_icon_64.rgba` (`64×64` HiDPI, explicit `.with_id("hyperlock.tray.v2")`, plus `set_icon()` shell refresh) and opens the **Focus Bubble** anchored near the notification area.
+   - Launches into the System Tray / Notification Area using `OUT_DIR/tray_icon_64.rgba` (`64×64` HiDPI, explicit `.with_id("hyperlock.tray.v2")`, plus `set_icon()` shell refresh) and opens the **Focus Bubble** anchored near the notification area (or the Onboarding tour on clean install).
    - Left-clicking the tray icon toggles the **Focus Bubble** visibility without opening the menu (menu appears on right-click) and without disturbing running timers or locks.
    - Localized tray context menu (refreshed dynamically on discrete events via `TrayMenuHandles`):
      - `toggle_bubble`: *"Show / Hide Focus Bubble"* / *"Mostrar / Minimizar Focus Bubble"*
      - `open_configurator`: *"Configure Hyperlock..."* / *"Configurar Hyperlock..."*
      - `brain_dump`: *"Quick Capture (Brain Dump)"* / *"Captura Rápida (Brain Dump)"*
+     - `whats_new`: *"What's New?"* / *"¿Qué hay de nuevo?"* (opens `https://github.com/lexcard91/hyperlock/releases/tag/v<CARGO_PKG_VERSION>` offline-first on click and persists `last_seen_version`)
      - Dynamic `Quota` pass items (`quota_start:<id>` / `quota_end:<id>`, rebuilt strictly on discrete state transitions — startup, rule edits, pass start/end/expiry, timer transitions, completed focus cycles, rollover, and language change — with zero 1 s tray polling).
      - `quit`: *"Quit and Restore Blocks"* / *"Salir y Restaurar Bloqueos"* (synchronously revokes active quota passes, restores transient `hosts`, preserves persistent rules, and restores system mute state before exiting).
 2. **Watchers & Subscriptions (`subscriptions.rs`):**
@@ -286,6 +291,7 @@ Hyperlock models blocking as a set of **simultaneous, independent `BlockRule` en
    - **Phase 1 (Complete):** Core rule schema, idempotent `config.toml` migration (`default-focus`), pure deterministic `EffectiveBlockSet` + `L1/L2/L3` ratchet guards (`now_utc: i64` injection), declarative `hosts` reconciler, and persistent-rule exit preservation.
    - **Phase 2 (Complete):** Pure local-time quota ledger (`DailyFixed` / `EarnedByFocus`), pass clamping & unused-second refunds, operational SQLite tables (`rule_quota_state`, `active_passes`), selective `Idle`/Break app watcher, maintenance expiry loop, and timer lifecycle hooks.
    - **Phase 3 & Preset Catalog (Complete):** Multi-rule cards UI in **Settings → Blocking**, interactive `L1/L2/L3` ratchet dialogs (`60 s` friction + 24 h cooldown), conditional 1 s Configurator countdown subscription, discrete-event System Tray quick pass actions (`quota_start:` / `quota_end:`), and 10-category global presets catalog stored by `preset_ids` reference with `L1/L2/L3`-guarded per-rule exceptions.
+   - **Phase A (`v0.5.0` — Onboarding & What's New):** Deterministic clean-install vs. upgrade detection via persisted `onboarding_completed` (`#[serde(default = "default_true")]` so legacy configs never trigger forced onboarding) and `last_seen_version: Option<String>` in `config.toml`; 100% opaque `580 × 520 px` 4-step guided tour (`FirstRun` & non-destructive `Replay`) with cycle mini-simulator, `320 × 52 px` bubble anatomy replica, optional blocking (`social`, `streaming`, `gaming`, `news` via `preset_ids` on `default-focus`), and non-blocking `hosts` helper check; plus offline-first **What's New** release link (`v<CARGO_PKG_VERSION>`), `Idle`-only bubble badge, dismissible Configurator banner, Settings → About buttons, and tray menu entry.
 
 ---
 
